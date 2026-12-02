@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { DomainError } from '../lib/domainError';
 import { recordServerError } from '../lib/monitor';
+import { MissingIndexError } from '../lib/firestore';
 
 export interface ApiErrorBody {
   error: {
@@ -44,6 +45,17 @@ export function errorHandler(err: Error, c: Context): Response {
         },
       },
       err.status as 400 | 401 | 402 | 403 | 404 | 409 | 429 | 500,
+    );
+  }
+
+  // A database index isn't deployed: say so plainly (the operator sees the
+  // fix in Monitoring); never show the raw database error to users.
+  if (err instanceof MissingIndexError) {
+    console.error(`[${requestId}] ${err.message} ${err.createLink ?? ''}`);
+    recordServerError(c, err);
+    return c.json<ApiErrorBody>(
+      { error: { code: 'index_missing', message: 'This list is being set up and will be available shortly. Please try again later.', requestId } },
+      503,
     );
   }
 

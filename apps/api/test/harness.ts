@@ -13,6 +13,7 @@ import type { Env } from '../src/types/env';
 import { createFakeCloud, type FakeCloud } from './fakeCloud';
 import { resetSettingsCache } from '../src/services/settings';
 import { resetMemoryLimits } from '../src/lib/rateLimit';
+import { resetAlertsCache } from '../src/services/alerts';
 
 export const PROJECT = 'test-project';
 export const KID = 'test-kid';
@@ -121,6 +122,8 @@ export async function createHarness(envOverrides: Partial<Env> = {}): Promise<Ha
   };
 
   const call: Harness['call'] = async (method, path, opts = {}) => {
+    // Tests check the bell right after changing data; skip its 30 s cache.
+    if (path.startsWith('/admin/alerts')) resetAlertsCache();
     const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(opts.headers ?? {}) };
     if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
     const req = new Request(`http://localhost${path}`, {

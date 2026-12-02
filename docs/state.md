@@ -1255,3 +1255,33 @@ Data tabs) and Developers (API keys, API docs) are grouped under Workspace.
 5. Admin → Data Bundles → **Sync**, then "Put all on sale" for Telecel and AirtelTigo.
 6. Settings → Payments: check the service charge and the two fees.
 7. Paystack dashboard → Settings → Preferences: business name, logo and brand colour (shown in the payment window).
+
+---
+
+## 20. Live check fixes (2026-12-02)
+
+- **Dispatcher "query requires an index"** — `firebase/firestore.indexes.json`
+  was missing composite indexes the code uses: `campaigns (status,
+  nextRunAt)`, `walletTransactions (projectId, createdAt↓)`,
+  `smsBatches (status, createdAt↓)`, `smsBatches (projectId, status,
+  createdAt↓)` (+ `dataOrders (orderStatus, needsReview, createdAt↓)`).
+  Deploy: `cd firebase && npx firebase deploy --only firestore:indexes --project profjero-sms-gateway`.
+  The campaign dispatcher now falls back to a plain status query when the
+  index is missing, so it never fails for this reason again. Any other
+  missing index returns a short 503 (`index_missing`) instead of the raw
+  database error, and job summaries say which index is missing and how to fix it.
+- **"Forbidden" security events on /customer/me and /customer/register** were
+  normal sign-up steps (signed in but not registered yet, email not
+  confirmed). They are no longer counted as security events. A suspended
+  account is still counted.
+- **Bell** (`/admin/alerts`) is cached 30 s per isolate (it read whole
+  collections on every poll).
+- **Workers Logs** enabled (`[observability]` in wrangler.toml) so errors
+  can be read in the Cloudflare dashboard.
+- **Pages security headers**: `X-Frame-Options: DENY`, `frame-ancestors
+  'none'`, Permissions-Policy (both apps).
+- Customer: page titles for the guest data pages; a wrong order ID shows
+  "Order not found" and stops polling; icon-only Sign in / Dashboard
+  buttons have accessible names on phones.
+- The API Worker builds from GitHub `main` (Workers Builds: root `/apps/api`,
+  `npm ci && npm run typecheck`, then `npx wrangler deploy --env production`).

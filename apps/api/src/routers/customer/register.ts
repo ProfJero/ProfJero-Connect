@@ -68,6 +68,7 @@ router.post('/register', async (c) => {
   const existing = await firestoreGetDoc(c.env, 'customers', verified.uid);
   if (!existing) {
     if (!settings.security.customerSignupsEnabled) {
+      c.set('onboarding', true);
       return c.json(
         { error: { code: 'signups_closed', message: 'New sign-ups are paused right now. Please try again later.', requestId: c.get('requestId') } },
         403,
@@ -82,6 +83,7 @@ router.post('/register', async (c) => {
       );
     }
     if (!verified.emailVerified) {
+      c.set('onboarding', true);
       return c.json(
         { error: { code: 'email_not_verified', message: 'Please confirm your email address first — open the link we sent to your inbox.', requestId: c.get('requestId') } },
         403,

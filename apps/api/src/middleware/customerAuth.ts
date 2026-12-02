@@ -49,6 +49,7 @@ export const customerAuth: MiddlewareHandler<{
   // full decoded token (jose's jwtVerify payload). Then `verified.customer`
   // is available here. See adjustment note below.
   if (verified.customer !== true) {
+    c.set('onboarding', true);
     return c.json(
       {
         error: {
@@ -65,6 +66,7 @@ export const customerAuth: MiddlewareHandler<{
   // Layer 2: Firestore doc — source of truth for projectId + profile.
   const doc = await firestoreGetDoc(c.env, 'customers', verified.uid);
   if (!doc) {
+    c.set('onboarding', true);
     return c.json(
       {
         error: {
