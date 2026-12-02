@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Check, CheckCircle2, CircleDashed, Clock, Copy, CreditCard, Hourglass, Loader2, RefreshCw, RotateCcw, Wifi, XCircle } from 'lucide-react';
-import { api, errorMessage } from '../../lib/api';
+import { ApiError, api, errorMessage } from '../../lib/api';
 import { formatDateTime, formatGhs, formatPhone } from '../../lib/format';
 import { networkStyle } from '../../lib/services';
 import { dataOrderStatus } from '../../lib/dataOrders';
@@ -21,6 +21,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
   const id = orderId ?? params.get('reference') ?? params.get('trxref') ?? '';
   const [order, setOrder] = useState<DataOrder | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [checking, setChecking] = useState(false);
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState(0);
@@ -51,6 +52,12 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
         next = pending ? (elapsed < 60_000 ? 8000 : 30_000) : elapsed < 120_000 ? 3000 : 15_000;
       } catch (err) {
         if (cancelled) return;
+        // A wrong order ID won't start existing: stop checking.
+        if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true);
+          setChecking(false);
+          return;
+        }
         setError(errorMessage(err));
         next = 15_000;
       } finally {
@@ -77,6 +84,29 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
 
   if (!id) {
     return <Shell><p className="text-sm text-slate-600 dark:text-slate-300">No order was specified. <Link className="text-[#1764e0] dark:text-blue-400 font-semibold" to={ordersPath}>Find your order</Link>.</p></Shell>;
+  }
+  if (notFound && !order) {
+    return (
+      <Shell>
+        <div className="text-center">
+          <span className="w-14 h-14 rounded-full mx-auto flex items-center justify-center bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+            <XCircle className="w-7 h-7" strokeWidth={2} />
+          </span>
+          <h1 className="mt-4 text-lg font-bold text-slate-900 dark:text-slate-100">Order not found</h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+            We couldn’t find an order with this ID. Check it and try again, or look it up with the phone number that received the data.
+          </p>
+          <div className="mt-5 flex flex-col sm:flex-row gap-2 justify-center">
+            <Link to={guest ? '/data/track' : ordersPath} className="inline-flex items-center justify-center bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-5 py-2.5 rounded-lg">
+              {guest ? 'Track an order' : 'My orders'}
+            </Link>
+            <Link to={shopPath} className="inline-flex items-center justify-center text-xs font-semibold px-5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800">
+              Buy data
+            </Link>
+          </div>
+        </div>
+      </Shell>
+    );
   }
   if (!order) {
     return (

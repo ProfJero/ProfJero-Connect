@@ -342,6 +342,12 @@ test.describe('customer app', () => {
     await page.waitForURL(/\/data$/);
     await page.goto(`${CUSTOMER_URL}/login`);
     await expect(page.getByRole('link', { name: /Just buying data\?/ })).toBeVisible();
+    // A wrong order ID gets a clear page (and stops checking), with a way on.
+    await page.goto(`${CUSTOMER_URL}/data/orders/pjd_000000000000000000000000`);
+    await expect(page.getByRole('heading', { name: 'Order not found' })).toBeVisible();
+    await expect(page).toHaveTitle(/Data order · ProfJero Connect/);
+    await page.getByRole('link', { name: 'Track an order' }).click();
+    await expect(page.getByRole('heading', { name: 'Track your data order' })).toBeVisible();
   });
 
   test('password sign-up waits for the email to be confirmed, then opens the account', async ({ page }) => {

@@ -43,11 +43,11 @@ export function GuestLayout() {
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
             {isAuthenticated ? (
-              <Link to="/dashboard" className="ml-1 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#1764e0] hover:bg-[#1257c4] text-white text-xs font-bold">
+              <Link to="/dashboard" aria-label="Dashboard" className="ml-1 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#1764e0] hover:bg-[#1257c4] text-white text-xs font-bold">
                 <LayoutDashboard className="w-3.5 h-3.5" strokeWidth={2} /><span className="hidden sm:inline">Dashboard</span>
               </Link>
             ) : (
-              <Link to="/login" className="ml-1 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#1764e0] hover:bg-[#1257c4] text-white text-xs font-bold">
+              <Link to="/login" aria-label="Sign in" className="ml-1 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#1764e0] hover:bg-[#1257c4] text-white text-xs font-bold">
                 <LogIn className="w-3.5 h-3.5" strokeWidth={2} /><span className="hidden sm:inline">Sign in</span>
               </Link>
             )}

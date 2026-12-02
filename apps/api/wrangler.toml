@@ -6,6 +6,12 @@ compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 preview_urls = true
 
+# Keep request logs and errors (Workers Logs) so problems can be traced
+# from the Cloudflare dashboard.
+[observability]
+enabled = true
+head_sampling_rate = 1
+
 [vars]
 ENVIRONMENT = "development"
 
@@ -20,6 +26,10 @@ name = "profjero-sms-api-prod"
 
 [env.production.vars]
 ENVIRONMENT = "production"
+
+[env.production.observability]
+enabled = true
+head_sampling_rate = 1
 
 [env.production.triggers]
 crons = [

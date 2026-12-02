@@ -52,6 +52,8 @@ export interface FakeCloud {
   };
   /** Amount (pesewas) each checkout was initialised with at the gateway, by reference. */
   gatewayAmounts: Map<string, number>;
+  /** Collections whose composite indexes are "not deployed": such queries fail like Firestore's 400. */
+  missingIndexes: Set<string>;
   /** Gateway refunds requested (transaction references). refundMode 'error' makes them fail. */
   refunds: string[];
   refundMode: 'ok' | 'error';
@@ -130,6 +132,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     purchases: [],
   };
   const refunds: string[] = [];
+  const missingIndexes = new Set<string>();
   const refundState = { mode: 'ok' as 'ok' | 'error' };
   const provider: FakeCloud['provider'] = { mode: 'ok', reports: new Map(), balance: 50_000, sent: 0, calls: 0, delayMs: 0 };
   const state = { firestoreDown: false, firestoreCalls: 0 };
@@ -210,6 +213,10 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
       const filters: FieldFilter[] = q.where?.fieldFilter
         ? [q.where.fieldFilter]
         : (q.where?.compositeFilter?.filters ?? []).map((f: { fieldFilter: FieldFilter }) => f.fieldFilter);
+      // Simulate an undeployed composite index for chosen collections.
+      if (missingIndexes.has(collection) && (filters.length > 1 || (filters.length === 1 && q.orderBy?.length))) {
+        return json({ error: { code: 400, message: `The query requires an index. You can create it here: https://console.firebase.google.com/v1/r/project/${opts.projectId}/firestore/indexes?create_composite=abc`, status: 'FAILED_PRECONDITION' } }, 400);
+      }
       let rows = collectionDocs(collection)
         .map((r) => ({ ...r, data: decodeFields(r.doc.fields) }))
         .filter((r) => filters.every((f) => matches(r.data, f)));
@@ -450,6 +457,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     emails,
     gatewayStatus,
     gatewayAmounts,
+    missingIndexes,
     authUsers,
     provider,
     dataProvider,

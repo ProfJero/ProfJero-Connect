@@ -308,6 +308,23 @@ export async function firestoreDeleteDoc(
 
 export type QueryOp = 'EQUAL' | 'LESS_THAN' | 'LESS_THAN_OR_EQUAL' | 'GREATER_THAN' | 'GREATER_THAN_OR_EQUAL';
 
+/**
+ * A query needs a composite index that isn't deployed. Deploy them with
+ * `firebase deploy --only firestore:indexes` (definitions in
+ * firebase/firestore.indexes.json). `createLink` opens the console with
+ * the index pre-filled.
+ */
+export class MissingIndexError extends Error {
+  readonly collection: string;
+  readonly createLink: string | null;
+  constructor(collection: string, createLink: string | null) {
+    super(`Database index missing for "${collection}". Deploy the Firestore indexes (firebase deploy --only firestore:indexes).`);
+    this.name = 'MissingIndexError';
+    this.collection = collection;
+    this.createLink = createLink;
+  }
+}
+
 export interface QueryFilter {
   field: string;
   op: QueryOp;
@@ -371,6 +388,10 @@ export async function firestoreQuery(
 
   if (!res.ok) {
     const body = await res.text();
+    if (res.status === 400 && /requires an index/i.test(body)) {
+      const link = body.match(/https:\/\/console\.firebase\.google\.com\/[^\s"\\]+/)?.[0] ?? null;
+      throw new MissingIndexError(collection, link);
+    }
     throw new Error(`Firestore query failed (${res.status}): ${body}`);
   }
 

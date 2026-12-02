@@ -101,7 +101,9 @@ export function recordRequest(c: Context<any>, ms: number): void {
   const bucket = LATENCY_BUCKETS.find((b) => ms <= b);
   inc[bucket ? `lat_${bucket}` : 'lat_inf'] = 1;
 
-  const sec = securityTypeFor(status, path);
+  // Normal sign-up steps (403 "finish setting up" / "confirm your email")
+  // aren't attacks: count them as client errors, not security events.
+  const sec = status === 403 && c.get('onboarding') === true ? null : securityTypeFor(status, path);
   if (sec) {
     const ip = clientIp(c);
     inc[`sec_${sec}`] = 1;

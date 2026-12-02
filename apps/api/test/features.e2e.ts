@@ -11,6 +11,8 @@ import { approveSenderIdValue } from '../src/services/senderIds';
 import { resumeStalledBatches } from '../src/services/sms';
 import { dispatchDueCampaigns, nextDailyRun, zonedParts } from '../src/services/campaigns';
 import { parseDateOfBirth } from '../src/services/contacts';
+import { jobErrorSummary } from '../src/services/cron';
+import { MissingIndexError } from '../src/lib/firestore';
 import { renderTemplate, contactVariables, extractVariables } from '@profjero/shared';
 import type { Env } from '../src/types/env';
 import {
@@ -497,6 +499,47 @@ section('Monitoring');
 // =====================================================================
 
 const rootTok = await h.token('root', 'root@ops.example');
+
+await step('normal sign-up steps (not yet registered, email not confirmed) are not logged as security events', async () => {
+  const before = (await call('GET', '/admin/monitoring?range=1h', { token: rootTok })).body.security.byType.forbidden ?? 0;
+  // Signed in with Firebase but not registered yet → 403 "not a customer".
+  const fresh = await h.token('newbie', 'newbie@example.com', { claims: { email_verified: false } });
+  const me = await call('GET', '/customer/me', { token: fresh, headers: { 'CF-Connecting-IP': '203.0.113.9' } });
+  assert.equal(me.status, 403);
+  const reg = await call('POST', '/customer/register', { token: fresh, headers: { 'CF-Connecting-IP': '203.0.113.9' }, body: { displayName: 'New Bie', organisationName: 'Newbie Ltd', acceptedTerms: true } });
+  assert.equal(reg.status, 403, JSON.stringify(reg.body));
+  const after = (await call('GET', '/admin/monitoring?range=1h', { token: rootTok })).body;
+  assert.equal(after.security.byType.forbidden ?? 0, before, 'not counted as forbidden');
+  assert.ok(!after.security.topIps.some((x: { ip: string }) => x.ip === '203.0.113.9'));
+});
+
+await step('the every-minute job still sends due campaigns when the database index is missing, and says so plainly', async () => {
+  const r = await call('POST', '/customer/campaigns', {
+    token: kojo.token,
+    body: { name: 'Index fallback', kind: 'once', senderId: 'KOJOSTORE', message: 'Fallback works', recipients: ['0241112299'], scheduledAt: inAMinute() },
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  await makeDue(r.body.campaign.id);
+  cloud.missingIndexes.add('campaigns');
+  try {
+    const d = await dispatchDueCampaigns(h.env);
+    assert.equal(d.dispatched, 1);
+    assert.equal(d.failed, 0);
+  } finally {
+    cloud.missingIndexes.delete('campaigns');
+  }
+  // Elsewhere a missing index is a short, plain message — never the raw database error.
+  cloud.missingIndexes.add('walletTransactions');
+  try {
+    const t = await call('GET', '/customer/wallet/transactions', { token: kojo.token });
+    assert.equal(t.status, 503, JSON.stringify(t.body));
+    assert.equal(t.body.error.code, 'index_missing');
+    assert.ok(!/console\.firebase|requires an index/i.test(JSON.stringify(t.body)));
+  } finally {
+    cloud.missingIndexes.delete('walletTransactions');
+  }
+  assert.match(jobErrorSummary(new MissingIndexError('campaigns', null)), /index missing \(campaigns\).*firestore:indexes/);
+});
 
 await step('every request is counted by route, status and latency', async () => {
   for (let i = 0; i < 5; i++) await call('GET', '/customer/wallet', { token: ama.token });

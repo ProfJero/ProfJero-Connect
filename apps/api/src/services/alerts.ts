@@ -16,7 +16,30 @@ import type { Env } from '../types/env';
  * "Unread" compares the newest underlying event with the admin's
  * alertsSeenAt.
  */
+/**
+ * The bell is polled by every open admin tab and each computation reads
+ * several whole collections, so the result is shared for 30 s per isolate
+ * (only "unread" depends on the admin, and it is applied after).
+ */
+const ALERTS_TTL_MS = 30_000;
+let alertsCache: { at: number; alerts: Array<Omit<AdminAlert, 'unread'>> } | null = null;
+
+/** For tests and after actions that clear an alert. */
+export function resetAlertsCache(): void {
+  alertsCache = null;
+}
+
 export async function computeAlerts(env: Env, seenAt: string | null): Promise<AdminAlert[]> {
+  if (!alertsCache || Date.now() - alertsCache.at > ALERTS_TTL_MS) {
+    alertsCache = { at: Date.now(), alerts: await buildAlerts(env) };
+  }
+  const rank = { error: 0, warning: 1, info: 2 } as const;
+  return alertsCache.alerts
+    .map((a) => ({ ...a, unread: !seenAt || a.latestAt > seenAt }))
+    .sort((a, b) => rank[a.severity] - rank[b.severity] || b.latestAt.localeCompare(a.latestAt));
+}
+
+async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>> {
   const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
   const [settings, pendingAssign, pendingValues, wallets, projects, providers, failedPayments, unknownRecords, newCustomers, jobs, reviewOrders] =
     await Promise.all([
@@ -205,8 +228,5 @@ export async function computeAlerts(env: Env, seenAt: string | null): Promise<Ad
     });
   }
 
-  const rank = { error: 0, warning: 1, info: 2 } as const;
-  return alerts
-    .map((a) => ({ ...a, unread: !seenAt || a.latestAt > seenAt }))
-    .sort((a, b) => rank[a.severity] - rank[b.severity] || b.latestAt.localeCompare(a.latestAt));
+  return alerts;
 }

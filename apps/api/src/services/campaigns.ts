@@ -12,6 +12,7 @@ import {
   firestoreGetDoc,
   firestoreQuery,
   firestoreUpdateDoc,
+  MissingIndexError,
   runTransaction,
   type FirestoreDoc,
 } from '../lib/firestore';
@@ -274,13 +275,26 @@ export async function deleteCampaign(env: Env, projectId: string, id: string): P
 export async function dispatchDueCampaigns(env: Env): Promise<{ dispatched: number; failed: number }> {
   const now = new Date();
   const nowIso = now.toISOString();
-    const due = (await firestoreQuery(env, CAMPAIGNS, [
-      { field: 'status', op: 'EQUAL', value: 'scheduled' },
-      { field: 'nextRunAt', op: 'LESS_THAN_OR_EQUAL', value: nowIso },
-    ], {
-      orderBy: { field: 'nextRunAt', direction: 'ASCENDING' },
-      limit: 25,
-    })).map(parseCampaign);
+    let due: Campaign[];
+    try {
+      due = (await firestoreQuery(env, CAMPAIGNS, [
+        { field: 'status', op: 'EQUAL', value: 'scheduled' },
+        { field: 'nextRunAt', op: 'LESS_THAN_OR_EQUAL', value: nowIso },
+      ], {
+        orderBy: { field: 'nextRunAt', direction: 'ASCENDING' },
+        limit: 25,
+      })).map(parseCampaign);
+    } catch (err) {
+      if (!(err instanceof MissingIndexError)) throw err;
+      // Index (campaigns: status + nextRunAt) not deployed yet: a plain
+      // status query needs none. Filter and order here instead.
+      console.warn('[campaigns] index missing, using fallback query:', err.createLink ?? '');
+      due = (await firestoreQuery(env, CAMPAIGNS, [{ field: 'status', op: 'EQUAL', value: 'scheduled' }], { limit: 200 }))
+        .map(parseCampaign)
+        .filter((c) => c.nextRunAt !== null && c.nextRunAt <= nowIso)
+        .sort((a, b) => String(a.nextRunAt).localeCompare(String(b.nextRunAt)))
+        .slice(0, 25);
+    }
 
   let dispatched = 0;
   let failed = 0;

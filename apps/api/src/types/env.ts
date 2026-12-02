@@ -128,6 +128,12 @@ export interface Env {
  */
 export interface AuthVariables {
   requestId: string;
+  /**
+   * Set when a 403 is a normal sign-up step (not yet a customer, email not
+   * confirmed, sign-ups paused) so Monitoring doesn't log it as a
+   * security event.
+   */
+  onboarding?: boolean;
   admin: Admin;
   customer?: Customer;
   projectId?: string;

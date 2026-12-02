@@ -5,7 +5,18 @@ import { resumeStalledBatches } from './sms';
 import { flushMetrics } from '../lib/monitor';
 import { checkIncidents } from './monitoring';
 import { dispatchDueCampaigns } from './campaigns';
-import { firestoreQuery, firestoreDeleteDoc } from '../lib/firestore';
+import { firestoreQuery, firestoreDeleteDoc, MissingIndexError } from '../lib/firestore';
+
+/** Short, readable job error for Settings → System and Monitoring. */
+export function jobErrorSummary(err: unknown): string {
+  if (err instanceof MissingIndexError) {
+    return `Database index missing (${err.collection}). Fix: cd firebase && npx firebase deploy --only firestore:indexes`;
+  }
+  const m = err instanceof Error ? err.message : String(err);
+  const firestore = m.match(/^Firestore \w+ failed \((\d+)\)/);
+  if (firestore) return `Database error (HTTP ${firestore[1]}). ${m.replace(/\s+/g, ' ').slice(0, 160)}`;
+  return m.replace(/\s+/g, ' ').slice(0, 300);
+}
 import type { Env } from '../types/env';
 
 /**
@@ -72,7 +83,7 @@ async function runDispatcher(env: Env): Promise<void> {
     });
   } catch (err) {
     console.error('[cron] dispatcher failed:', err);
-    await recordJobRun(env, 'dispatcher', { lastRunAt: new Date().toISOString(), ok: false, summary: String(err).slice(0, 300), durationMs: Date.now() - started });
+    await recordJobRun(env, 'dispatcher', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
   }
 }
 
@@ -83,7 +94,7 @@ async function runBalanceRefresh(env: Env): Promise<void> {
     await recordJobRun(env, 'balanceRefresh', { lastRunAt: new Date().toISOString(), ok: true, summary, durationMs: Date.now() - started });
   } catch (err) {
     console.error('[cron] balance refresh failed:', err);
-    await recordJobRun(env, 'balanceRefresh', { lastRunAt: new Date().toISOString(), ok: false, summary: String(err).slice(0, 300), durationMs: Date.now() - started });
+    await recordJobRun(env, 'balanceRefresh', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
   }
 }
 
@@ -101,7 +112,7 @@ async function runReconciliation(env: Env): Promise<void> {
     await recordJobRun(env, 'reconciliation', { lastRunAt: new Date().toISOString(), ok: result.errors === 0, summary, durationMs: Date.now() - started });
   } catch (err) {
     console.error('[cron] reconciliation failed:', err);
-    await recordJobRun(env, 'reconciliation', { lastRunAt: new Date().toISOString(), ok: false, summary: String(err).slice(0, 300), durationMs: Date.now() - started });
+    await recordJobRun(env, 'reconciliation', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
   }
 }
 
@@ -150,7 +161,7 @@ async function runProviderRequestCleanup(env: Env): Promise<void> {
     await recordJobRun(env, 'providerCleanup', { lastRunAt: new Date().toISOString(), ok: true, summary: `deleted=${deleted} skipped=${skipped}`, durationMs: 0 });
   } catch (err) {
     console.error('[cron] provider cleanup failed:', err);
-    await recordJobRun(env, 'providerCleanup', { lastRunAt: new Date().toISOString(), ok: false, summary: String(err).slice(0, 300), durationMs: 0 });
+    await recordJobRun(env, 'providerCleanup', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: 0 });
   }
 }
 
@@ -230,7 +241,7 @@ async function runDataBundleSync(env: Env): Promise<void> {
     await recordJobRun(env, 'dataBundleSync', {
       lastRunAt: new Date().toISOString(),
       ok: false,
-      summary: String(err).slice(0, 300),
+      summary: jobErrorSummary(err),
       durationMs: Date.now() - started,
     });
   }
@@ -252,6 +263,6 @@ async function runDataOrderReconciliation(env: Env): Promise<void> {
     });
   } catch (err) {
     console.error('[cron] data order reconciliation failed:', err);
-    await recordJobRun(env, 'dataOrders', { lastRunAt: new Date().toISOString(), ok: false, summary: String(err).slice(0, 300), durationMs: Date.now() - started });
+    await recordJobRun(env, 'dataOrders', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
   }
 }
