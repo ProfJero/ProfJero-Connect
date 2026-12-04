@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { approveSenderIdValue } from '../src/services/senderIds';
+import { approveSenderIdValue, refreshProviderRegistrations } from '../src/services/senderIds';
 import { resumeStalledBatches } from '../src/services/sms';
 import { dispatchDueCampaigns, nextDailyRun, zonedParts } from '../src/services/campaigns';
 import { parseDateOfBirth } from '../src/services/contacts';
@@ -620,6 +620,117 @@ await step('everything above left every wallet consistent with its ledger', asyn
 
 
 // =====================================================================
+section('Sender IDs: registration with the SMS provider (its new rule)');
+// =====================================================================
+
+const ARK: Partial<Env> = {
+  SMS_PROVIDER: 'arkesel',
+  ARKESEL_API_KEY: 'k',
+  ARKESEL_WEBHOOK_URL: 'https://api.example/webhooks/arkesel',
+  ARKESEL_WEBHOOK_SECRET: 'arksec',
+};
+const D2 = 'We send appointment reminders and payment receipts to the members of our microfinance group.';
+
+await step('an approved Sender ID is registered with the provider and can\'t send until the networks approve it', async () => {
+  cloud.provider.mode = 'ok';
+  cloud.provider.delayMs = 0;
+  cloud.provider.requireApprovedSender = true;
+  const yaa = await h.signUp('askese', 'askese@example.com', 'Askese Microfinance');
+  seedWallet(cloud, projectOf('askese'), 50);
+  const r = await call('POST', '/customer/sender-ids', { token: yaa, body: { value: 'Askese MFY', purpose: 'Business Notifications', description: D2 }, env: ARK });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.decision, 'approved');
+  // Registered at the provider with the customer's own description and organisation.
+  const reg = cloud.provider.senderIds.get('Askese MFY');
+  assert.ok(reg, 'registered with the provider');
+  assert.equal(reg!.description, D2);
+  assert.equal(reg!.organization_type, 'Company');
+  assert.equal(reg!.organization_name, 'Askese Microfinance');
+  assert.match(String(reg!.callback_url), /\/webhooks\/arkesel\/sender-id\?token=arksec$/);
+  assert.equal(cloud.get('senderIds/Askese MFY')!.providerRegistration && (cloud.get('senderIds/Askese MFY')!.providerRegistration as { status: string }).status, 'pending');
+  // Customer sees "Awaiting network approval".
+  const list = await call('GET', '/customer/sender-ids', { token: yaa, env: ARK });
+  assert.equal(list.body.senderIds[0].providerStatus, 'review');
+  // Sending now is refused up front with a clear reason — no failed batch, no units taken.
+  const before = Number(cloud.get(`wallets/${projectOf('askese')}`)!.availableUnits);
+  const sent = await call('POST', '/customer/sms/send', { token: yaa, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'Askese MFY', message: 'Hello', recipients: ['0241119911'] }, env: ARK });
+  assert.equal(sent.status, 400, JSON.stringify(sent.body));
+  assert.match(sent.body.error.message, /waiting for approval by the mobile networks/);
+  assert.equal(Number(cloud.get(`wallets/${projectOf('askese')}`)!.availableUnits), before);
+
+  // The provider approves and calls back (unsigned: we re-read the status).
+  cloud.provider.senderIds.get('Askese MFY')!.status = 'approved';
+  assert.equal((await call('POST', '/webhooks/arkesel/sender-id?token=wrong', { body: { data: { sender_id: 'Askese MFY' } }, env: ARK })).status, 401);
+  const cb = await call('POST', '/webhooks/arkesel/sender-id?token=arksec', { body: { event: 'sender_id.status.updated', data: { sender_id: 'Askese MFY', verification_status: 'approved' } }, env: ARK });
+  assert.equal(cb.status, 200, JSON.stringify(cb.body));
+  assert.equal(cb.body.status, 'approved');
+  const n = await call('GET', '/customer/notifications', { token: yaa, env: ARK });
+  assert.ok(n.body.notifications.some((x: { title: string }) => x.title === 'Sender ID "Askese MFY" is ready to send'));
+  const ok = await call('POST', '/customer/sms/send', { token: yaa, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'Askese MFY', message: 'Hello', recipients: ['0241119912'] }, env: ARK });
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+  await drainBackground();
+  assert.equal(cloud.get(`smsBatches/${ok.body.batch.id}`)!.submittedCount, 1);
+});
+
+await step('older approved names are registered by the background job; a refusal explains itself', async () => {
+  // An approved name that was never registered (from before the rule).
+  const kwabena = await h.signUp('kwabena', 'kwabena@example.com', 'Kwabena Clinic');
+  seedWallet(cloud, projectOf('kwabena'), 50);
+  await call('POST', '/customer/sender-ids', { token: kwabena, body: { value: 'KwabClinic', purpose: 'Business Notifications', description: D2 } });
+  assert.equal(cloud.get('senderIds/KwabClinic')!.status, 'approved');
+  assert.equal(cloud.provider.senderIds.has('KwabClinic'), false, 'not registered yet');
+  // Before the job runs, a send reaches the provider, which refuses the name.
+  const sent = await call('POST', '/customer/sms/send', { token: kwabena, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'KwabClinic', message: 'Hi', recipients: ['0241119913'] }, env: ARK });
+  assert.equal(sent.status, 201);
+  await drainBackground();
+  const batch = await call('GET', `/customer/sms/batches/${sent.body.batch.id}`, { token: kwabena, env: ARK });
+  assert.equal(batch.body.batch.failedCount, 1);
+  assert.match(batch.body.records[0].error, /Sender ID not approved by the networks/);
+  assert.ok(!/arkesel|provider:/i.test(batch.body.records[0].error), 'plain wording for customers');
+  assert.ok(cloud.provider.senderIds.has('KwabClinic'), 'the refusal registered the name for review');
+  // The job follows it to a decision.
+  cloud.provider.senderIds.get('KwabClinic')!.status = 'rejected';
+  cloud.provider.senderIds.get('KwabClinic')!.comment = 'Looks like a hospital brand.';
+  const r = await refreshProviderRegistrations({ ...h.env, ...ARK } as Env);
+  assert.ok(r.rejected >= 1, JSON.stringify(r));
+  const list = await call('GET', '/customer/sender-ids', { token: kwabena, env: ARK });
+  assert.equal(list.body.senderIds[0].providerStatus, 'rejected');
+  assert.equal(list.body.senderIds[0].providerNote, 'Looks like a hospital brand.');
+  const again = await call('POST', '/customer/sms/send', { token: kwabena, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'KwabClinic', message: 'Hi', recipients: ['0241119914'] }, env: ARK });
+  assert.equal(again.status, 400);
+  assert.match(again.body.error.message, /not approved by the mobile networks: Looks like a hospital brand/);
+});
+
+await step('numbers the provider lists as invalid fail on their own; the rest keep the right message ids', async () => {
+  const sent = await call('POST', '/customer/sms/send', { token: (await h.token('askese', 'askese@example.com')), headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'Askese MFY', message: 'Hi all', recipients: ['0241119921', '0200000001', '0241119922'] }, env: ARK });
+  assert.equal(sent.status, 201, JSON.stringify(sent.body));
+  await drainBackground();
+  const recs = cloud.list('smsRecords').filter((x) => x.data.batchId === sent.body.batch.id);
+  const by = (n: string) => recs.find((x) => x.data.recipient === n)!.data;
+  assert.equal(by('233200000001').status, 'failed');
+  assert.match(String(by('233200000001').providerError), /Invalid phone number/);
+  assert.equal(by('233241119921').status, 'submitted');
+  assert.equal(by('233241119922').status, 'submitted');
+  assert.notEqual(by('233241119921').providerMessageId, by('233241119922').providerMessageId);
+  assert.ok(String(by('233241119921').providerMessageId).startsWith('prov-'));
+});
+
+await step('accounts that must register in the provider portal: admins are told, and can re-check', async () => {
+  cloud.provider.registrationMode = 'portal';
+  const esi2 = await h.signUp('esi2', 'esi2@example.com', 'Esi Tours');
+  await call('POST', '/customer/sender-ids', { token: esi2, body: { value: 'EsiTours', purpose: 'Business Notifications', description: D2 }, env: ARK });
+  assert.equal((cloud.get('senderIds/EsiTours')!.providerRegistration as { status: string }).status, 'portal');
+  const adminTok = await h.token('root', 'root@ops.example');
+  // Registered by hand in the portal, then "Check with provider".
+  cloud.provider.registrationMode = 'api';
+  cloud.provider.senderIds.set('EsiTours', { status: 'approved', description: D2, organization_type: 'Company', organization_name: 'Esi Tours', callback_url: null, comment: null });
+  const sync = await call('POST', '/admin/sender-ids/EsiTours/provider-sync', { token: adminTok, body: {}, env: ARK });
+  assert.equal(sync.status, 200, JSON.stringify(sync.body));
+  assert.equal(sync.body.providerRegistration.status, 'approved');
+  cloud.provider.requireApprovedSender = false;
+});
+
+// =====================================================================
 section('Sender IDs: automatic approval and provider verification');
 // =====================================================================
 
@@ -685,8 +796,10 @@ await step('if our provider refuses the Sender ID, the customer is told and unit
   await call('POST', '/customer/sms/send', { token: efua, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'EFUAFAB', message: 'New prints in store.', recipients: ['0241113344'] }, env: { SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } });
   await drainBackground();
   cloud.provider.mode = 'ok';
-  const list = await call('GET', '/customer/sender-ids', { token: efua });
-  assert.equal(list.body.senderIds[0].providerStatus, 'rejected');
+  // The refusal also submitted the name to the provider's review.
+  const list = await call('GET', '/customer/sender-ids', { token: efua, env: { SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } });
+  assert.equal(list.body.senderIds[0].providerStatus, 'review');
+  assert.ok(cloud.provider.senderIds.has('EFUAFAB'));
   assert.equal(Number(walletOf(projectOf('efua')).availableUnits), 20, 'units returned');
   const n = await call('GET', '/customer/notifications', { token: efua });
   assert.ok(n.body.notifications.some((x: { title: string }) => /not accepted by our provider/.test(x.title)));

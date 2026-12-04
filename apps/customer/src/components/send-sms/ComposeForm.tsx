@@ -98,6 +98,25 @@ export function ComposeForm({
                 Recipients will see this name as the sender.{' '}
                 {pending.length > 0 && `${pending.length} more awaiting approval.`}
               </p>
+              {(() => {
+                const chosen = approved.find((s) => s.value === senderId);
+                if (chosen?.providerStatus === 'review') {
+                  return (
+                    <p role="status" className="mt-2 rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-2.5 text-[11px] text-amber-800 dark:text-amber-200">
+                      <strong>{chosen.value}</strong> is waiting for approval by the mobile networks (usually within 1 business day). You can send with it once it's approved — we'll notify you.
+                    </p>
+                  );
+                }
+                if (chosen?.providerStatus === 'rejected') {
+                  return (
+                    <p role="alert" className="mt-2 rounded-lg border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 p-2.5 text-[11px] text-rose-800 dark:text-rose-200">
+                      The mobile networks did not approve <strong>{chosen.value}</strong>{chosen.providerNote ? ` (${chosen.providerNote})` : ''}.{' '}
+                      <Link to="/messaging/sender-ids/request" className="font-semibold underline">Request another Sender ID</Link>.
+                    </p>
+                  );
+                }
+                return null;
+              })()}
             </>
           )}
         </div>

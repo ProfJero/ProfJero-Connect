@@ -10,8 +10,10 @@ import {
   updateSenderIdStatus,
   assignmentId,
 } from '../repositories/senderIds';
-import { firestoreUpdateDoc } from '../lib/firestore';
+import { firestoreQuery, firestoreUpdateDoc } from '../lib/firestore';
 import { notifyProject } from './notifications';
+import { notifyAdmins } from './adminNotify';
+import { getProviderSenderIdStatus, registerProviderSenderId, type ProviderSenderIdState } from '../providers/arkeselSenderIds';
 import type { Env } from '../types/env';
 import type {
   SenderId,
@@ -121,7 +123,9 @@ async function notifyAssignmentDecision(
       ...base,
       severity: 'success',
       title: `Sender ID "${v}" approved`,
-      body: `Your Sender ID "${v}" is approved and ready to use. Our SMS provider verifies it with the networks when you send your first message, so send one now to start verification.`,
+      body: providerSenderIdsEnabled(env)
+        ? `Your Sender ID "${v}" passed our checks and has been sent to the mobile networks for approval (usually within 1 business day). We'll tell you the moment you can send with it.`
+        : `Your Sender ID "${v}" is approved and ready to use. Our SMS provider verifies it with the networks when you send your first message, so send one now to start verification.`,
     });
   } else if (assignment.status === 'rejected') {
     await notifyProject(env, {
@@ -161,6 +165,8 @@ export async function approveSenderIdValue(
 
   // Approve the value.
   await updateSenderIdStatus(env, value, 'approved', adminUid, null);
+  // Our provider must approve it too before it can send: register it now.
+  await syncProviderRegistration(env, value, { register: true });
 
   // Auto-approve the first-requester's assignment if it's still pending.
   if (existing.requestedByProjectId) {
@@ -344,7 +350,8 @@ export async function adminCreateSenderId(
     notes,
   );
 
-  return { senderId, assignment };
+  if (autoApprove) await syncProviderRegistration(env, value, { register: true });
+  return { senderId: (await getSenderId(env, value)) ?? senderId, assignment };
 }
 
 // ---------- Read helpers ----------
@@ -415,6 +422,19 @@ export async function assertSenderIdAllowed(
   if (senderId.status === 'rejected') {
     throw new Error(
       `Sender ID "${value}" was rejected: ${senderId.rejectionReason ?? 'no reason given'}.`,
+    );
+  }
+
+  // The provider reviews every name; it refuses to send until approved.
+  const reg = providerSenderIdsEnabled(env) ? senderId.providerRegistration : null;
+  if (reg?.status === 'pending' || reg?.status === 'portal') {
+    throw new Error(
+      `Sender ID "${value}" is waiting for approval by the mobile networks (usually within 1 business day). You'll be notified as soon as you can send with it.`,
+    );
+  }
+  if (reg?.status === 'rejected' || reg?.status === 'block') {
+    throw new Error(
+      `Sender ID "${value}" was not approved by the mobile networks${reg.comment ? `: ${reg.comment}` : ''}. Please request a different Sender ID.`,
     );
   }
 
@@ -489,6 +509,10 @@ export async function noteSenderIdUse(
     }
     return true;
   }
+  // The provider refused the name: make sure it's registered for review.
+  if (outcome.senderErrors > 0) {
+    await syncProviderRegistration(env, batch.senderId, { register: true }).catch((err) => console.error('[sender-id] provider sync failed:', err));
+  }
   if (outcome.failedCount > 0 && outcome.senderErrors === outcome.failedCount && a.providerStatus !== 'rejected') {
     await firestoreUpdateDoc(env, 'senderIdAssignments', assignmentId(batch.projectId, batch.senderId), {
       providerStatus: 'rejected',
@@ -547,4 +571,151 @@ export async function setSenderIdProviderStatus(
     });
   }
   return (await getAssignment(env, projectId, value))!;
+}
+
+// ---------- Registration with our SMS provider ----------
+
+/** Real provider in use (the mock provider needs no registration). */
+export function providerSenderIdsEnabled(env: Env): boolean {
+  return env.SMS_PROVIDER === 'arkesel' && !!env.ARKESEL_API_KEY;
+}
+
+/** Where the provider posts its decision (same token as delivery callbacks). */
+function senderIdCallbackUrl(env: Env): string | null {
+  if (!env.ARKESEL_WEBHOOK_URL) return null;
+  try {
+    const url = new URL(env.ARKESEL_WEBHOOK_URL);
+    url.pathname = url.pathname.replace(/\/+$/, '') + '/sender-id';
+    url.search = '';
+    if (env.ARKESEL_WEBHOOK_SECRET) url.searchParams.set('token', env.ARKESEL_WEBHOOK_SECRET);
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** Description and organisation sent with the registration (from the first request). */
+async function registrationDetails(env: Env, value: SenderId): Promise<{ description: string | null; organisationName: string | null }> {
+  if (!value.requestedByProjectId) return { description: null, organisationName: 'ProfJero Connect' };
+  const [assignment, owners] = await Promise.all([
+    getAssignment(env, value.requestedByProjectId, value.value),
+    firestoreQuery(env, 'customers', [{ field: 'projectId', op: 'EQUAL', value: value.requestedByProjectId }], { limit: 1 }),
+  ]);
+  const org = (owners[0]?.data.organisationName as string | undefined) ?? null;
+  let organisationName = org && org.trim() ? org.trim() : null;
+  if (!organisationName) {
+    const project = await import('../repositories/projects').then((m) => m.getProject(env, value.requestedByProjectId!)).catch(() => null);
+    organisationName = project?.name ?? null;
+  }
+  return { description: assignment?.description ?? null, organisationName };
+}
+
+/**
+ * Bring a Sender ID's provider registration up to date. With `register`,
+ * a name the provider doesn't know is submitted for review (a repeat
+ * returns the existing registration, so this is safe to call again).
+ * Never throws: a provider outage must not break approving or sending.
+ */
+export async function syncProviderRegistration(
+  env: Env,
+  value: string,
+  opts: { register?: boolean } = {},
+): Promise<SenderId['providerRegistration']> {
+  if (!providerSenderIdsEnabled(env)) return null;
+  const current = await getSenderId(env, value);
+  if (!current || current.status !== 'approved') return current?.providerRegistration ?? null;
+  const providerId = env.DEFAULT_SMS_PROVIDER_ID ?? 'sms_gw_01';
+  let state: ProviderSenderIdState | null;
+  try {
+    state = await getProviderSenderIdStatus(env, providerId, value);
+    if (state === null && opts.register) {
+      const d = await registrationDetails(env, current);
+      state = await registerProviderSenderId(env, providerId, {
+        senderId: value,
+        description: d.description ?? '',
+        organisationName: d.organisationName,
+        callbackUrl: senderIdCallbackUrl(env),
+      });
+    }
+  } catch (err) {
+    state = { status: 'error', message: err instanceof Error ? err.message : String(err), comment: null, submittedAt: null, reviewedAt: null };
+  }
+  if (!state) return current.providerRegistration ?? null;
+  // A failed lookup keeps the last known decision rather than hiding it.
+  if (state.status === 'error' && current.providerRegistration && current.providerRegistration.status !== 'error') {
+    return current.providerRegistration;
+  }
+  const next = { ...state, checkedAt: new Date().toISOString() };
+  await firestoreUpdateDoc(env, 'senderIds', value, { providerRegistration: next });
+  const before = current.providerRegistration?.status ?? null;
+  if (before !== next.status) await announceRegistrationChange(env, value, next);
+  return next;
+}
+
+async function announceRegistrationChange(env: Env, value: string, reg: NonNullable<SenderId['providerRegistration']>): Promise<void> {
+  const assignments = (await listAssignmentsForValue(env, value)).filter((a) => a.status === 'approved' || a.status === 'pending');
+  for (const a of assignments) {
+    if (reg.status === 'approved') {
+      await notifyProject(env, {
+        projectId: a.projectId,
+        id: `sender_id_network_approved__${a.projectId}__${value}`,
+        type: 'sender_id',
+        severity: 'success',
+        title: `Sender ID "${value}" is ready to send`,
+        body: `The mobile networks have approved "${value}". You can now send messages with it.`,
+        link: '/messaging/sms',
+        email: true,
+      });
+    } else if (reg.status === 'rejected' || reg.status === 'block') {
+      await notifyProject(env, {
+        projectId: a.projectId,
+        id: `sender_id_network_rejected__${a.projectId}__${value}`,
+        type: 'sender_id',
+        severity: 'error',
+        title: `Sender ID "${value}" was not approved by the networks`,
+        body: `The mobile networks did not approve "${value}"${reg.comment ? `: ${reg.comment}` : '.'} Please request a different Sender ID.`,
+        link: '/messaging/sender-ids',
+        email: true,
+      });
+    } else if (reg.status === 'pending') {
+      await notifyProject(env, {
+        projectId: a.projectId,
+        id: `sender_id_network_pending__${a.projectId}__${value}`,
+        type: 'sender_id',
+        severity: 'info',
+        title: `Sender ID "${value}" sent to the networks for approval`,
+        body: `"${value}" is being reviewed by the mobile networks, usually within 1 business day. We'll tell you as soon as you can send with it.`,
+        link: '/messaging/sender-ids',
+      });
+    }
+  }
+  if (reg.status === 'portal' || reg.status === 'error') {
+    await notifyAdmins(env, 'emailOnSenderIdRequest', `Sender ID "${value}" needs registering with the SMS provider`,
+      `"${value}" could not be registered with the SMS provider automatically: ${reg.message ?? 'unknown reason'}. Register it in the provider's portal under Sender ID Management, then press "Check with provider" in admin → Sender IDs.`);
+  }
+}
+
+/**
+ * Background job: follow names the provider is still reviewing, and look up
+ * (registering if needed) approved names never checked with the provider.
+ * The status endpoint allows 50 calls a minute; this stays well under.
+ */
+export async function refreshProviderRegistrations(env: Env, limit = 20): Promise<{ checked: number; approved: number; rejected: number }> {
+  if (!providerSenderIdsEnabled(env)) return { checked: 0, approved: 0, rejected: 0 };
+  const approved = await listSenderIds(env, 'approved');
+  const due = approved
+    .filter((v) => {
+      const st = v.providerRegistration?.status;
+      return !v.providerRegistration || st === 'pending' || st === 'portal' || st === 'error';
+    })
+    .sort((a, b) => (a.providerRegistration?.checkedAt ?? '').localeCompare(b.providerRegistration?.checkedAt ?? ''))
+    .slice(0, limit);
+  let ok = 0;
+  let no = 0;
+  for (const v of due) {
+    const r = await syncProviderRegistration(env, v.value, { register: true });
+    if (r?.status === 'approved') ok++;
+    if (r?.status === 'rejected' || r?.status === 'block') no++;
+  }
+  return { checked: due.length, approved: ok, rejected: no };
 }

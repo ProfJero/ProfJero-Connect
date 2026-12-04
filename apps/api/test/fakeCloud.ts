@@ -33,7 +33,22 @@ export interface FakeCloud {
    * SMS provider behaviour for SMS_PROVIDER=arkesel tests:
    * ok | http400 | http503 | network. reports: providerMessageId → status.
    */
-  provider: { mode: 'ok' | 'http400' | 'http503' | 'network'; reports: Map<string, string>; balance: number; sent: number; calls: number; delayMs: number };
+  provider: {
+    mode: 'ok' | 'http400' | 'http503' | 'network';
+    reports: Map<string, string>;
+    balance: number;
+    sent: number;
+    calls: number;
+    delayMs: number;
+    /** Sender ID registrations at the provider (v3 API). */
+    senderIds: Map<string, { status: 'pending' | 'approved' | 'rejected' | 'block'; description: string; organization_type: string; organization_name: string | null; callback_url: string | null; comment: string | null }>;
+    /** 'portal' = the account must register in the provider's portal (422). */
+    registrationMode: 'api' | 'portal';
+    /** Refuse sends from names not approved here (the provider's new rule). */
+    requireApprovedSender: boolean;
+    /** Approve new registrations at once (suites that aren't about Sender IDs). */
+    autoApproveRegistrations: boolean;
+  };
   /**
    * Data bundle provider. mode: what POST /purchase does — accept as
    * "processing", deliver immediately, reject (400), or fail with 503 /
@@ -134,7 +149,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
   const refunds: string[] = [];
   const missingIndexes = new Set<string>();
   const refundState = { mode: 'ok' as 'ok' | 'error' };
-  const provider: FakeCloud['provider'] = { mode: 'ok', reports: new Map(), balance: 50_000, sent: 0, calls: 0, delayMs: 0 };
+  const provider: FakeCloud['provider'] = { mode: 'ok', reports: new Map(), balance: 50_000, sent: 0, calls: 0, delayMs: 0, senderIds: new Map(), registrationMode: 'api', requireApprovedSender: false, autoApproveRegistrations: false };
   const state = { firestoreDown: false, firestoreCalls: 0 };
   let clock = 0;
   let autoId = 0;
@@ -361,6 +376,31 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
       return handleFirestore(url, init);
     }
     if (url.hostname === 'sms.arkesel.com') {
+      if (url.pathname === '/api/v3/sender-ids/registrations' && method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        const view = (id: string) => {
+          const r = provider.senderIds.get(id)!;
+          return { sender_id: id, description: r.description, organization_type: r.organization_type, organization_name: r.organization_name, verification_status: r.status, verification_message: `Your sender ID registration is ${r.status}.`, comment: r.comment, created_via: 'api', callback_url: r.callback_url, submitted_at: new Date().toISOString(), reviewed_at: null };
+        };
+        if (provider.registrationMode === 'portal') {
+          return json({ status: 'error', message: 'Sender IDs for your country cannot be registered through the API.', error_code: 'SENDER_ID_REGISTER_ON_PORTAL' }, 422);
+        }
+        const id = String(body.sender_id ?? '').trim();
+        if (id.length < 3 || id.length > 11) return json({ status: 'error', message: 'Sender ID should not exceed 11 characters.' }, 422);
+        if (String(body.description ?? '').trim().length < 50) return json({ status: 'error', message: 'Description should say what the sender ID is for in at least 50 characters.' }, 422);
+        if (!['Personal', 'Group', 'Company'].includes(body.organization_type)) return json({ status: 'error', message: 'organization_type must be one of Personal, Group or Company.' }, 422);
+        if (body.organization_type !== 'Personal' && !body.organization_name) return json({ status: 'error', message: 'organization_name is required when organization_type is Group or Company.' }, 422);
+        if (provider.senderIds.has(id)) return json({ status: 'success', message: 'Sender ID registration already exists.', data: view(id) }, 200);
+        provider.senderIds.set(id, { status: provider.autoApproveRegistrations ? 'approved' : 'pending', description: body.description, organization_type: body.organization_type, organization_name: body.organization_name ?? null, callback_url: body.callback_url ?? null, comment: null });
+        return json({ status: 'success', message: 'Sender ID registration submitted for review.', data: view(id) }, 201);
+      }
+      const statusMatch = url.pathname.match(/^\/api\/v3\/sender-ids\/([^/]+)\/status$/);
+      if (statusMatch) {
+        const id = decodeURIComponent(statusMatch[1]);
+        const r = provider.senderIds.get(id);
+        if (!r) return json({ status: 'error', message: 'Sender ID was not found.' }, 404);
+        return json({ status: 'success', message: 'Sender ID status fetched successfully.', data: { sender_id: id, verification_status: r.status, verification_message: `Your sender ID registration is ${r.status}.`, comment: r.comment, submitted_at: new Date().toISOString(), reviewed_at: r.status === 'pending' ? null : new Date().toISOString() } });
+      }
       if (url.pathname.endsWith('/sms/send')) {
         provider.calls += 1;
         if (provider.delayMs) await new Promise((r) => setTimeout(r, provider.delayMs));
@@ -368,8 +408,15 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
         if (provider.mode === 'http400') return json({ status: 'error', message: 'Invalid Sender Id' }, 400);
         if (provider.mode === 'http503') return json({ status: 'error', message: 'Service Unavailable' }, 503);
         const body = JSON.parse(String(init.body));
-        const data = (body.recipients as string[]).map((r) => ({ recipient: r, id: `prov-${++autoId}` }));
+        if (provider.requireApprovedSender && provider.senderIds.get(body.sender)?.status !== 'approved') {
+          return json({ status: 'error', message: 'Invalid Sender ID' }, 422);
+        }
+        // Like the real API: a number it can't use is listed under
+        // "invalid numbers" (put first here, so positions don't line up).
+        const bad = (body.recipients as string[]).filter((r) => r.startsWith('23320000'));
+        const data: unknown[] = (body.recipients as string[]).filter((r) => !bad.includes(r)).map((r) => ({ recipient: r, id: `prov-${++autoId}` }));
         provider.sent += data.length;
+        if (bad.length) data.unshift({ 'invalid numbers': bad });
         return json({ status: 'success', data });
       }
       if (url.pathname.endsWith('/sms/message-reports')) {

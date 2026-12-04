@@ -48,6 +48,8 @@ export const ProviderRequestOperationSchema = z.enum([
   'batch_reports',
   'message_report',
   'balance_check',
+  'sender_id_register',
+  'sender_id_status',
 ]);
 export type ProviderRequestOperation = z.infer<
   typeof ProviderRequestOperationSchema

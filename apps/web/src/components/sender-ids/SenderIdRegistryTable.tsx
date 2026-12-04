@@ -186,6 +186,11 @@ export function SenderIdRegistryTable({
                           projectId,
                         })
                       }
+                      onProviderSync={() =>
+                        runAction(`sync:${s.value}`, () =>
+                          apiFetch(`/admin/sender-ids/${encodeURIComponent(s.value)}/provider-sync`, { method: 'POST', body: '{}' }),
+                        )
+                      }
                       onProviderStatus={(projectId, status) => {
                         const msg = status === 'verified'
                           ? `Mark "${s.value}" as verified by the provider for this project?\n\nOnly do this after confirming on the provider dashboard.`
@@ -256,6 +261,7 @@ function RowGroup({
   onApproveAssignment,
   onRejectAssignment,
   onProviderStatus,
+  onProviderSync,
 }: {
   senderId: SenderIdWithAssignments;
   expanded: boolean;
@@ -267,6 +273,7 @@ function RowGroup({
   onApproveAssignment: (projectId: string) => void;
   onRejectAssignment: (projectId: string) => void;
   onProviderStatus?: (projectId: string, status: 'verified' | 'rejected') => void;
+  onProviderSync?: () => void;
 }) {
   const Chevron = expanded ? ChevronDown : ChevronRight;
   const s = senderId;
@@ -292,6 +299,7 @@ function RowGroup({
           >
             {s.status}
           </span>
+          {s.status === 'approved' && <NetworkBadge reg={s.providerRegistration ?? null} />}
         </td>
         <td className="py-3 px-3 text-slate-500 whitespace-nowrap">
           {s.assignments.length}{' '}
@@ -299,6 +307,17 @@ function RowGroup({
         </td>
         <td className="py-3 px-3 text-slate-500 whitespace-nowrap">{date}</td>
         <td className="py-3 px-3 text-right whitespace-nowrap">
+          {s.status === 'approved' && onProviderSync && s.providerRegistration?.status !== 'approved' && (
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onProviderSync(); }}
+              disabled={busy === `sync:${s.value}`}
+              title="Register with the SMS provider if needed, then read its review status"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[10px] font-semibold disabled:opacity-50 transition"
+            >
+              {busy === `sync:${s.value}` ? 'Checking…' : 'Check with provider'}
+            </button>
+          )}
           {s.status === 'pending' && (
             <div
               className="inline-flex items-center gap-1.5"
@@ -410,5 +429,25 @@ function RowGroup({
         </tr>
       )}
     </>
+  );
+}
+const NETWORK: Record<string, { label: string; cls: string }> = {
+  approved: { label: 'Networks: approved', cls: 'text-emerald-800 bg-emerald-50 border-emerald-200' },
+  pending: { label: 'Networks: in review', cls: 'text-amber-800 bg-amber-50 border-amber-200' },
+  portal: { label: 'Register in provider portal', cls: 'text-rose-800 bg-rose-50 border-rose-200' },
+  rejected: { label: 'Networks: rejected', cls: 'text-rose-800 bg-rose-50 border-rose-200' },
+  block: { label: 'Networks: blocked', cls: 'text-rose-800 bg-rose-50 border-rose-200' },
+  error: { label: 'Provider check failed', cls: 'text-slate-700 bg-slate-50 border-slate-300' },
+};
+
+/** The SMS provider's own review of the name (it must approve before sending works). */
+function NetworkBadge({ reg }: { reg: { status: string; message: string | null; comment: string | null } | null }) {
+  const n = reg ? NETWORK[reg.status] : { label: 'Networks: not checked yet', cls: 'text-slate-700 bg-slate-50 border-slate-300' };
+  if (!n) return null;
+  const detail = reg?.comment ?? reg?.message ?? undefined;
+  return (
+    <span title={detail} className={cn('ml-1.5 inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border', n.cls)}>
+      {n.label}
+    </span>
   );
 }

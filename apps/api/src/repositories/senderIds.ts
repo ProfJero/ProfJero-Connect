@@ -30,6 +30,7 @@ function parseSenderId(value: string, data: Record<string, unknown>): SenderId {
     rejectedAt: (data.rejectedAt as string | null) ?? null,
     rejectedByAdminUid: (data.rejectedByAdminUid as string | null) ?? null,
     rejectionReason: (data.rejectionReason as string | null) ?? null,
+    providerRegistration: (data.providerRegistration as SenderId['providerRegistration']) ?? null,
   };
 }
 

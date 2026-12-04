@@ -10,6 +10,8 @@ const OPERATION_LABELS: Record<ProviderRequestOperation, string> = {
   batch_reports: 'Batch Reports',
   message_report: 'Message Report',
   balance_check: 'Balance Check',
+  sender_id_register: 'Sender ID Registration',
+  sender_id_status: 'Sender ID Status',
 };
 
 interface Props {

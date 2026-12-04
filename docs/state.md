@@ -1285,3 +1285,37 @@ Data tabs) and Developers (API keys, API docs) are grouped under Workspace.
   buttons have accessible names on phones.
 - The API Worker builds from GitHub `main` (Workers Builds: root `/apps/api`,
   `npm ci && npm run typecheck`, then `npx wrangler deploy --env production`).
+
+---
+
+## 21. SMS provider: Sender ID registration (2026-12-04)
+
+**Why sends failed ("Message not sent · 0 of 1 accepted").** The SMS
+provider now reviews every Sender ID itself (API v3, "Sender ID
+Registration"): a name that isn't registered and approved on its side is
+refused (`422`, "Invalid Sender ID"), whatever our own check decided. Our
+platform approved names locally and never registered them. The send API
+itself (v2 `/sms/send`, `api-key` header, same body) is unchanged.
+
+What the platform does now (`providers/arkeselSenderIds.ts`,
+`services/senderIds.ts`):
+- When a name is approved (automatically or by an admin) it is registered
+  with the provider — the customer's description (50+ chars, required by
+  the provider), organisation name (`Company`, else `Personal`) and a
+  callback `…/webhooks/arkesel/sender-id?token=<ARKESEL_WEBHOOK_SECRET>`.
+- `senderIds/{value}.providerRegistration` holds the provider's review:
+  pending / approved / rejected / block / portal / error.
+- Sending is refused up front, with a clear message and no units taken,
+  while the review is open or if the networks refused the name.
+- The callback (unsigned, so only a prompt) and a 15-minute job re-read
+  the status from the provider; customers are notified on approval or
+  refusal. The job also registers older approved names never registered.
+- If a send is still refused for the sender, the name is registered then.
+- `portal`: accounts in some countries must register in the provider's
+  portal (Sender ID Management). Admins are emailed; after registering
+  there, press **Check with provider** in admin → Sender IDs.
+- Send replies are matched by recipient; numbers the provider lists under
+  "invalid numbers" fail on their own. Customers see the reason on the
+  send result ("Why: …"). Provider account problems (balance, inactive
+  gateway, key — HTTP 401/402/403) email the admins.
+- Provider logs: Sender ID registration / status calls appear on Providers.

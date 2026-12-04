@@ -8,6 +8,7 @@ import {
   markPaymentSuccessful,
 } from '../services/payments';
 import { verifyPaystackSignature } from '../providers/paystackClient';
+import { syncProviderRegistration } from '../services/senderIds';
 import { getPaymentByReference } from '../repositories/payments';
 import { notifyProject } from '../services/notifications';
 import { timingSafeEqual } from '../services/apiKeys';
@@ -79,6 +80,32 @@ webhooksRouter.post('/arkesel', async (c) => {
     });
   } catch (err) {
     console.error('[arkesel webhook] handler error:', err);
+    return c.json({ ok: false, reason: 'internal_error' }, 200);
+  }
+});
+
+// =================================================================
+// Arkesel — Sender ID review decision
+// =================================================================
+
+/**
+ * The provider POSTs here when a reviewer approves or rejects a Sender ID.
+ * The callback isn't signed, so it is only a prompt: the status is read
+ * back from the provider's API before anything changes.
+ */
+webhooksRouter.post('/arkesel/sender-id', async (c) => {
+  const secret = c.env.ARKESEL_WEBHOOK_SECRET;
+  if (secret && !timingSafeEqual(c.req.query('token') ?? '', secret)) {
+    return c.json({ ok: false, reason: 'unauthorized' }, 401);
+  }
+  const body = (await c.req.json().catch(() => null)) as { data?: { sender_id?: unknown } } | null;
+  const value = typeof body?.data?.sender_id === 'string' ? body.data.sender_id.trim() : '';
+  if (!value || value.length > 11) return c.json({ ok: false, reason: 'missing_sender_id' }, 400);
+  try {
+    const reg = await syncProviderRegistration(c.env, value);
+    return c.json({ ok: true, status: reg?.status ?? null });
+  } catch (err) {
+    console.error('[arkesel sender-id webhook] failed:', err);
     return c.json({ ok: false, reason: 'internal_error' }, 200);
   }
 });
