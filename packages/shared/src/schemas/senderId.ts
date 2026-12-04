@@ -47,8 +47,26 @@ export const SenderIdSchema = z.object({
   rejectedAt: z.string().datetime().nullable(),
   rejectedByAdminUid: z.string().nullable(),
   rejectionReason: z.string().nullable(),
+  /**
+   * Registration with our SMS provider. Since late 2026 the provider
+   * reviews every Sender ID itself and refuses messages from a name it
+   * hasn't approved, whatever we decided. null = not checked yet (older
+   * records); the background job registers or looks them up.
+   */
+  providerRegistration: z
+    .object({
+      status: z.enum(['pending', 'approved', 'rejected', 'block', 'portal', 'error']),
+      message: z.string().nullable(),
+      comment: z.string().nullable(),
+      submittedAt: z.string().nullable(),
+      reviewedAt: z.string().nullable(),
+      checkedAt: z.string(),
+    })
+    .nullable()
+    .optional(),
 });
 export type SenderId = z.infer<typeof SenderIdSchema>;
+export type ProviderRegistrationStatus = NonNullable<SenderId['providerRegistration']>['status'];
 
 export const SenderIdAssignmentSchema = z.object({
   projectId: z.string(),

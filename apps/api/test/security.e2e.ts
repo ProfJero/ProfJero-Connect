@@ -27,6 +27,9 @@ import {
 
 const h = await createHarness();
 const { cloud, call } = h;
+// This suite is about money and security, not Sender ID review: the fake
+// SMS provider approves registered names at once.
+cloud.provider.autoApproveRegistrations = true;
 seedPricing(cloud);
 
 const SUPER = await h.seedAdmin('root', 'super_admin');

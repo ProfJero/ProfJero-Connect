@@ -32,6 +32,13 @@ export function SendResult({ batch: initial, onNew }: { batch: SmsBatch; onNew: 
   const total = batch.totalRecipients;
   const allOk = batch.failedCount === 0 && batch.unknownCount === 0;
   const noneOk = batch.submittedCount === 0;
+  // The most common reason among failed messages, in plain words.
+  const reason = (() => {
+    const counts = new Map<string, number>();
+    for (const r of records) if (r.status === 'failed' && r.error) counts.set(r.error, (counts.get(r.error) ?? 0) + 1);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  })();
+  const senderProblem = reason ? /sender id/i.test(reason) : false;
   const Icon = inProgress ? Loader2 : allOk ? CheckCircle2 : noneOk ? XCircle : AlertTriangle;
   const color = inProgress ? 'text-[#1764e0] animate-spin' : allOk ? 'text-emerald-500' : noneOk ? 'text-rose-500' : 'text-amber-500';
 
@@ -62,6 +69,17 @@ export function SendResult({ batch: initial, onNew }: { batch: SmsBatch; onNew: 
             {batch.failedCount > 0 && ` · ${batch.failedCount.toLocaleString()} failed`}
             {batch.unknownCount > 0 && ` · ${batch.unknownCount.toLocaleString()} awaiting confirmation`}.
           </p>
+          {reason && batch.failedCount > 0 && (
+            <div role="status" className="mt-4 text-left rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-4 py-3">
+              <p className="text-xs font-semibold text-rose-800 dark:text-rose-200">Why: {reason}</p>
+              {senderProblem && (
+                <p className="text-[11px] text-rose-700 dark:text-rose-300 mt-1">
+                  The mobile networks must approve every Sender ID before it can send. It has been submitted for approval —{' '}
+                  <Link to="/messaging/sender-ids" className="font-semibold underline">check its status</Link>. You'll be notified when it's ready.
+                </p>
+              )}
+            </div>
+          )}
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
             {batch.totalUnitsCharged.toLocaleString()} units charged
             {batch.totalUnitsReleased > 0 && ` · ${batch.totalUnitsReleased.toLocaleString()} returned to your wallet`}.

@@ -2,13 +2,28 @@ import type { Env } from '../types/env';
 import type { SendResult, SmsProvider } from './sms';
 import { normalizePhone } from '../lib/phone';
 import { logProviderRequest } from '../services/providerRequests';
+import { notifyAdmins } from '../services/adminNotify';
 
 const ARKESEL_SEND_URL = 'https://sms.arkesel.com/api/v2/sms/send';
 
 interface ArkeselResponseBody {
   status?: string;
   message?: string;
-  data?: Array<{ id?: string } | string>;
+  /** [{ recipient, id }, …] and possibly { "invalid numbers": [...] }. */
+  data?: Array<{ id?: string; recipient?: string; 'invalid numbers'?: string[] } | string>;
+}
+
+/**
+ * The provider's refusal in words a customer (and an operator) can act on.
+ * Account problems (balance, inactive gateway, key) are ours, not the
+ * customer's, so they read as a temporary service problem.
+ */
+export function describeSendRefusal(status: number, apiMessage: string): string {
+  const m = apiMessage.toLowerCase();
+  if (/sender/.test(m)) return `Sender ID not approved by the networks yet (provider: ${apiMessage})`;
+  if (status === 402 || /balance|coverage/.test(m)) return `SMS service temporarily unavailable — provider balance or coverage (provider: ${apiMessage})`;
+  if (status === 401 || status === 403 || /gateway|key|unauthori/.test(m)) return `SMS service temporarily unavailable — provider account problem (provider: ${apiMessage})`;
+  return `Provider refused the message (${status}): ${apiMessage}`;
 }
 
 export function createArkeselSmsProvider(
@@ -91,7 +106,12 @@ export function createArkeselSmsProvider(
       if (!res.ok) {
         const apiMessage =
           body?.message ?? body?.status ?? `HTTP ${res.status}`;
-        const err = `Arkesel ${res.status}: ${apiMessage}`;
+        const err = describeSendRefusal(res.status, apiMessage);
+        console.error(`[arkesel send] HTTP ${res.status} sender=${senderId}: ${apiMessage}`);
+        if (res.status === 401 || res.status === 402 || res.status === 403) {
+          await notifyAdmins(env, 'emailOnProviderLowBalance', `SMS provider refused messages (HTTP ${res.status})`,
+            `The SMS provider refused a send: "${apiMessage}". Customers can't send until this is fixed (top up the SMS balance, or check the API key / gateway in the provider dashboard).`);
+        }
         await logProviderRequest(env, {
           providerId,
           operation: 'send_sms',
@@ -118,6 +138,14 @@ export function createArkeselSmsProvider(
         };
       }
 
+      // A 2xx that still says "error" is a refusal too.
+      if (body?.status && body.status.toLowerCase() === 'error') {
+        const err = describeSendRefusal(res.status, body.message ?? 'error');
+        console.error(`[arkesel send] ${res.status} status=error sender=${senderId}: ${body.message}`);
+        await logProviderRequest(env, { providerId, operation: 'send_sms', status: 'error', httpStatus: res.status, durationMs: Date.now() - started, summary, error: err });
+        return { results: recipients.map<SendResult>((r) => ({ recipient: r, status: 'failed', providerMessageId: null, error: err })) };
+      }
+
       const data = Array.isArray(body?.data) ? body.data : [];
       await logProviderRequest(env, {
         providerId,
@@ -129,14 +157,38 @@ export function createArkeselSmsProvider(
         error: null,
       });
 
+      // Match ids by recipient (the list can also hold an "invalid numbers"
+      // entry, so positions don't line up); fall back to position.
+      const invalid = new Set<string>();
+      const byRecipient = new Map<string, string[]>();
+      const ordered: Array<string | null> = [];
+      for (const entry of data) {
+        if (typeof entry === 'string') {
+          ordered.push(entry);
+          continue;
+        }
+        if (!entry || typeof entry !== 'object') continue;
+        const bad = entry['invalid numbers'];
+        if (Array.isArray(bad)) {
+          for (const n of bad) invalid.add(normalizePhone(String(n)));
+          continue;
+        }
+        const id = entry.id ? String(entry.id) : null;
+        ordered.push(id);
+        if (entry.recipient && id) {
+          const key = normalizePhone(String(entry.recipient));
+          byRecipient.set(key, [...(byRecipient.get(key) ?? []), id]);
+        }
+      }
+
       return {
         results: recipients.map<SendResult>((original, i) => {
-          const entry = data[i];
-          let id: string | null = null;
-          if (typeof entry === 'string') id = entry;
-          else if (entry && typeof entry === 'object' && 'id' in entry) {
-            id = (entry.id as string | undefined) ?? null;
+          const key = normalized[i];
+          if (invalid.has(key)) {
+            return { recipient: original, status: 'failed', providerMessageId: null, error: 'Invalid phone number (refused by the provider)' };
           }
+          const queue = byRecipient.get(key);
+          const id = queue?.length ? queue.shift()! : byRecipient.size === 0 ? (ordered[i] ?? null) : null;
           return {
             recipient: original,
             status: 'submitted',

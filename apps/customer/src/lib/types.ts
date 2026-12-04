@@ -129,7 +129,9 @@ export interface CustomerSenderId {
   /** Automatic check findings (why it needs review). */
   checks: string[];
   /** Our SMS provider's verification, which starts on the first send. Null until approved. */
-  providerStatus: 'not_sent' | 'pending' | 'verified' | 'rejected' | null;
+  providerStatus: 'review' | 'not_sent' | 'pending' | 'verified' | 'rejected' | null;
+  /** Reviewer's note when the networks refused it. */
+  providerNote?: string | null;
   providerFirstSentAt: string | null;
   providerVerifiedAt: string | null;
 }

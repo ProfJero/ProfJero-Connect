@@ -27,7 +27,7 @@ interface SystemResponse {
     emailConfigured: boolean;
     customerAppUrl: string | null;
   };
-  jobs: Partial<Record<'reconciliation' | 'providerCleanup' | 'balanceRefresh' | 'dispatcher' | 'dataBundleSync' | 'dataOrders', JobRun>>;
+  jobs: Partial<Record<'reconciliation' | 'providerCleanup' | 'balanceRefresh' | 'dispatcher' | 'dataBundleSync' | 'dataOrders' | 'senderIdRegistrations', JobRun>>;
   queues: {
     unknownRecords: number;
     unknownOlderThanHour: number;
@@ -132,6 +132,12 @@ export function SystemSection() {
             value={data.jobs.dataOrders ? timeAgo(data.jobs.dataOrders.lastRunAt) : 'Never run'}
             health={data.jobs.dataOrders ? (data.jobs.dataOrders.ok ? 'ok' : 'bad') : 'warn'}
             hint={data.jobs.dataOrders?.summary}
+          />
+          <Row
+            label="Sender IDs: network approval checks (every 15 min)"
+            value={data.jobs.senderIdRegistrations ? timeAgo(data.jobs.senderIdRegistrations.lastRunAt) : 'Never run'}
+            health={data.jobs.senderIdRegistrations ? (data.jobs.senderIdRegistrations.ok ? 'ok' : 'bad') : 'warn'}
+            hint={data.jobs.senderIdRegistrations?.summary ?? 'Registers new Sender IDs with the SMS provider and follows their review.'}
           />
           <Row
             label="Data bundle catalogue sync (every 6 h)"

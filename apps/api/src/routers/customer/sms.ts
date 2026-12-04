@@ -63,7 +63,8 @@ function toCustomerRecord(r: SmsRecord) {
     status: r.status,
     unitsCharged: r.unitsCharged,
     unitsReleased: r.unitsReleased,
-    error: scrubProviderNames(r.providerError),
+    // Plain reason only: the provider's own wording stays in admin logs.
+    error: scrubProviderNames(r.providerError)?.replace(/\s*\(provider: [^)]*\)\s*$/, '') ?? null,
     updatedAt: r.updatedAt,
   };
 }

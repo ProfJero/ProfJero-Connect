@@ -13,7 +13,8 @@ export type JobName =
   | 'balanceRefresh'
   | 'dispatcher'
   | 'dataBundleSync'
-  | 'dataOrders';
+  | 'dataOrders'
+  | 'senderIdRegistrations';
 
 export interface JobRun {
   lastRunAt: string;

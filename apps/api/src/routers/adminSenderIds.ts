@@ -17,6 +17,7 @@ import {
   rejectSenderIdValue,
   revokeAssignment,
   setSenderIdProviderStatus,
+  syncProviderRegistration,
 } from '../services/senderIds';
 import {
   listPendingAssignments,
@@ -258,5 +259,18 @@ adminSenderIdsRouter.post(
     } catch (err) {
       throw new HTTPException(400, { message: err instanceof Error ? err.message : 'Update failed.' });
     }
+  },
+);
+
+// --- POST /admin/sender-ids/:value/provider-sync ---
+// Register the name with our SMS provider if it isn't yet, and read its
+// review status (after registering it in the provider's portal, say).
+adminSenderIdsRouter.post(
+  '/:value/provider-sync',
+  requireRole('super_admin', 'admin'),
+  async (c) => {
+    const value = parseValue(c.req.param('value'));
+    const registration = await syncProviderRegistration(c.env, value, { register: true });
+    return c.json({ value, providerRegistration: registration ?? null });
   },
 );

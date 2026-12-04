@@ -153,6 +153,9 @@ export function SenderIdsPage() {
                           <>
                             <Badge tone={SENDER_ID_PROVIDER_STATUS[row.providerStatus].tone} label={SENDER_ID_PROVIDER_STATUS[row.providerStatus].label} />
                             <span className="block mt-1 text-[11px] text-slate-500 dark:text-slate-400 leading-snug">{SENDER_ID_PROVIDER_STATUS[row.providerStatus].hint}</span>
+                            {row.providerStatus === 'rejected' && row.providerNote && (
+                              <span className="block mt-1 text-[11px] text-rose-700 dark:text-rose-300 leading-snug">Reason: {row.providerNote}</span>
+                            )}
                           </>
                         ) : (
                           <span className="text-slate-500 dark:text-slate-400">—</span>

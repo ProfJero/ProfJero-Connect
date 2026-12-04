@@ -30,6 +30,18 @@ const router = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
  * assignment is simply "pending"; a rejected value explains itself via
  * `reason`.
  */
+/**
+ * Network status for the customer: "review" while the provider's
+ * registration review is open, "rejected" if the networks refused it,
+ * otherwise first-send verification (not_sent → pending → verified).
+ */
+function customerProviderStatus(a: SenderIdAssignment, value: SenderId | null) {
+  const reg = value?.providerRegistration?.status;
+  if (reg === 'pending' || reg === 'portal') return 'review' as const;
+  if (reg === 'rejected' || reg === 'block') return 'rejected' as const;
+  return a.providerStatus ?? 'not_sent';
+}
+
 function toCustomerSenderId(a: SenderIdAssignment, value: SenderId | null) {
   let reason: string | null = null;
   if (a.status === 'rejected' || a.status === 'revoked') {
@@ -48,7 +60,11 @@ function toCustomerSenderId(a: SenderIdAssignment, value: SenderId | null) {
     decidedAt: a.decidedAt,
     /** Automatic screen findings shown to the customer (review / reject reasons). */
     checks: a.autoCheck?.messages ?? [],
-    providerStatus: a.status === 'approved' ? (a.providerStatus ?? 'not_sent') : null,
+    providerStatus: a.status === 'approved' ? customerProviderStatus(a, value) : null,
+    /** Reviewer's note when the networks refused the name. */
+    providerNote: value?.providerRegistration?.status === 'rejected' || value?.providerRegistration?.status === 'block'
+      ? (value.providerRegistration.comment ?? value.providerRegistration.message ?? null)
+      : (a.providerNote ?? null),
     providerFirstSentAt: a.providerFirstSentAt ?? null,
     providerVerifiedAt: a.providerVerifiedAt ?? null,
   };
