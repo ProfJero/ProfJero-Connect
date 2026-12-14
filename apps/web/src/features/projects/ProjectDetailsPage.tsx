@@ -1,6 +1,7 @@
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { ArrowLeft, AlertCircle, Info, BadgeCheck, Key, Plus } from 'lucide-react';
+import { ArrowLeft, AlertCircle, BadgeCheck, Key, Plus } from 'lucide-react';
 import { useApi } from '../../lib/useApi';
+import { ProjectMetrics } from '../../components/projects/ProjectMetrics';
 import { splitDateTime } from '../../lib/datetime';
 import { cn } from '../../lib/utils';
 import type {
@@ -23,13 +24,6 @@ const ASSIGNMENT_STATUS_STYLES: Record<SenderIdAssignmentStatus, string> = {
   revoked: 'bg-slate-100 text-slate-600 border-slate-200',
 };
 
-const PENDING_PANELS = [
-  'Wallet balance and transaction history — needs wallet endpoints',
-  'SMS activity table — needs SMS log endpoints',
-  'Usage charts and cost estimates — needs SMS aggregates',
-  'Project events log — needs audit log endpoints',
-  'Daily and monthly limits — needs limits configuration',
-];
 
 export function ProjectDetailsPage() {
   const { id } = useParams<{ id: string }>();
@@ -253,41 +247,7 @@ export function ProjectDetailsPage() {
         )}
       </div>
 
-      {/* Pending panels notice */}
-      <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5 sm:p-6">
-        <div className="flex items-start gap-3.5">
-          <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
-            <Info className="w-5 h-5" strokeWidth={2} />
-          </div>
-          <div className="min-w-0">
-            <h3 className="font-bold text-sm text-slate-800">
-              Detailed metrics coming soon
-            </h3>
-            <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-              This page previously showed usage charts, wallet balance, SMS
-              activity, limits, and API key data — all fabricated for the
-              frontend build. Those panels will return here as their backend
-              endpoints are implemented.
-            </p>
-
-            <ul className="mt-4 space-y-1.5">
-              {PENDING_PANELS.map((line) => (
-                <li
-                  key={line}
-                  className="flex items-start gap-2 text-xs text-slate-600"
-                >
-                  <span className="w-1 h-1 rounded-full bg-slate-400 mt-1.5 shrink-0" />
-                  <span>{line}</span>
-                </li>
-              ))}
-            </ul>
-
-            <p className="mt-5 text-[11px] text-slate-500 font-mono">
-              Project ID: {project.id}
-            </p>
-          </div>
-        </div>
-      </div>
+      <ProjectMetrics projectId={project.id} />
     </main>
   );
 }

@@ -50,6 +50,7 @@ import {
 import type { AuthVariables, Env } from '../types/env';
 
 import { DomainError } from '../lib/domainError';
+import { getProjectOverview } from '../services/projectOverview';
 
 export const adminProjectsRouter = new Hono<{
   Bindings: Env;
@@ -88,6 +89,18 @@ adminProjectsRouter.get('/:id', async (c) => {
   const project = await getProject(c.env, c.req.param('id'));
   if (!project) throw new HTTPException(404, { message: 'Project not found.' });
   return c.json(ProjectResponseSchema.parse({ project }));
+});
+
+// --- GET /admin/projects/:id/overview?days=7|30|90 ---
+// Wallet, ledger, SMS activity, money in, data purchases, events, keys,
+// Sender IDs and limits for the project page (one request).
+adminProjectsRouter.get('/:id/overview', async (c) => {
+  const id = c.req.param('id');
+  const project = await getProject(c.env, id);
+  if (!project) throw new HTTPException(404, { message: 'Project not found.' });
+  const raw = Number(c.req.query('days') ?? 30);
+  const days = [7, 30, 90].includes(raw) ? raw : 30;
+  return c.json(await getProjectOverview(c.env, id, days));
 });
 
 adminProjectsRouter.post(

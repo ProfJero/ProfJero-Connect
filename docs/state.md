@@ -1319,3 +1319,27 @@ What the platform does now (`providers/arkeselSenderIds.ts`,
   send result ("Why: …"). Provider account problems (balance, inactive
   gateway, key — HTTP 401/402/403) email the admins.
 - Provider logs: Sender ID registration / status calls appear on Providers.
+
+---
+
+## 22. Content filter, setup sign-out, project metrics, split reports (2026-12-14)
+
+- **"Your message contains prohibited content" (422)** is the SMS provider's
+  content filter refusing the wording (not the account or Sender ID). It
+  publishes no word list. `packages/shared/src/lib/smsContentCheck.ts`
+  lists words such filters commonly block (refund, PIN, prize, links…):
+  the compose forms (customer and admin) warn while typing, and a refusal
+  is explained as "Blocked by the networks' content filter. Likely cause:
+  "refund" (…)". Nothing is charged for a refused message.
+- **Finish setting up** (`/complete-setup`) shows "Signed in as …" with
+  Sign out, and "Sign out and use a different account".
+- **Admin project page**: real metrics from `GET /admin/projects/:id/overview?days=`
+  (wallet + ledger, SMS usage chart and recent sends, top-ups, estimated
+  provider cost and SMS profit, data purchases, audit events, limits).
+  Each panel loads independently.
+- **Reports**: tabs Overview / SMS / Data bundles, from
+  `GET /admin/reports/profit?days=` (super admin, admin, finance).
+  SMS profit (cash basis) = top-ups + service charge − gateway fee −
+  units sent × provider cost per unit (set on Providers). Data profit =
+  per delivered order after gateway and provider top-up fees, minus the
+  gateway fee kept on refunded orders. Overview = the two added up.

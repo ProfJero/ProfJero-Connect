@@ -163,4 +163,29 @@ test.describe('admin dashboard', () => {
     await expect(page.locator('link[rel="icon"][href="/favicon.ico"]')).toHaveCount(1);
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
   });
+
+  test('reports: separate SMS and data bundle reports, plus the overall profit', async ({ page }) => {
+    await adminLogin(page);
+    await page.goto(`${ADMIN_URL}/reports`);
+    await expect(page.getByRole('heading', { level: 1, name: 'Reports' })).toBeVisible();
+    await expect(page.getByText('Total profit (all services)')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Whole platform' })).toBeVisible();
+    await page.getByRole('tab', { name: 'SMS' }).click();
+    await expect(page.getByRole('heading', { name: 'How SMS profit is worked out' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'How data profit is worked out' })).toHaveCount(0);
+    await page.getByRole('tab', { name: 'Data bundles' }).click();
+    await expect(page.getByRole('heading', { name: 'How data profit is worked out' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'How SMS profit is worked out' })).toHaveCount(0);
+  });
+
+  test('a project page shows real metrics, not "coming soon"', async ({ page }) => {
+    await adminLogin(page);
+    const list = (await adminApi('GET', '/admin/projects')) as { projects: Array<{ id: string }> };
+    expect(list.projects.length).toBeGreaterThan(0);
+    await page.goto(`${ADMIN_URL}/projects/${list.projects[0].id}`);
+    await expect(page.getByRole('heading', { name: 'Activity & money' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Limits in force' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Wallet transactions' })).toBeVisible();
+    await expect(page.getByText(/coming soon/i)).toHaveCount(0);
+  });
 });

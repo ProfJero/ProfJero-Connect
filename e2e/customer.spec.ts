@@ -393,5 +393,30 @@ test.describe('customer app', () => {
     await page.waitForURL(/\/dashboard/);
     await expect(page.getByText('Link Users Ltd').first()).toBeVisible();
   });
-});
 
+  test('finishing setup can be abandoned: sign out from the setup page', async ({ page }) => {
+    // Signing in by link with an email that has no account yet lands on "Finish setting up".
+    const email = `newbie${Date.now().toString(36)}@example.com`;
+    await page.goto(`${CUSTOMER_URL}/login`);
+    await page.getByRole('button', { name: 'Email me a sign-in link instead' }).click();
+    await page.fill('#login-email', email);
+    await page.getByRole('button', { name: 'Email me a sign-in link' }).click();
+    await expect(page.getByRole('heading', { name: 'Check your inbox' })).toBeVisible();
+    await page.goto(`${CUSTOMER_URL}/auth/link?apiKey=test-api-key&oobCode=setup1&mode=signIn&lang=en`);
+    await page.waitForURL(/\/complete-setup/);
+    await expect(page.getByText(`Signed in as ${email}`)).toBeVisible();
+    await expect(page.getByLabel('Your name')).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out and use a different account' }).click();
+    await page.waitForURL(/\/login/);
+    await page.goto(`${CUSTOMER_URL}/dashboard`);
+    await page.waitForURL(/\/login/);
+  });
+
+  test('composing warns about words content filters block', async ({ page }) => {
+    await customerSignup(page, 'Filter Check Ltd');
+    await page.goto(`${CUSTOMER_URL}/messaging/sms`);
+    await page.locator('#message').fill('Your refund has been processed. Click here: bit.ly/x');
+    await expect(page.getByText(/content filter often blocks/)).toBeVisible();
+    await expect(page.getByText(/"refund"/).first()).toBeVisible();
+  });
+});
