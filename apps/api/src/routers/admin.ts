@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { getProfitReport } from '../services/profitReport';
+import { requireRole } from '../middleware/roles';
 import { AdminHealthResponseSchema, AdminMeResponseSchema } from '@profjero/shared';
 import { requireAuth } from '../middleware/auth';
 import { adminProjectsRouter } from './adminProjects';
@@ -47,4 +49,11 @@ adminRouter.route('/sender-ids', adminSenderIdsRouter);
 adminRouter.route('/pricing', adminPricingRouter);
 adminRouter.route('/payments', adminPaymentsRouter);
 adminRouter.route('/providers', adminProvidersRouter);
+// --- GET /admin/reports/profit?days= — SMS and data profit, separately and combined ---
+adminRouter.get('/reports/profit', requireRole('super_admin', 'admin', 'finance'), async (c) => {
+  const raw = Number(c.req.query('days') ?? 30);
+  const days = [1, 7, 30, 90, 180, 365].includes(raw) ? raw : 30;
+  return c.json(await getProfitReport(c.env, days));
+});
+
 adminRouter.route('/', adminPlatformRouter);

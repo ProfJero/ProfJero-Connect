@@ -835,4 +835,75 @@ await step('auto-approval can be switched off: every request then waits for an a
   await call('PUT', '/admin/settings/sms', { token: root, body: { ...cur, senderIdAutoApproval: true } });
 });
 
+// =====================================================================
+section('Content filter, project page and profit reports');
+// =====================================================================
+
+await step('a message blocked by the content filter says why (likely words) and costs nothing', async () => {
+  const MSG = 'We sincerely apologise for the earlier inconvenience with our data bundle which resulted in the refund\nThe network issue has been resolved, and data bundle services are fully operational.\nYou may now proceed to place your order.\nThank you for your patience and for choosing ProfJero Connect.';
+  cloud.provider.mode = 'ok';
+  cloud.provider.delayMs = 0;
+  // The name itself is approved by the networks; only the wording is a problem.
+  cloud.put('senderIds/KOJOSTORE', { ...cloud.get('senderIds/KOJOSTORE')!, providerRegistration: { status: 'approved', message: null, comment: null, submittedAt: null, reviewedAt: null, checkedAt: new Date().toISOString() } });
+  const before = Number(walletOf(kojo.pid).availableUnits);
+  const sent = await call('POST', '/customer/sms/send', { token: kojo.token, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'KOJOSTORE', message: MSG, recipients: ['0241112290'] }, env: { SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } });
+  assert.equal(sent.status, 201, JSON.stringify(sent.body));
+  await drainBackground();
+  const b = await call('GET', `/customer/sms/batches/${sent.body.batch.id}`, { token: kojo.token });
+  assert.equal(b.body.batch.failedCount, 1);
+  const err = b.body.records[0].error as string;
+  assert.match(err, /content filter/);
+  assert.match(err, /"refund"/);
+  assert.ok(!/provider:|arkesel|prohibited content/i.test(err), err);
+  assert.equal(Number(walletOf(kojo.pid).availableUnits), before, 'nothing charged');
+  // Admins still see the provider's own words.
+  const rec = cloud.list('smsRecords').find((x) => x.data.batchId === sent.body.batch.id)!;
+  assert.match(String(rec.data.providerError), /prohibited content/);
+  // Not mistaken for a Sender ID problem.
+  const a = cloud.get(`senderIdAssignments/${kojo.pid}__KOJOSTORE`)!;
+  assert.notEqual(a.providerStatus, 'rejected');
+});
+
+// The SMS provider's cost per unit, as set on Providers.
+cloud.put('providers/sms_gw_01', { service: 'sms', label: 'SMS gateway', status: 'active', costPerUnitGhs: 0.025, driver: 'arkesel', updatedAt: new Date().toISOString(), updatedBy: 'root' });
+
+await step('the admin project page shows real wallet, SMS, money, events and limits', async () => {
+  const r = await call('GET', `/admin/projects/${kojo.pid}/overview?days=30`, { token: rootTok });
+  assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 300));
+  assert.equal(r.body.wallet.ok, true);
+  assert.equal(r.body.wallet.data.availableUnits, Number(walletOf(kojo.pid).availableUnits));
+  assert.equal(r.body.transactions.ok, true);
+  assert.ok(r.body.transactions.data.length > 0);
+  assert.equal(r.body.sms.ok, true);
+  assert.ok(r.body.sms.data.sent > 0);
+  assert.equal(r.body.sms.data.series.length, 30);
+  assert.equal(r.body.sms.data.providerCostGhs, Math.round(r.body.sms.data.unitsUsed * 0.025 * 100) / 100);
+  assert.equal(r.body.payments.ok, true);
+  assert.ok(r.body.payments.data.count >= 1);
+  assert.equal(r.body.limits.maxRecipientsPerSend > 0, true);
+  assert.equal(r.body.events.ok, true);
+  assert.equal((await call('GET', '/admin/projects/nope/overview', { token: rootTok })).status, 404);
+});
+
+await step('reports: SMS and data profit are separate, and the overall profit adds them up', async () => {
+  const { resetProfitReportCache } = await import('../src/services/profitReport');
+  resetProfitReportCache();
+  const r = await call('GET', '/admin/reports/profit?days=30', { token: rootTok });
+  assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 300));
+  const { sms, data, overall, fees } = r.body;
+  assert.ok(sms.payments >= 1 && sms.unitsSent > 0);
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) <= 0.011, `${a} vs ${b}`);
+  near(sms.gatewayFeeGhs, sms.chargedGhs * fees.gatewayFeePercent / 100);
+  near(sms.netReceivedGhs, sms.chargedGhs - sms.gatewayFeeGhs);
+  near(sms.providerCostGhs, sms.unitsSent * 0.025);
+  near(sms.profitGhs, sms.netReceivedGhs - sms.providerCostGhs);
+  near(overall.profitGhs, sms.profitGhs + data.profitGhs);
+  assert.equal(r.body.series.length, 30);
+  // Roles: finance yes, viewer no.
+  await h.seedAdmin('fin', 'finance');
+  assert.equal((await call('GET', '/admin/reports/profit?days=7', { token: await h.token('fin', 'fin@ops.example') })).status, 200);
+  await h.seedAdmin('view2', 'viewer');
+  assert.equal((await call('GET', '/admin/reports/profit?days=7', { token: await h.token('view2', 'view2@ops.example') })).status, 403);
+});
+
 finish('Features suite');

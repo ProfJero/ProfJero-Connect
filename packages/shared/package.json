@@ -29,6 +29,10 @@
     "./email-check": {
       "types": "./src/lib/emailCheck.ts",
       "default": "./src/lib/emailCheck.ts"
+    },
+    "./sms-content-check": {
+      "types": "./src/lib/smsContentCheck.ts",
+      "default": "./src/lib/smsContentCheck.ts"
     }
   },
   "scripts": {

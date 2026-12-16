@@ -408,6 +408,10 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
         if (provider.mode === 'http400') return json({ status: 'error', message: 'Invalid Sender Id' }, 400);
         if (provider.mode === 'http503') return json({ status: 'error', message: 'Service Unavailable' }, 503);
         const body = JSON.parse(String(init.body));
+        // The provider's content filter (it publishes no list; "refund" is one it blocks).
+        if (/\brefund/i.test(String(body.message ?? ''))) {
+          return json({ status: 'error', message: 'Your message contains prohibited content.' }, 422);
+        }
         if (provider.requireApprovedSender && provider.senderIds.get(body.sender)?.status !== 'approved') {
           return json({ status: 'error', message: 'Invalid Sender ID' }, 422);
         }

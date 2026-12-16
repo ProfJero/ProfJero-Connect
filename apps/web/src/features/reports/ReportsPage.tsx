@@ -25,6 +25,9 @@ import { UsageTrendsChart } from '../../components/reports/UsageTrendsChart';
 import { ProviderActivityCard } from '../../components/reports/ProviderActivityCard';
 import { ReportsFooterBanners } from '../../components/reports/ReportsFooterBanners';
 import { useApi } from '../../lib/useApi';
+import { useSearchParams } from 'react-router-dom';
+import { useAuth } from '../../lib/auth';
+import { OverviewReport, SmsProfitReport, DataProfitReport, type ProfitReport } from '../../components/reports/ProfitReports';
 import { cn } from '../../lib/utils';
 import {
   computeDonutSegments,
@@ -67,8 +70,8 @@ function dailyLabels(days: number): string {
   return `last ${days} days`;
 }
 
-export function ReportsPage() {
-  const [period, setPeriod] = useState<PeriodKey>('30d');
+/** SMS activity charts and tables (the SMS tab of Reports). */
+function SmsActivityReport({ period }: { period: PeriodKey }) {
   // "Now" for the summary windows, fixed when the page opens (render must be pure).
   const [now] = useState(() => Date.now());
   const periodDays = PERIODS.find((p) => p.key === period)?.days ?? 30;
@@ -331,8 +334,7 @@ export function ReportsPage() {
   };
 
   return (
-    <main className="p-4 sm:p-6 lg:p-7 space-y-6 flex-1">
-      <h1 className="sr-only">Reports</h1>
+    <div className="space-y-6">
       {error && (
         <div className="flex items-start gap-2.5 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2} />
@@ -348,33 +350,6 @@ export function ReportsPage() {
           </button>
         </div>
       )}
-
-      {/* Filter bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 shadow-xs">
-            <Calendar className="w-4 h-4 text-slate-500" strokeWidth={2} />
-            <span>{formatRangeLabel(periodDays)}</span>
-          </div>
-
-          <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600">
-            {PERIODS.map((p) => (
-              <button
-                key={p.key}
-                onClick={() => setPeriod(p.key)}
-                className={cn(
-                  'px-2.5 py-1 rounded transition',
-                  period === p.key
-                    ? 'bg-[#1976d2] text-white shadow-xs font-semibold'
-                    : 'hover:text-slate-900',
-                )}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
 
       {/* KPI cards */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -417,6 +392,97 @@ export function ReportsPage() {
       </section>
 
       <ReportsFooterBanners />
+    </div>
+  );
+}
+
+type ReportTab = 'overview' | 'sms' | 'data';
+const TABS: Array<{ id: ReportTab; label: string }> = [
+  { id: 'overview', label: 'Overview (all services)' },
+  { id: 'sms', label: 'SMS' },
+  { id: 'data', label: 'Data bundles' },
+];
+
+/**
+ * Reports: SMS and data bundles each have their own report and profit
+ * (they earn money differently); the overview adds them up.
+ */
+export function ReportsPage() {
+  const [params, setParams] = useSearchParams();
+  const tab: ReportTab = (TABS.find((t) => t.id === params.get('tab'))?.id ?? 'overview');
+  const [period, setPeriod] = useState<PeriodKey>('30d');
+  const periodDays = PERIODS.find((p) => p.key === period)?.days ?? 30;
+  const { user } = useAuth();
+  const canSeeProfit = ['super_admin', 'admin', 'finance'].includes(user?.role ?? '');
+  const profit = useApi<ProfitReport>(canSeeProfit ? `/admin/reports/profit?days=${periodDays}` : null);
+
+  return (
+    <main className="p-4 sm:p-6 lg:p-7 space-y-6 flex-1">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 tracking-tight">Reports</h1>
+          <p className="text-xs text-slate-600 mt-0.5">SMS and data bundles are reported separately, each with its own profit. The overview adds them up.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 shadow-xs">
+            <Calendar className="w-4 h-4 text-slate-500" strokeWidth={2} />
+            <span>{formatRangeLabel(periodDays)}</span>
+          </div>
+          <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700" role="group" aria-label="Period">
+            {PERIODS.map((p) => (
+              <button
+                key={p.key}
+                type="button"
+                aria-pressed={period === p.key}
+                onClick={() => setPeriod(p.key)}
+                className={cn('px-2.5 py-1 rounded transition', period === p.key ? 'bg-[#1976d2] text-white shadow-xs font-semibold' : 'hover:text-slate-900')}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div role="tablist" aria-label="Report" className="flex flex-wrap gap-1.5 border-b border-slate-200">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => setParams(t.id === 'overview' ? {} : { tab: t.id }, { replace: true })}
+            className={cn(
+              '-mb-px px-4 py-2.5 text-xs font-semibold border-b-2 transition',
+              tab === t.id ? 'border-[#1976d2] text-[#1565c0]' : 'border-transparent text-slate-600 hover:text-slate-900',
+            )}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {profit.error && !profit.data && (
+        <div className="flex items-start gap-2.5 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2} />
+          <div className="flex-1">Could not load the profit report: {profit.error.message}</div>
+          <button type="button" onClick={profit.reload} className="text-[11px] font-semibold underline shrink-0">Retry</button>
+        </div>
+      )}
+
+      {!canSeeProfit && tab !== 'sms' && (
+        <div role="status" className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700">
+          Profit and money reports are available to super admins, admins and finance. The SMS tab shows activity.
+        </div>
+      )}
+      {tab === 'overview' && <OverviewReport report={profit.data ?? null} loading={profit.loading} />}
+      {tab === 'sms' && (
+        <>
+          <SmsProfitReport report={profit.data ?? null} loading={profit.loading} />
+          <SmsActivityReport period={period} />
+        </>
+      )}
+      {tab === 'data' && <DataProfitReport report={profit.data ?? null} loading={profit.loading} />}
     </main>
   );
 }

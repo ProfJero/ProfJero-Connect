@@ -535,4 +535,25 @@ await step('the dashboard overview covers every service in one request', async (
   assert.ok(empty.body.attention.some((a: { id: string }) => a.id === 'no_sender'));
 });
 
+await step('the data bundle report counts every delivered order with its real profit, and refunds cost the gateway fee', async () => {
+  const { resetProfitReportCache } = await import('../src/services/profitReport');
+  resetProfitReportCache();
+  const r = await call('GET', '/admin/reports/profit?days=30', { token: root });
+  assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 200));
+  const all = cloud.list('dataOrders').map((d) => d.data);
+  const delivered = all.filter((o) => o.orderStatus === 'delivered' && o.paymentStatus === 'paid');
+  assert.equal(r.body.data.delivered, delivered.length);
+  const fees = r.body.fees;
+  let expected = 0;
+  for (const o of delivered) {
+    const price = Number(o.amountPesewas) / 100;
+    expected += dataProfit({ priceGhs: price, providerCostGhs: Number(o.providerCostGhs), chargedPesewas: Number(o.chargePesewas ?? o.amountPesewas), fees }).profitGhs;
+  }
+  const lost = all.filter((o) => o.paymentStatus === 'paid' && (o.orderStatus === 'refunded' || o.orderStatus === 'failed'))
+    .reduce((s, o) => s + (Number(o.chargePesewas ?? o.amountPesewas) / 100) * fees.gatewayFeePercent / 100, 0);
+  assert.ok(Math.abs(r.body.data.profitGhs - (expected - lost)) <= 0.02, `${r.body.data.profitGhs} vs ${expected - lost}`);
+  assert.ok(r.body.data.refundLossGhs > 0);
+  assert.ok(r.body.data.byNetwork.some((n: { network: string }) => n.network === 'MTN'));
+});
+
 finish('Data bundles suite');

@@ -1,5 +1,5 @@
 import { Users, MessageSquare, AlertCircle, Info } from 'lucide-react';
-import { getSegmentInfo } from '@profjero/shared';
+import { findContentRisks, getSegmentInfo } from '@profjero/shared';
 
 interface Props {
   recipientsText: string;
@@ -84,6 +84,11 @@ export function StepCompose({
           <p className="mt-1.5 text-[11px] text-amber-700">
             Message contains characters outside GSM-7 ({seg.nonGsmChars.slice(0, 5).join(' ')})
             — billed at UCS-2 rates (67 chars per segment).
+          </p>
+        )}
+        {findContentRisks(message).length > 0 && (
+          <p role="status" className="mt-1.5 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+            Content filters often block: {findContentRisks(message).map((r) => `"${r.word}" (${r.tip})`).join('; ')}.
           </p>
         )}
       </div>

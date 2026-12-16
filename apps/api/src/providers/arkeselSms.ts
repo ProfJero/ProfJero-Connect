@@ -3,6 +3,7 @@ import type { SendResult, SmsProvider } from './sms';
 import { normalizePhone } from '../lib/phone';
 import { logProviderRequest } from '../services/providerRequests';
 import { notifyAdmins } from '../services/adminNotify';
+import { findContentRisks } from '@profjero/shared';
 
 const ARKESEL_SEND_URL = 'https://sms.arkesel.com/api/v2/sms/send';
 
@@ -18,8 +19,16 @@ interface ArkeselResponseBody {
  * Account problems (balance, inactive gateway, key) are ours, not the
  * customer's, so they read as a temporary service problem.
  */
-export function describeSendRefusal(status: number, apiMessage: string): string {
+export function describeSendRefusal(status: number, apiMessage: string, text?: string): string {
   const m = apiMessage.toLowerCase();
+  // Content filter: the wording was blocked, not the account or the Sender ID.
+  if (/prohibit|spam|content|forbidden word|not allowed/.test(m) && !/sender/.test(m)) {
+    const risks = text ? findContentRisks(text) : [];
+    const hint = risks.length
+      ? ` Likely cause: ${risks.map((r) => `"${r.word}" (${r.tip})`).join('; ')}.`
+      : ' Reword the message (avoid words like refund, prize, PIN or links) and try again.';
+    return `Blocked by the networks' content filter.${hint} (provider: ${apiMessage})`;
+  }
   if (/sender/.test(m)) return `Sender ID not approved by the networks yet (provider: ${apiMessage})`;
   if (status === 402 || /balance|coverage/.test(m)) return `SMS service temporarily unavailable — provider balance or coverage (provider: ${apiMessage})`;
   if (status === 401 || status === 403 || /gateway|key|unauthori/.test(m)) return `SMS service temporarily unavailable — provider account problem (provider: ${apiMessage})`;
@@ -106,7 +115,7 @@ export function createArkeselSmsProvider(
       if (!res.ok) {
         const apiMessage =
           body?.message ?? body?.status ?? `HTTP ${res.status}`;
-        const err = describeSendRefusal(res.status, apiMessage);
+        const err = describeSendRefusal(res.status, apiMessage, message);
         console.error(`[arkesel send] HTTP ${res.status} sender=${senderId}: ${apiMessage}`);
         if (res.status === 401 || res.status === 402 || res.status === 403) {
           await notifyAdmins(env, 'emailOnProviderLowBalance', `SMS provider refused messages (HTTP ${res.status})`,
@@ -140,7 +149,7 @@ export function createArkeselSmsProvider(
 
       // A 2xx that still says "error" is a refusal too.
       if (body?.status && body.status.toLowerCase() === 'error') {
-        const err = describeSendRefusal(res.status, body.message ?? 'error');
+        const err = describeSendRefusal(res.status, body.message ?? 'error', message);
         console.error(`[arkesel send] ${res.status} status=error sender=${senderId}: ${body.message}`);
         await logProviderRequest(env, { providerId, operation: 'send_sms', status: 'error', httpStatus: res.status, durationMs: Date.now() - started, summary, error: err });
         return { results: recipients.map<SendResult>((r) => ({ recipient: r, status: 'failed', providerMessageId: null, error: err })) };

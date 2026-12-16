@@ -39,6 +39,7 @@ export function SendResult({ batch: initial, onNew }: { batch: SmsBatch; onNew: 
     return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   })();
   const senderProblem = reason ? /sender id/i.test(reason) : false;
+  const contentProblem = reason ? /content filter/i.test(reason) : false;
   const Icon = inProgress ? Loader2 : allOk ? CheckCircle2 : noneOk ? XCircle : AlertTriangle;
   const color = inProgress ? 'text-[#1764e0] animate-spin' : allOk ? 'text-emerald-500' : noneOk ? 'text-rose-500' : 'text-amber-500';
 
@@ -72,6 +73,12 @@ export function SendResult({ batch: initial, onNew }: { batch: SmsBatch; onNew: 
           {reason && batch.failedCount > 0 && (
             <div role="status" className="mt-4 text-left rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-4 py-3">
               <p className="text-xs font-semibold text-rose-800 dark:text-rose-200">Why: {reason}</p>
+              {contentProblem && (
+                <p className="text-[11px] text-rose-700 dark:text-rose-300 mt-1">
+                  This is about the wording, not your account: the networks block messages that look like scams. Remove or
+                  rephrase the words above and send again — you were not charged for this message.
+                </p>
+              )}
               {senderProblem && (
                 <p className="text-[11px] text-rose-700 dark:text-rose-300 mt-1">
                   The mobile networks must approve every Sender ID before it can send. It has been submitted for approval —{' '}

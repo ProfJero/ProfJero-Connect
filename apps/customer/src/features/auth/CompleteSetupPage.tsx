@@ -5,7 +5,18 @@ import { firebaseAuth } from '../../lib/firebase';
 import { BrandMark } from '../../components/brand/BrandMark';
 
 export function CompleteSetupPage() {
-  const { isAuthenticated, isReady, completeSetup, firebaseDisplayName, needsVerification } = useAuth();
+  const { isAuthenticated, isReady, completeSetup, firebaseDisplayName, firebaseEmail, needsVerification, logout } = useAuth();
+  const [signingOut, setSigningOut] = useState(false);
+
+  // Changed their mind, or signed in with the wrong account: let them leave.
+  const signOut = async () => {
+    setSigningOut(true);
+    try {
+      await logout();
+    } finally {
+      navigate('/login', { replace: true });
+    }
+  };
   const navigate = useNavigate();
 
   // Google sign-ups arrive with their name already known.
@@ -60,17 +71,31 @@ export function CompleteSetupPage() {
           </div>
         </div>
 
-        <p className="text-sm text-slate-600 dark:text-slate-400 mb-6">
+        <p className="text-sm text-slate-600 dark:text-slate-400 mb-3">
           Your email is verified, but we need a few more details to finish
           creating your ProfJero Connect account.
         </p>
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs">
+          <span className="text-slate-600 dark:text-slate-300 min-w-0 truncate">
+            Signed in as <strong className="text-slate-900 dark:text-slate-100">{firebaseEmail ?? 'your account'}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={signOut}
+            disabled={signingOut}
+            className="font-semibold text-[#1a6cf0] dark:text-blue-400 hover:underline disabled:opacity-60 shrink-0"
+          >
+            {signingOut ? 'Signing out…' : 'Sign out'}
+          </button>
+        </div>
 
         <form onSubmit={onSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            <label htmlFor="setup-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Your name
             </label>
             <input
+              id="setup-name"
               type="text"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
@@ -80,10 +105,11 @@ export function CompleteSetupPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            <label htmlFor="setup-org" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Organisation name
             </label>
             <input
+              id="setup-org"
               type="text"
               value={companyName}
               onChange={(e) => setCompanyName(e.target.value)}
@@ -93,10 +119,11 @@ export function CompleteSetupPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            <label htmlFor="setup-phone" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Phone (optional)
             </label>
             <input
+              id="setup-phone"
               type="tel"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
@@ -128,6 +155,14 @@ export function CompleteSetupPage() {
             className="w-full rounded-lg bg-[#1a6cf0] hover:bg-[#1558cc] disabled:opacity-60 text-white text-sm font-medium py-2.5 transition-colors"
           >
             {submitting ? 'Finishing…' : 'Finish setup'}
+          </button>
+          <button
+            type="button"
+            onClick={signOut}
+            disabled={signingOut}
+            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60"
+          >
+            Sign out and use a different account
           </button>
         </form>
       </div>

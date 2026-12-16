@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Package, Users, MessageSquare, Info, Clock } from 'lucide-react';
 import type { SegmentInfo } from '@profjero/shared/sms-segments';
+import { findContentRisks } from '@profjero/shared/sms-content-check';
 import { RecipientPicker } from './RecipientPicker';
 import { inputClass } from '../ui/buttons';
 import { cn } from '../../lib/utils';
@@ -172,6 +173,23 @@ export function ComposeForm({
               </span>
             </p>
           )}
+
+          {(() => {
+            const risks = findContentRisks(message);
+            if (risks.length === 0) return null;
+            return (
+              <div role="status" className="mt-2 rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-2.5 text-[11px] text-amber-900 dark:text-amber-100">
+                <p className="font-semibold flex items-start gap-1.5">
+                  <Info className="w-3.5 h-3.5 shrink-0 mt-px" strokeWidth={2} />
+                  The networks' content filter often blocks messages with {risks.map((r) => `"${r.word}"`).join(', ')}.
+                </p>
+                <ul className="mt-1 ml-5 list-disc space-y-0.5">
+                  {risks.map((r) => <li key={r.word}>{r.word}: {r.tip}</li>)}
+                </ul>
+                <p className="mt-1 ml-5 text-amber-800 dark:text-amber-200">If it's blocked, nothing is charged — reword and send again.</p>
+              </div>
+            );
+          })()}
 
           <div className="mt-3 flex items-center gap-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
             <div className="w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
