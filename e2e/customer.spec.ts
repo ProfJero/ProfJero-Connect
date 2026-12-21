@@ -300,6 +300,9 @@ test.describe('customer app', () => {
     await expect(table.getByText(/invalid_type|"code"/)).toHaveCount(0);
     await page.getByRole('tab', { name: 'Needs attention' }).click();
     await expect(page.getByText('Nothing needs attention')).toBeVisible();
+    await page.getByRole('tab', { name: 'On hold' }).click();
+    await expect(page.getByRole('tab', { name: 'On hold' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByText('No orders here yet')).toBeVisible();
   });
 
   test('buy data without an account: in-page payment, pending, then track by number', async ({ page }) => {

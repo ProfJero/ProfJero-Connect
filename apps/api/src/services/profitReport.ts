@@ -66,6 +66,8 @@ export interface ProfitReport {
     orders: number;
     delivered: number;
     pending: number;
+    /** Paid, on hold: neither profit nor refunded until it is delivered or refunded. */
+    held: number;
     refunded: number;
     salesGhs: number;
     serviceChargeGhs: number;
@@ -176,7 +178,7 @@ export async function getProfitReport(env: Env, days: number): Promise<ProfitRep
   const unitsInWallets = walletDocs.reduce((s, w) => s + Number(w.data.availableUnits ?? 0) + Number(w.data.reservedUnits ?? 0), 0);
 
   // ── Data ──
-  let orders = 0, delivered = 0, pending = 0, refunded = 0;
+  let orders = 0, delivered = 0, pending = 0, refunded = 0, held = 0;
   let dSales = 0, dService = 0, dCharged = 0, dGateway = 0, dCost = 0, dDeposit = 0, dRefundLoss = 0, dProfit = 0, guest = 0;
   const byNet = new Map<string, { delivered: number; sales: number; profit: number }>();
   const byBundle = new Map<string, { delivered: number; sales: number; profit: number }>();
@@ -194,6 +196,10 @@ export async function getProfitReport(env: Env, days: number): Promise<ProfitRep
       dProfit -= loss;
       const row = rowFor(String(o.createdAt ?? ''));
       if (row) row.dataProfitGhs -= loss;
+      continue;
+    }
+    if (o.orderStatus === 'on_hold') {
+      held++;
       continue;
     }
     if (o.orderStatus !== 'delivered') {
@@ -265,6 +271,7 @@ export async function getProfitReport(env: Env, days: number): Promise<ProfitRep
       orders,
       delivered,
       pending,
+      held,
       refunded,
       salesGhs: r2(dSales),
       serviceChargeGhs: r2(dService),

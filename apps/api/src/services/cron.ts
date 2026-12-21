@@ -23,7 +23,7 @@ import type { Env } from '../types/env';
  * Scheduled handler entry point. Cloudflare invokes this on each cron
  * expression configured in wrangler.toml. We route based on the expression.
  */
-export { runReconciliation, runBalanceRefresh, runDispatcher };
+export { runReconciliation, runBalanceRefresh, runDispatcher, runDeliveryPoll };
 
 export async function handleScheduled(
   controller: ScheduledController,
@@ -43,6 +43,8 @@ export async function handleScheduled(
     await runReconciliation(env);
     await runDataOrderReconciliation(env);
     await runSenderIdRegistrations(env);
+    // Every other quarter hour → every 30 minutes.
+    if (new Date().getUTCMinutes() % 30 < 15) await runDeliveryPoll(env);
     await runBalanceRefresh(env);
     await checkIncidents(env);
     await flushMetrics(env);
@@ -251,6 +253,24 @@ async function runDataBundleSync(env: Env): Promise<void> {
  * Every 15 minutes: ask the data provider about orders still processing.
  * Reads: one indexed query (0 docs when nothing is pending).
  */
+/** Every 30 min: settle messages that never got a delivery receipt. */
+async function runDeliveryPoll(env: Env): Promise<void> {
+  const started = Date.now();
+  try {
+    const { pollPendingDeliveries } = await import('./deliveryPoll');
+    const r = await pollPendingDeliveries(env);
+    await recordJobRun(env, 'deliveryPoll', {
+      lastRunAt: new Date().toISOString(),
+      ok: true,
+      summary: `polled=${r.polled} settled=${r.updated} stillPending=${r.stillPending} unknownToProvider=${r.unknownToProvider}`,
+      durationMs: Date.now() - started,
+    });
+  } catch (err) {
+    console.error('[cron] delivery poll failed:', err);
+    await recordJobRun(env, 'deliveryPoll', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
+  }
+}
+
 /** Every 15 min: follow Sender ID reviews at the SMS provider. */
 async function runSenderIdRegistrations(env: Env): Promise<void> {
   const started = Date.now();
@@ -273,11 +293,13 @@ async function runDataOrderReconciliation(env: Env): Promise<void> {
   const started = Date.now();
   try {
     const { reconcileDataOrders } = await import('./dataOrders');
+    const { processHeldOrders } = await import('./dataOrders');
     const r = await reconcileDataOrders(env);
+    const h = await processHeldOrders(env);
     await recordJobRun(env, 'dataOrders', {
       lastRunAt: new Date().toISOString(),
       ok: true,
-      summary: `checked=${r.checked} delivered=${r.delivered} failed=${r.failed}`,
+      summary: `checked=${r.checked} delivered=${r.delivered + h.delivered} onHold=${h.held} retried=${h.retried} refundedAfterHold=${h.refunded}`,
       durationMs: Date.now() - started,
     });
   } catch (err) {

@@ -137,6 +137,9 @@ export function SmsSection(props: SectionProps<SmsSettings>) {
         <Field label="Manual review time (shown to customers)" htmlFor="s-sla" hint={<>Completes the sentence “usually takes <em>…</em>”.</>}>
           <input id="s-sla" required maxLength={80} disabled={ro} value={v.senderIdReviewSla} onChange={(e) => draft.set('senderIdReviewSla', e.target.value)} className={inputCls} />
         </Field>
+        <Field label="Check delivery after (minutes without a receipt)" htmlFor="s-poll" hint="A background job asks the SMS provider about messages still waiting this long for a delivery receipt (5–1440).">
+          <NumberInput id="s-poll" min={5} max={1440} disabled={ro} value={v.receiptPollAfterMinutes ?? 30} onChange={(n) => draft.set('receiptPollAfterMinutes', n ?? 30)} />
+        </Field>
         <div className="md:col-span-2">
           <Toggle
             id="s-auto"
@@ -184,6 +187,23 @@ export function PaymentsSection(props: SectionProps<PaymentSettings>) {
             <PercentField id="p-svc" label="Service charge (customers)" hint="Data and SMS top-ups. 0 = off." max={10} value={v.serviceChargePercent ?? 2} disabled={ro} onChange={(n) => draft.set('serviceChargePercent', n)} />
             <PercentField id="p-gw" label="Payment gateway fee" hint="Kept by the gateway per payment." max={10} value={v.gatewayFeePercent ?? 1.98} disabled={ro} onChange={(n) => draft.set('gatewayFeePercent', n)} />
             <PercentField id="p-dep" label="Data provider top-up fee" hint="Charged when you fund the provider wallet." max={20} value={v.providerDepositFeePercent ?? 3} disabled={ro} onChange={(n) => draft.set('providerDepositFeePercent', n)} />
+          </div>
+        </div>
+        <div className="pt-3 mt-1 border-t border-slate-100">
+          <h4 className="text-xs font-bold text-slate-900">Data orders that can't be delivered</h4>
+          <p className="text-[11px] text-slate-600 mt-0.5">When the data provider's balance is too low or a delivery fails, a paid order is put on hold instead of being refunded. You're alerted at once; retry it after topping up, or refund it. It is refunded automatically when the hold time runs out.</p>
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+            <Field label="Hold time before automatic refund (hours)" htmlFor="p-hold" hint="Counted from payment. 1–168 hours.">
+              <NumberInput id="p-hold" min={1} max={168} disabled={ro} value={v.dataHoldHours ?? 24} onChange={(n) => draft.set('dataHoldHours', n ?? 24)} />
+            </Field>
+            <Toggle
+              id="p-autoretry"
+              label="Retry held orders automatically"
+              description="Every 15 minutes, once the provider balance covers them, held orders are retried oldest first."
+              checked={v.dataAutoRetryOnBalance ?? true}
+              disabled={ro}
+              onChange={(b) => draft.set('dataAutoRetryOnBalance', b)}
+            />
           </div>
         </div>
         <SaveBar dirty={draft.dirty} saving={props.saving} onReset={draft.reset} message={message} disabled={ro} />
@@ -253,6 +273,15 @@ export function NotificationsSection(props: SectionProps<NotificationSettings>) 
           <Toggle id="n-pay" label="Customer payment received" checked={v.emailOnPaymentReceived} disabled={ro} onChange={(b) => draft.set('emailOnPaymentReceived', b)} />
           <Toggle id="n-prov" label="Provider balance low" description="Checked every 15 minutes." checked={v.emailOnProviderLowBalance} disabled={ro} onChange={(b) => draft.set('emailOnProviderLowBalance', b)} />
           <Toggle id="n-inc" label="Incidents" description="Server-error spikes, abuse spikes and app crashes (Monitoring). At most once an hour each." checked={v.emailOnIncidents} disabled={ro} onChange={(b) => draft.set('emailOnIncidents', b)} />
+          <Toggle id="n-held" label="Data order put on hold" description="A paid data order couldn't be delivered yet (provider balance low or delivery failed)." checked={v.emailOnDataOrderHeld ?? true} disabled={ro} onChange={(b) => draft.set('emailOnDataOrderHeld', b)} />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Field label="SMS alerts to (phone, optional)" htmlFor="n-phone" hint="Held data orders are also sent here by SMS, using our SMS provider.">
+            <input id="n-phone" inputMode="tel" maxLength={20} disabled={ro} value={v.adminAlertPhone ?? ''} onChange={(e) => draft.set('adminAlertPhone', e.target.value.trim() || null)} className={inputCls} placeholder="e.g. 0531207256" />
+          </Field>
+          <Field label="SMS alert Sender ID" htmlFor="n-sender" hint="An approved Sender ID (e.g. PROFJERO). Both fields are needed for SMS alerts.">
+            <input id="n-sender" maxLength={11} disabled={ro} value={v.adminAlertSenderId ?? ''} onChange={(e) => draft.set('adminAlertSenderId', e.target.value.trim() || null)} className={inputCls} placeholder="PROFJERO" />
+          </Field>
         </div>
         <Field label="Provider low-balance level (credits)" htmlFor="n-provlow" hint="Raises a bell alert (and email, if on) when provider credits drop below this. Empty = off.">
           <NumberInput id="n-provlow" nullable min={0} disabled={ro} value={v.providerLowBalanceCredits} onChange={(n) => draft.set('providerLowBalanceCredits', n)} placeholder="Off" />

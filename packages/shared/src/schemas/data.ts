@@ -29,10 +29,15 @@ export const DataOrderStatusSchema = z.enum([
   'pending_payment',
   'payment_confirmed',
   'processing',
+  /** Paid but not delivered yet (provider balance low or delivery failed): retried, or refunded after the hold window. */
+  'on_hold',
   'delivered',
   'failed',
   'refunded',
 ]);
+
+export const DataHoldReasonSchema = z.enum(['provider_balance', 'provider_refused', 'delivery_failed']);
+export type DataHoldReason = z.infer<typeof DataHoldReasonSchema>;
 export type DataOrderStatus = z.infer<typeof DataOrderStatusSchema>;
 
 export const DataPaymentStatusSchema = z.enum([
@@ -79,6 +84,15 @@ export const DataOrderSchema = z.object({
   guest: z.boolean().optional(),
   /** Last time we asked the provider about this order. */
   providerCheckedAt: z.string().nullable().optional(),
+  /** On hold: why, since when, and when it is refunded automatically. */
+  holdReason: DataHoldReasonSchema.nullable().optional(),
+  holdDetail: z.string().nullable().optional(),
+  heldAt: z.string().nullable().optional(),
+  holdUntil: z.string().nullable().optional(),
+  /** Delivery attempts made (1 = the first submission). */
+  attempts: z.number().int().nonnegative().optional(),
+  /** Set when a refund is claimed (lock: a refunded order is never delivered). */
+  refundClaimedAt: z.string().nullable().optional(),
   /** Hosted checkout link, kept so a retried request reopens the same checkout. */
   checkoutUrl: z.string().nullable().optional(),
   customerEmail: z.string().nullable().optional(),
@@ -102,8 +116,10 @@ export const CustomerDataOrderSchema = z.object({
   amountGhs: z.number().nonnegative(),
   paymentStatus: DataPaymentStatusSchema,
   orderStatus: DataOrderStatusSchema,
-  /** Customer-safe explanation for failed / refunded orders. */
+  /** Customer-safe explanation for failed / refunded / delayed orders. */
   message: z.string().nullable(),
+  /** On hold: when it will be refunded automatically if still not delivered. */
+  holdUntil: z.string().nullable().optional(),
   refundedAt: z.string().nullable(),
   paidAt: z.string().nullable(),
   completedAt: z.string().nullable(),

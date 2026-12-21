@@ -1,5 +1,6 @@
 import type { NotificationSettings } from '@profjero/shared';
 import { getSettings } from './settings';
+import { emailTransport, sendEmail } from './mailer';
 import type { Env } from '../types/env';
 
 /**
@@ -11,28 +12,34 @@ export async function notifyAdmins(
   env: Env,
   event: keyof Pick<
     NotificationSettings,
-    'emailOnSenderIdRequest' | 'emailOnNewCustomer' | 'emailOnPaymentReceived' | 'emailOnProviderLowBalance' | 'emailOnIncidents'
+    'emailOnSenderIdRequest' | 'emailOnNewCustomer' | 'emailOnPaymentReceived' | 'emailOnProviderLowBalance' | 'emailOnIncidents' | 'emailOnDataOrderHeld'
   >,
   subject: string,
   text: string,
 ): Promise<void> {
   try {
-    if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return;
+    if (emailTransport(env) === 'none') return;
     const { notifications } = await getSettings(env);
     if (!notifications[event] || notifications.adminAlertEmails.length === 0) return;
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: env.EMAIL_FROM,
-        to: notifications.adminAlertEmails,
-        subject: `[Admin] ${subject}`,
-        text,
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) console.error(`[adminNotify] Resend failed (${res.status}): ${await res.text()}`);
+    await sendEmail(env, { to: notifications.adminAlertEmails, subject: `[Admin] ${subject}`, text }, { fromName: 'ProfJero Connect alerts' });
   } catch (err) {
     console.error('[adminNotify] failed:', err);
+  }
+}
+
+/**
+ * Optional SMS alert to the operator (Settings → Notifications: alert phone
+ * + Sender ID), sent straight through our SMS provider. Best-effort.
+ */
+export async function notifyAdminsBySms(env: Env, text: string): Promise<void> {
+  try {
+    if (env.SMS_PROVIDER !== 'arkesel' || !env.ARKESEL_API_KEY) return;
+    const { notifications } = await getSettings(env);
+    if (!notifications.adminAlertPhone || !notifications.adminAlertSenderId) return;
+    const { createArkeselSmsProvider } = await import('../providers/arkeselSms');
+    const provider = createArkeselSmsProvider(env, env.DEFAULT_SMS_PROVIDER_ID ?? 'sms_gw_01');
+    await provider.send({ recipients: [notifications.adminAlertPhone], message: text.slice(0, 300), senderId: notifications.adminAlertSenderId });
+  } catch (err) {
+    console.error('[adminNotify] SMS alert failed:', err);
   }
 }

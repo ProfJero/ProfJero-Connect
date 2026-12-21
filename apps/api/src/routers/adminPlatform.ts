@@ -28,6 +28,7 @@ import {
 import { getSettings, getSettingsWithMeta, writeSettingsSection } from '../services/settings';
 import { listAuditLogs } from '../services/audit';
 import { computeAlerts } from '../services/alerts';
+import { emailConfigSummary, sendEmail } from '../services/mailer';
 import { getJobRuns } from '../services/systemStatus';
 import { getMonitoringReport } from '../services/monitoring';
 import { parseBody, parseLimit } from './customer/helpers';
@@ -134,24 +135,13 @@ adminPlatformRouter.get('/admins', async (c) => {
 });
 
 async function sendInviteEmail(env: Env, email: string, name: string, link: string): Promise<boolean> {
-  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return false;
   const { general } = await getSettings(env);
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: env.EMAIL_FROM,
-        to: [email],
-        subject: `You've been added to ${general.platformName} admin`,
-        text: `Hi ${name},\n\nYou've been given access to the ${general.platformName} admin dashboard. Set your password here:\n\n${link}\n\nThen sign in with ${email}.`,
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
+  const r = await sendEmail(env, {
+    to: [email],
+    subject: `You've been added to ${general.platformName} admin`,
+    text: `Hi ${name},\n\nYou've been given access to the ${general.platformName} admin dashboard. Set your password here:\n\n${link}\n\nThen sign in with ${email}.`,
+  });
+  return r.ok;
 }
 
 /**
@@ -306,6 +296,7 @@ adminPlatformRouter.get('/system', async (c) => {
     firestoreQuery(c.env, 'payments', [{ field: 'status', op: 'EQUAL', value: 'pending' }]),
   ]);
   const firestoreMs = Date.now() - started;
+  const emailStatus = await firestoreGetDoc(c.env, 'systemStatus', 'email').catch(() => null);
   const hourAgo = new Date(Date.now() - 3600_000).toISOString();
   const tenMinAgo = new Date(Date.now() - 600_000).toISOString();
 
@@ -319,7 +310,8 @@ adminPlatformRouter.get('/system', async (c) => {
       deliveryWebhookAuthenticated: !!c.env.ARKESEL_WEBHOOK_URL && !!c.env.ARKESEL_WEBHOOK_SECRET,
       paymentsConfigured: !!c.env.PAYSTACK_SECRET_KEY,
       paymentsMode: c.env.PAYSTACK_SECRET_KEY?.startsWith('sk_live_') ? 'live' : c.env.PAYSTACK_SECRET_KEY ? 'test' : 'off',
-      emailConfigured: !!(c.env.RESEND_API_KEY && c.env.EMAIL_FROM),
+      emailConfigured: emailConfigSummary(c.env).transport !== 'none' && !emailConfigSummary(c.env).problem,
+      email: { ...emailConfigSummary(c.env), ...(emailStatus?.data ?? {}) },
       customerAppUrl: c.env.CUSTOMER_APP_URL ?? null,
     },
     jobs,
@@ -331,6 +323,18 @@ adminPlatformRouter.get('/system', async (c) => {
       pendingPayments: pendingPayments.length,
     },
   });
+});
+
+// --- POST /admin/system/test-email — send a test email to the signed-in admin ---
+adminPlatformRouter.post('/system/test-email', requireRole('super_admin', 'admin'), async (c) => {
+  const admin = c.get('admin');
+  if (!admin.email) throw new HTTPException(400, { message: 'Your admin account has no email address.' });
+  const r = await sendEmail(c.env, {
+    to: [admin.email],
+    subject: 'ProfJero Connect test email',
+    text: 'This is a test email from ProfJero Connect. If you can read it, customer and admin emails are working.',
+  });
+  return c.json(r);
 });
 
 // ─────────────────────────────────────────────────────────────────────

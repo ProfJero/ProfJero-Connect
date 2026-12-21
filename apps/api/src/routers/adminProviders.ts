@@ -285,6 +285,13 @@ function orderIdParam(raw: string): string {
  * (or null). Raw provider text stays available in `providerError`.
  */
 export function orderIssue(o: DataOrder): string | null {
+  if (o.orderStatus === 'on_hold') {
+    const left = o.holdUntil ? Math.max(0, new Date(o.holdUntil).getTime() - Date.now()) : null;
+    const h = left !== null ? Math.floor(left / 3600_000) : null;
+    const m = left !== null ? Math.floor((left % 3600_000) / 60_000) : null;
+    const reason = o.holdReason === 'provider_balance' ? 'Provider wallet too low' : o.holdReason === 'delivery_failed' ? 'Network could not deliver' : 'Provider refused';
+    return `${reason}. Auto-refund in ${h !== null ? `${h}h ${m}m` : 'the hold window'} unless retried.`;
+  }
   if (o.refundError) return 'Refund failed at the payment gateway — refund it from the gateway dashboard.';
   const e = o.providerError ?? '';
   if (/amount mismatch/i.test(e)) return 'Amount paid does not match the order. Not delivered.';
@@ -369,12 +376,36 @@ adminProvidersRouter.post('/data/orders/:orderId/refresh', requireRole('super_ad
 );
 // Re-submit after an unknown outcome (operator confirmed it wasn't delivered).
 adminProvidersRouter.post('/data/orders/:orderId/retry', requireRole('super_admin', 'admin'), (c) =>
-  orderAction(c, retryDataOrder),
+  orderAction(c, (env, id) => retryDataOrder(env, id, `admin:${c.get('admin').email ?? c.get('admin').uid}`)),
 );
 // Refund the customer in full.
 adminProvidersRouter.post('/data/orders/:orderId/refund', requireRole('super_admin', 'admin', 'finance'), (c) =>
-  orderAction(c, refundDataOrderByAdmin),
+  orderAction(c, (env, id) => refundDataOrderByAdmin(env, id, `admin:${c.get('admin').email ?? c.get('admin').uid}`)),
 );
+// --- POST /admin/providers/data/orders/bulk { action: 'retry' | 'refund', ids } ---
+// Held-order queue: retry after a top-up, or refund, many at once (oldest
+// first). Each order is processed on its own; one failure doesn't stop the rest.
+adminProvidersRouter.post('/data/orders/bulk', requireRole('super_admin', 'admin', 'finance'), async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { action?: unknown; ids?: unknown } | null;
+  const action = body?.action;
+  const ids = Array.isArray(body?.ids) ? (body!.ids as unknown[]).filter((x): x is string => typeof x === 'string' && ORDER_ID_RE.test(x)) : [];
+  if ((action !== 'retry' && action !== 'refund') || ids.length === 0 || ids.length > 50) {
+    throw new HTTPException(400, { message: 'action must be retry or refund, with 1–50 order ids.' });
+  }
+  const role = c.get('admin').role;
+  if (action === 'retry' && !['super_admin', 'admin'].includes(role)) throw new HTTPException(403, { message: 'Only admins can retry deliveries.' });
+  const actor = `admin:${c.get('admin').email ?? c.get('admin').uid}`;
+  const results: Array<{ id: string; ok: boolean; status?: string; error?: string }> = [];
+  for (const id of [...new Set(ids)]) {
+    try {
+      const o = action === 'retry' ? await retryDataOrder(c.env, id, actor) : await refundDataOrderByAdmin(c.env, id, actor);
+      results.push({ id, ok: true, status: o.orderStatus });
+    } catch (err) {
+      results.push({ id, ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  return c.json({ results, done: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length });
+});
 // Operator confirmed with the provider that it was delivered.
 adminProvidersRouter.post('/data/orders/:orderId/mark-delivered', requireRole('super_admin', 'admin'), (c) =>
   orderAction(c, markDataOrderDelivered),
