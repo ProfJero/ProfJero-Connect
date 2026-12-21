@@ -75,8 +75,8 @@ export function SendResult({ batch: initial, onNew }: { batch: SmsBatch; onNew: 
               <p className="text-xs font-semibold text-rose-800 dark:text-rose-200">Why: {reason}</p>
               {contentProblem && (
                 <p className="text-[11px] text-rose-700 dark:text-rose-300 mt-1">
-                  This is about the wording, not your account: the networks block messages that look like scams. Remove or
-                  rephrase the words above and send again — you were not charged for this message.
+                  This was refused by our SMS provider's own content filter, not by ProfJero and not because of your account.
+                  Try rewording the message and send again — you were not charged for it.
                 </p>
               )}
               {senderProblem && (

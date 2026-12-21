@@ -412,11 +412,15 @@ test.describe('customer app', () => {
     await page.waitForURL(/\/login/);
   });
 
-  test('composing warns about words content filters block', async ({ page }) => {
+  test('composing warns before sending when a ProfJero content rule matches; business wording does not', async ({ page }) => {
     await customerSignup(page, 'Filter Check Ltd');
     await page.goto(`${CUSTOMER_URL}/messaging/sms`);
-    await page.locator('#message').fill('Your refund has been processed. Click here: bit.ly/x');
-    await expect(page.getByText(/content filter often blocks/)).toBeVisible();
-    await expect(page.getByText(/"refund"/).first()).toBeVisible();
+    await page.locator('#message').fill('Your data bundle refund is complete. Order again at https://profjeroconnect.pages.dev/data');
+    await expect(page.getByText(/content rules/)).toHaveCount(0);
+    await page.locator('#message').fill('Your account will be suspended. Send your MoMo PIN now.');
+    await expect(page.getByText('This message breaks ProfJero content rules and will not be sent:')).toBeVisible();
+    await expect(page.getByText(/Asks for a PIN, password or code/)).toBeVisible();
+    await page.locator('#message').fill('See our menu: bit.ly/menu');
+    await expect(page.getByText('Check this message before sending:')).toBeVisible();
   });
 });

@@ -11,8 +11,9 @@ import {
 import { getSmsProvider } from '../providers';
 import { getProject } from '../repositories/projects';
 import { assertSenderIdAllowed } from './senderIds';
-import { getSegmentInfo } from '@profjero/shared';
+import { describeContentBlock, getSegmentInfo, matchContentRules } from '@profjero/shared';
 import { DomainError } from '../lib/domainError';
+import { getSettings } from './settings';
 import { firestoreBatchWrite, firestoreGetDoc, runTransaction, type FirestoreWrite } from '../lib/firestore';
 import { notifyProject } from './notifications';
 import { count, flushMetrics } from '../lib/monitor';
@@ -127,6 +128,19 @@ export async function sendSmsBatch(
     if (!text.trim()) throw new DomainError(`The message for ${recipient} is empty after personalisation.`, 400);
     return { recipient, message: text, unitsPerMessage: getSegmentInfo(text).segmentCount };
   });
+  // ---- ProfJero content rules (admin → Settings → SMS) ----
+  // Checked on every surface (app, API, admin) before any units move.
+  const { sms: smsSettings } = await getSettings(env);
+  const seenTexts = new Set<string>();
+  for (const it of items) {
+    if (seenTexts.has(it.message)) continue;
+    seenTexts.add(it.message);
+    const block = matchContentRules(it.message, smsSettings.contentRules).find((m) => m.action === 'block');
+    if (block) {
+      count({ sms_content_blocked: 1 });
+      throw new DomainError(describeContentBlock(block), 400);
+    }
+  }
   const totalUnits = items.reduce((s, i) => s + i.unitsPerMessage, 0);
   const segmentInfo = getSegmentInfo(args.message);
 

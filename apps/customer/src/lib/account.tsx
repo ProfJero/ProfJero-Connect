@@ -1,3 +1,4 @@
+import type { ContentRule } from '@profjero/shared/content-rules';
 import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react';
 import { useApi } from './useApi';
 import type { NotificationsResponse } from './types';
@@ -40,6 +41,8 @@ export interface PlatformConfig {
   maxRecipientsPerSend: number;
   topupsEnabled: boolean;
   topupsDisabledMessage: string | null;
+  /** ProfJero's content rules (block / warn), checked as the customer types. */
+  contentRules: ContentRule[];
 }
 
 /** Used until /customer/config answers (and if it can't be reached). */
@@ -51,6 +54,7 @@ const DEFAULT_CONFIG: PlatformConfig = {
   maxRecipientsPerSend: 1000,
   topupsEnabled: true,
   topupsDisabledMessage: null,
+  contentRules: [],
 };
 
 const AccountContext = createContext<AccountContextValue | null>(null);

@@ -1,5 +1,6 @@
 import { Users, MessageSquare, AlertCircle, Info } from 'lucide-react';
-import { findContentRisks, getSegmentInfo } from '@profjero/shared';
+import { getSegmentInfo, matchContentRules, type ContentRule } from '@profjero/shared';
+import { useApi } from '../../lib/useApi';
 
 interface Props {
   recipientsText: string;
@@ -22,6 +23,8 @@ export function StepCompose({
 }: Props) {
   const canContinue = recipientCount > 0 && message.trim().length > 0;
   const seg = getSegmentInfo(message);
+  const settingsApi = useApi<{ settings: { sms: { contentRules?: ContentRule[] } } }>('/admin/settings');
+  const ruleMatches = matchContentRules(message, settingsApi.data?.settings.sms.contentRules ?? []);
   const totalUnits = recipientCount * seg.segmentCount;
 
   return (
@@ -86,9 +89,9 @@ export function StepCompose({
             — billed at UCS-2 rates (67 chars per segment).
           </p>
         )}
-        {findContentRisks(message).length > 0 && (
-          <p role="status" className="mt-1.5 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
-            Content filters often block: {findContentRisks(message).map((r) => `"${r.word}" (${r.tip})`).join('; ')}.
+        {ruleMatches.length > 0 && (
+          <p role="status" className={`mt-1.5 text-[11px] rounded-md px-2.5 py-1.5 border ${ruleMatches.some((m) => m.action === 'block') ? 'text-rose-800 bg-rose-50 border-rose-200' : 'text-amber-800 bg-amber-50 border-amber-200'}`}>
+            ProfJero content rules: {ruleMatches.map((m) => `${m.action === 'block' ? 'blocks' : 'warns'} — ${m.label} ("${m.term}")`).join('; ')}.
           </p>
         )}
       </div>

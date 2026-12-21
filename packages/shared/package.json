@@ -33,6 +33,10 @@
     "./sms-content-check": {
       "types": "./src/lib/smsContentCheck.ts",
       "default": "./src/lib/smsContentCheck.ts"
+    },
+    "./content-rules": {
+      "types": "./src/lib/contentRules.ts",
+      "default": "./src/lib/contentRules.ts"
     }
   },
   "scripts": {

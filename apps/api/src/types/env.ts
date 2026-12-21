@@ -104,6 +104,13 @@ export interface Env {
   GUEST_EMAIL_DOMAIN?: string;
 
   /**
+   * Temporary token for a one-off, operator-approved provider test
+   * (POST /webhooks/diag/provider-test with X-Diag-Token). Unset normally:
+   * the route answers 404 when it is missing.
+   */
+  DIAG_TOKEN?: string;
+
+  /**
    * Provider record ID for logging data bundle calls. Defaults to
    * data_gw_01. Internal — never exposed in customer API responses.
    */

@@ -9,6 +9,7 @@
  *   npm run test:security --workspace=@profjero/api
  */
 import assert from 'node:assert/strict';
+import { deliveryCallbackUrl } from '../src/providers/arkeselSms';
 import { createHmac } from 'node:crypto';
 import { approveSenderIdValue } from '../src/services/senderIds';
 import { runReconciliation } from '../src/services/cron';
@@ -671,24 +672,35 @@ await step('provider OK + delivery webhook charges the reserved unit exactly onc
   assert.equal(r.status, 201, JSON.stringify(r.body));
   const rec = cloud.list('smsRecords').find((x) => x.data.batchId === r.body.batch.id)!;
   const pmid = String(rec.data.providerMessageId);
+  // The provider calls back with GET and the secret in the path.
   for (let i = 0; i < 3; i++) {
-    assert.equal((await call('POST', `/webhooks/arkesel?sms_id=${pmid}&status=DELIVERED`)).status, 200);
+    assert.equal((await call('GET', `/webhooks/arkesel/r/whsec-test?sms_id=${pmid}&status=DELIVERED`)).status, 200);
   }
   assert.equal(walletOf(alice.pid), before - 1);
   assert.equal(cloud.get(`smsRecords/${rec.id}`)!.status, 'delivered');
   assertIntegrity();
 });
 
-await step('delivery webhook rejects callbacks without the shared token when one is configured', async () => {
+await step('delivery receipts (GET or POST) need the secret: without it they are refused and logged', async () => {
   const env = { ARKESEL_WEBHOOK_SECRET: 'whsec-123' };
   const r = await send(alice.token, 'ALICEBAKE', ['+233241000703'], 'token check', ikey(), { ...LIVE, ...env, ARKESEL_WEBHOOK_URL: 'https://api.example/webhooks/arkesel' });
   const rec = cloud.list('smsRecords').find((x) => x.data.batchId === r.body.batch.id)!;
   const pmid = String(rec.data.providerMessageId);
-  assert.equal((await call('POST', `/webhooks/arkesel?sms_id=${pmid}&status=FAILED`, { env })).status, 401);
-  assert.equal((await call('POST', `/webhooks/arkesel?sms_id=${pmid}&status=FAILED&token=nope`, { env })).status, 401);
+  // The callback URL we give the provider carries the secret in the path
+  // (it replaces any query string of ours with ?sms_id=…&status=…).
+  assert.equal(deliveryCallbackUrl({ ...h.env, ...env, ARKESEL_WEBHOOK_URL: 'https://api.example/webhooks/arkesel' } as Env), 'https://api.example/webhooks/arkesel/r/whsec-123');
+  for (const method of ['GET', 'POST'] as const) {
+    assert.equal((await call(method, `/webhooks/arkesel?sms_id=${pmid}&status=FAILED`, { env })).status, 401, `${method} no token`);
+    assert.equal((await call(method, `/webhooks/arkesel?sms_id=${pmid}&status=FAILED&token=nope`, { env })).status, 401, `${method} bad query token`);
+    assert.equal((await call(method, `/webhooks/arkesel/r/nope?sms_id=${pmid}&status=FAILED`, { env })).status, 401, `${method} bad path token`);
+  }
+  // No secret configured at all: everything is refused.
+  assert.equal((await call('GET', `/webhooks/arkesel/r/anything?sms_id=${pmid}&status=FAILED`, { env: { ARKESEL_WEBHOOK_SECRET: undefined } })).status, 401);
   assert.equal(cloud.get(`smsRecords/${rec.id}`)!.status, 'submitted');
-  assert.equal((await call('POST', `/webhooks/arkesel?sms_id=${pmid}&status=DELIVERED&token=whsec-123`, { env })).status, 200);
+  assert.equal((await call('GET', `/webhooks/arkesel/r/whsec-123?sms_id=${pmid}&status=DELIVERED`, { env })).status, 200);
   assert.equal(cloud.get(`smsRecords/${rec.id}`)!.status, 'delivered');
+  // The older ?token= form still works for POST.
+  assert.equal((await call('POST', `/webhooks/arkesel?sms_id=${pmid}&status=DELIVERED&token=whsec-123`, { env })).status, 200);
   assertIntegrity();
 });
 

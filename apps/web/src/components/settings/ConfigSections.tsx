@@ -7,6 +7,7 @@ import type {
   SmsSettings,
 } from '@profjero/shared';
 import { Field, SaveBar, SectionCard, Toggle, inputCls, useDraft } from './fields';
+import { ContentRulesEditor } from './ContentRulesEditor';
 import type { SaveMessage } from './useSettings';
 
 interface SectionProps<T> {
@@ -145,6 +146,9 @@ export function SmsSection(props: SectionProps<SmsSettings>) {
             disabled={ro}
             onChange={(b) => draft.set('senderIdAutoApproval', b)}
           />
+        </div>
+        <div className="md:col-span-2 pt-3 border-t border-slate-100">
+          <ContentRulesEditor rules={v.contentRules ?? []} disabled={ro} onChange={(r) => draft.set('contentRules', r)} />
         </div>
         <div className="md:col-span-2">
           <SaveBar dirty={draft.dirty} saving={props.saving} onReset={draft.reset} message={message} disabled={ro} />

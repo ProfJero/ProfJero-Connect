@@ -1,4 +1,6 @@
 import {
+  describeContentBlock,
+  matchContentRules,
   getSegmentInfo,
   type Campaign,
   type CampaignInput,
@@ -189,6 +191,9 @@ export async function saveCampaign(
   } catch (err) {
     throw new DomainError(err instanceof Error ? err.message : 'Sender ID is not allowed.', 400);
   }
+  // Same content rules as an immediate send, checked now rather than at send time.
+  const blocked = matchContentRules(input.message, settings.sms.contentRules).find((m) => m.action === 'block');
+  if (blocked) throw new DomainError(describeContentBlock(blocked), 400);
   const next = firstRun(input, tz, now);
   if (input.kind !== 'birthday' && next.getTime() < now.getTime() - 60_000) {
     throw new DomainError('The scheduled time is in the past.', 400);

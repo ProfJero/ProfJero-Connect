@@ -104,6 +104,7 @@ export async function createHarness(envOverrides: Partial<Env> = {}): Promise<Ha
     RESEND_API_KEY: 're_test',
     EMAIL_FROM: 'ProfJero Connect <test@example.com>',
     CUSTOMER_APP_URL: 'https://app.example',
+    ARKESEL_WEBHOOK_SECRET: 'whsec-test',
     ...envOverrides,
   };
   const realKey = await importPKCS8(keyPem, 'RS256');
