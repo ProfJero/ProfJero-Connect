@@ -126,7 +126,7 @@ export function StepProjectSelect({
                   </div>
                   <p className="text-[11px] text-amber-700 mt-1 leading-relaxed">
                     {senderIds.length === 0
-                      ? 'No Sender IDs have been requested or assigned yet.'
+                      ? 'None yet. Use "Assign to account" on the Sender IDs page to give it one, including house names such as PJ-Connect.'
                       : 'All Sender IDs for this project are still awaiting approval.'}
                   </p>
                   <Link

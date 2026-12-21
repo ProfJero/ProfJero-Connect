@@ -2,12 +2,17 @@ import { useMemo, useState } from 'react';
 import { Pencil, TrendingUp } from 'lucide-react';
 import { buildSmsTiers, quoteSmsByAmount } from '@profjero/shared/sms-tiers';
 import { Card } from '../ui/Card';
+import { ProfitCell, ProfitNote } from './ProfitCell';
+import { profitPerUnit, type SmsEconomics } from '../../lib/smsEconomics';
+import { cn } from '../../lib/utils';
 import type { Package, PricingSettings } from '@profjero/shared';
 
 interface Props {
   settings: PricingSettings;
   packages: Package[];
   onEdit: () => void;
+  /** null = not allowed to see costs (or still loading). */
+  economics?: SmsEconomics | null;
 }
 
 const ghs = (n: number) => `GHS ${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -16,7 +21,7 @@ const ghs = (n: number) => `GHS ${n.toLocaleString('en-US', { minimumFractionDig
  * Custom-amount pricing: the tiers in force (manual tiers + package rates),
  * exactly as the server prices a checkout, with a calculator to try amounts.
  */
-export function UnitRateCard({ settings, packages, onEdit }: Props) {
+export function UnitRateCard({ settings, packages, onEdit, economics = null }: Props) {
   const tiers = useMemo(() => buildSmsTiers(settings, packages), [settings, packages]);
   const [tryAmount, setTryAmount] = useState('150');
   const quote = tryAmount.trim() ? quoteSmsByAmount(settings, tiers, Number(tryAmount)) : null;
@@ -58,26 +63,29 @@ export function UnitRateCard({ settings, packages, onEdit }: Props) {
               <tr>
                 <th className="py-2 pr-3 font-semibold">Amount</th>
                 <th className="py-2 pr-3 font-semibold">Rate / unit</th>
-                <th className="py-2 font-semibold">Tier</th>
+                <th className="py-2 pr-3 font-semibold">Tier</th>
+                {economics && <th className="py-2 font-semibold">Profit / unit</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-800">
               {tiers.map((t, i) => (
-                <tr key={t.minAmountPesewas}>
+                <tr key={t.minAmountPesewas} className={cn((profitPerUnit(t.rateGhs, economics) ?? 1) <= 0 && 'bg-rose-50')}>
                   <td className="py-2 pr-3 whitespace-nowrap">
                     {i + 1 < tiers.length
                       ? `${ghs(t.minAmountGhs)} – ${ghs(tiers[i + 1].minAmountGhs - 0.01)}`
                       : `${ghs(t.minAmountGhs)} and above`}
                   </td>
                   <td className="py-2 pr-3 font-semibold whitespace-nowrap">GHS {t.rateGhs.toFixed(4)}</td>
-                  <td className="py-2">
+                  <td className="py-2 pr-3">
                     {t.label}
                     {t.source === 'package' && <span className="ml-1.5 text-[10px] text-slate-500">(from package)</span>}
                   </td>
+                  {economics && <ProfitCell rateGhs={t.rateGhs} economics={economics} className="py-2" />}
                 </tr>
               ))}
             </tbody>
           </table>
+          <ProfitNote economics={economics} />
         </div>
       )}
       {gap && (

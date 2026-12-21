@@ -460,7 +460,8 @@ await step('POST /v1/payments starts a checkout; webhook credits; GET shows succ
   const again = await call('POST', '/v1/payments', { token: secretKey, headers: { 'Idempotency-Key': key }, body: { packageId: 'starter', email: 'billing@kojo.example' } });
   assert.equal(again.body.payment.reference, ref, 'same key → same checkout');
   const before = Number(walletOf(kojo.pid).availableUnits);
-  const raw = JSON.stringify({ event: 'charge.success', data: { reference: ref, amount: 2000, currency: 'GHS' } });
+  // GH₵20 package + the 2% service charge added at the gateway.
+  const raw = JSON.stringify({ event: 'charge.success', data: { reference: ref, amount: 2040, currency: 'GHS' } });
   await call('POST', '/webhooks/paystack', { raw, headers: { 'x-paystack-signature': createHmac('sha512', PAYSTACK_SECRET).update(raw).digest('hex') } });
   const status = await call('GET', `/v1/payments/${ref}`, { token: secretKey });
   assert.equal(status.body.payment.status, 'success');
@@ -782,7 +783,7 @@ await step('a Sender ID keeps the exact letter case it was registered with; othe
   assert.equal(dupe.body.decision, 'review', JSON.stringify(dupe.body));
 });
 
-await step('a clean request is approved at once; our provider verification starts on the first send', async () => {
+await step('a clean request is approved at once; the first accepted message marks it verified', async () => {
   const kofi = await h.signUp('kofi', 'kofi@example.com', 'Kofi Prints');
   const D = 'We send print job ready alerts and delivery updates to customers of our print shop.';
   const r = await call('POST', '/customer/sender-ids', { token: kofi, body: { value: 'KOFIPRINTS', purpose: 'Business Notifications', description: D } });
@@ -797,20 +798,12 @@ await step('a clean request is approved at once; our provider verification start
   const sent = await call('POST', '/customer/sms/send', { token: kofi, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'KOFIPRINTS', message: 'Your print job is ready.', recipients: ['0241112233'] }, env: LIVE });
   assert.equal(sent.status, 201, JSON.stringify(sent.body));
   await drainBackground();
-  let list = await call('GET', '/customer/sender-ids', { token: kofi });
-  assert.equal(list.body.senderIds[0].providerStatus, 'pending');
-  const batch = cloud.get(`smsBatches/${sent.body.batch.id}`)!;
-  assert.equal(batch.senderProviderPending, true);
-
-  // First delivery receipt → verified (and the batch flag clears).
-  const rec = cloud.list('smsRecords').find((x) => x.data.batchId === sent.body.batch.id)!;
-  assert.equal((await call('GET', `/webhooks/arkesel/r/whsec-test?sms_id=${rec.data.providerMessageId}&status=DELIVERED`)).status, 200);
-  list = await call('GET', '/customer/sender-ids', { token: kofi });
+  // The provider accepted a message from it: that proves the name works,
+  // so it is verified straight away (no waiting for a delivery receipt).
+  const list = await call('GET', '/customer/sender-ids', { token: kofi });
   assert.equal(list.body.senderIds[0].providerStatus, 'verified');
   assert.ok(list.body.senderIds[0].providerVerifiedAt);
-  assert.equal(cloud.get(`smsBatches/${sent.body.batch.id}`)!.senderProviderPending, false);
-  const n = await call('GET', '/customer/notifications', { token: kofi });
-  assert.ok(n.body.notifications.some((x: { title: string }) => x.title === 'Sender ID "KOFIPRINTS" verified by our provider'));
+  assert.ok(!cloud.get(`smsBatches/${sent.body.batch.id}`)!.senderProviderPending);
 
   // Later sends don't touch the assignment again.
   await call('POST', '/customer/sms/send', { token: kofi, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'KOFIPRINTS', message: 'Second.', recipients: ['0241112234'] }, env: LIVE });
@@ -1203,6 +1196,210 @@ await step('email failures raise a red bell alert: 3 in a row, any in the last h
   } finally {
     env.EMAIL_FROM = saved;
   }
+});
+
+// =====================================================================
+section('Sender IDs: limits, house names and network status (Task 8)');
+// =====================================================================
+
+await step('provider status words map correctly; unknown words stay "in review" and are kept for diagnosis', async () => {
+  const { mapProviderVerificationStatus } = await import('../src/providers/arkeselSenderIds');
+  assert.equal(mapProviderVerificationStatus('approved'), 'approved');
+  assert.equal(mapProviderVerificationStatus('Approved '), 'approved');
+  assert.equal(mapProviderVerificationStatus('VERIFIED'), 'approved');
+  assert.equal(mapProviderVerificationStatus('active'), 'approved');
+  assert.equal(mapProviderVerificationStatus('declined'), 'rejected');
+  assert.equal(mapProviderVerificationStatus('blocked'), 'block');
+  assert.equal(mapProviderVerificationStatus('under review'), 'pending');
+  assert.equal(mapProviderVerificationStatus('something-new'), 'pending');
+});
+
+await step('an approved name the provider still lists as "in review" is corrected by the first accepted message (old "Provider verifying" fixed)', async () => {
+  const LIVE: Partial<Env> = { SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' };
+  const pj = await h.signUp('pjowner', 'owner@pj.example', 'ProfJero Digital Studio');
+  const pid = projectOf('pjowner');
+  seedWallet(cloud, pid, 100);
+  await call('POST', '/customer/sender-ids', { token: pj, body: { value: 'PJDIGI', purpose: 'Business Notifications', description: D2 } });
+  // An old record: first message accepted, assignment stuck on "pending",
+  // no registration record yet.
+  cloud.put(`senderIdAssignments/${pid}__PJDIGI`, { ...cloud.get(`senderIdAssignments/${pid}__PJDIGI`)!, providerStatus: 'pending' });
+  let list = await call('GET', '/customer/sender-ids', { token: pj, env: LIVE });
+  assert.equal(list.body.senderIds[0].providerStatus, 'verified', 'an accepted message already proves it works');
+  // Registration approved at the provider → verified, never "Provider verifying".
+  cloud.put('senderIds/PJDIGI', { ...cloud.get('senderIds/PJDIGI')!, providerRegistration: { status: 'approved', message: null, comment: null, submittedAt: null, reviewedAt: null, checkedAt: new Date().toISOString() } });
+  cloud.put(`senderIdAssignments/${pid}__PJDIGI`, { ...cloud.get(`senderIdAssignments/${pid}__PJDIGI`)!, providerStatus: 'not_sent' });
+  list = await call('GET', '/customer/sender-ids', { token: pj, env: LIVE });
+  assert.equal(list.body.senderIds[0].providerStatus, 'verified');
+  // Dashboard: no "send a first message" nag for it.
+  const ov = await call('GET', '/customer/overview', { token: pj, env: LIVE });
+  assert.ok(!ov.body.attention.some((a: { id: string }) => a.id === 'sender_first_send'), JSON.stringify(ov.body.attention));
+
+  // A stale "in review" registration plus an accepted send → both corrected.
+  cloud.put('senderIds/PJDIGI', { ...cloud.get('senderIds/PJDIGI')!, providerRegistration: { status: 'error', message: 'timeout', comment: null, submittedAt: null, reviewedAt: null, checkedAt: new Date().toISOString() } });
+  cloud.provider.mode = 'ok';
+  const sent = await call('POST', '/customer/sms/send', { token: pj, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'PJDIGI', message: 'Hello', recipients: ['0241110001'] }, env: LIVE });
+  assert.equal(sent.status, 201, JSON.stringify(sent.body));
+  await drainBackground();
+  assert.equal((cloud.get('senderIds/PJDIGI')!.providerRegistration as { status: string }).status, 'approved');
+  assert.equal(cloud.get(`senderIdAssignments/${pid}__PJDIGI`)!.providerStatus, 'verified');
+});
+
+await step('admins set the network status by hand with a note; the sync keeps it unless the provider rejects', async () => {
+  const root = await h.token('root', 'root@ops.example');
+  const tok = await h.signUp('manual1', 'manual1@example.com', 'Manual Traders');
+  await call('POST', '/customer/sender-ids', { token: tok, body: { value: 'MANUALTR', purpose: 'Business Notifications', description: D2 }, env: ARK });
+  assert.equal((cloud.get('senderIds/MANUALTR')!.providerRegistration as { status: string }).status, 'pending');
+  // Validation: a note is required; roles are enforced.
+  assert.equal((await call('POST', '/admin/sender-ids/MANUALTR/network-status', { token: root, body: { status: 'verified' }, env: ARK })).status, 400);
+  assert.equal((await call('POST', '/admin/sender-ids/MANUALTR/network-status', { token: root, body: { status: 'nope', note: 'x x x' }, env: ARK })).status, 400);
+  await h.seedAdmin('viewer1', 'viewer');
+  assert.equal((await call('POST', '/admin/sender-ids/MANUALTR/network-status', { token: await h.token('viewer1', 'viewer1@ops.example'), body: { status: 'verified', note: 'Confirmed on dashboard' }, env: ARK })).status, 403);
+
+  const set = await call('POST', '/admin/sender-ids/MANUALTR/network-status', { token: root, body: { status: 'verified', note: 'Confirmed approved on the provider dashboard' }, env: ARK });
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  const reg = cloud.get('senderIds/MANUALTR')!.providerRegistration as Record<string, unknown>;
+  assert.equal(reg.status, 'approved');
+  assert.equal(reg.manual, true);
+  assert.equal(reg.manualNote, 'Confirmed approved on the provider dashboard');
+  // Customer badge follows; sending is allowed.
+  assert.equal((await call('GET', '/customer/sender-ids', { token: tok, env: ARK })).body.senderIds[0].providerStatus, 'verified');
+  // Audited.
+  assert.ok(cloud.list('auditLogs').some((d) => d.data.action === 'Set Sender ID network status by hand' && d.data.targetId === 'MANUALTR'));
+  // The provider still says "pending": the sync keeps the manual status.
+  await refreshProviderRegistrations({ ...h.env, ...ARK } as Env);
+  const sync = await call('POST', '/admin/sender-ids/MANUALTR/provider-sync', { token: root, body: {}, env: ARK });
+  assert.equal(sync.body.providerRegistration.status, 'approved');
+  assert.equal(sync.body.providerRegistration.manual, true);
+  // A provider rejection wins over the manual status.
+  cloud.provider.senderIds.get('MANUALTR')!.status = 'rejected';
+  cloud.provider.senderIds.get('MANUALTR')!.comment = 'Not allowed';
+  const sync2 = await call('POST', '/admin/sender-ids/MANUALTR/provider-sync', { token: root, body: {}, env: ARK });
+  assert.equal(sync2.body.providerRegistration.status, 'rejected');
+  assert.equal((await call('GET', '/customer/sender-ids', { token: tok, env: ARK })).body.senderIds[0].providerStatus, 'rejected');
+  // Clearing a manual status reads the provider again.
+  cloud.provider.senderIds.get('MANUALTR')!.status = 'pending';
+  await call('POST', '/admin/sender-ids/MANUALTR/network-status', { token: root, body: { status: 'review', note: 'Re-submitted to the networks' }, env: ARK });
+  const cleared = await call('DELETE', '/admin/sender-ids/MANUALTR/network-status', { token: root, env: ARK });
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
+  assert.equal(cleared.body.providerRegistration.status, 'pending');
+  assert.ok(!cleared.body.providerRegistration.manual);
+});
+
+await step('Sender ID limit: platform default, per-account override and unlimited; enforced on the server', async () => {
+  const root = await h.token('root', 'root@ops.example');
+  const cur = (await call('GET', '/admin/settings', { token: root })).body.settings.sms;
+  assert.equal(cur.maxSenderIdsPerAccount, 5, 'default is 5');
+  await call('PUT', '/admin/settings/sms', { token: root, body: { ...cur, maxSenderIdsPerAccount: 2 } });
+  const tok = await h.signUp('limit1', 'limit1@example.com', 'Limit Ventures');
+  const pid = projectOf('limit1');
+  const req = (value: string) => call('POST', '/customer/sender-ids', { token: tok, body: { value, purpose: 'Business Notifications', description: D2 } });
+  assert.equal((await req('LIMITONE')).status, 201);
+  let list = await call('GET', '/customer/sender-ids', { token: tok });
+  assert.deepEqual(list.body.limit, { used: 1, max: 2 });
+  assert.equal((await req('LIMITTWO')).status, 201);
+  const third = await req('LIMITTRE');
+  assert.equal(third.status, 409);
+  assert.match(third.body.error.message, /limit of 2 Sender IDs/);
+  // Account override: higher.
+  const patch = await call('PATCH', `/admin/projects/${pid}`, { token: root, body: { senderIdLimit: 3 } });
+  assert.equal(patch.status, 200, JSON.stringify(patch.body));
+  assert.equal(patch.body.project.senderIdLimit, 3);
+  assert.equal((await req('LIMITTRE')).status, 201);
+  assert.equal((await req('LIMITFOR')).status, 409);
+  // Unlimited.
+  await call('PATCH', `/admin/projects/${pid}`, { token: root, body: { senderIdLimit: -1 } });
+  assert.equal((await req('LIMITFOR')).status, 201);
+  list = await call('GET', '/customer/sender-ids', { token: tok });
+  assert.deepEqual(list.body.limit, { used: 4, max: null });
+  // Lower than in use: no new requests, existing ones kept.
+  await call('PATCH', `/admin/projects/${pid}`, { token: root, body: { senderIdLimit: 1 } });
+  assert.equal((await req('LIMITFIV')).status, 409);
+  assert.equal((await call('GET', '/customer/sender-ids', { token: tok })).body.senderIds.length, 4);
+  // Invalid overrides are refused.
+  assert.equal((await call('PATCH', `/admin/projects/${pid}`, { token: root, body: { senderIdLimit: -5 } })).status, 400);
+  await call('PUT', '/admin/settings/sms', { token: root, body: { ...cur } });
+  h.reset();
+});
+
+await step('house names: customers can never request PJ-Connect; an admin assigns it to the owner\'s account, which can then send with it', async () => {
+  const root = await h.token('root', 'root@ops.example');
+  const owner = await h.token('pjowner', 'owner@pj.example');
+  const ownerPid = projectOf('pjowner');
+  const other = await h.signUp('notowner', 'notowner@example.com', 'Other Co');
+  // Customers: refused, in any letter case or spacing.
+  for (const v of ['PJ-Connect', 'pjconnect', 'PJ Connect']) {
+    const r = await call('POST', '/customer/sender-ids', { token: owner, body: { value: v, purpose: 'Business Notifications', description: D2 } });
+    assert.equal(r.status, 400, v);
+    assert.match(r.body.error.message, /reserved/);
+  }
+  // Admin assigns it to the owner's account.
+  assert.equal((await call('POST', '/admin/sender-ids/PJ-Connect/assign', { token: root, body: {} })).status, 400);
+  assert.equal((await call('POST', '/admin/sender-ids/PJ-Connect/assign', { token: root, body: { projectId: 'nope' } })).status, 404);
+  const a = await call('POST', '/admin/sender-ids/PJ-Connect/assign', { token: root, body: { projectId: ownerPid, notes: 'House Sender ID' } });
+  assert.equal(a.status, 201, JSON.stringify(a.body));
+  assert.equal(a.body.senderId.status, 'approved');
+  assert.equal(a.body.senderId.reserved, true);
+  assert.equal(a.body.senderId.assignments[0].status, 'approved');
+  assert.ok(cloud.list('auditLogs').some((d) => d.data.action === 'Assigned Sender ID to account' && d.data.targetId === 'PJ-Connect'));
+  // Assigning again is refused politely.
+  assert.equal((await call('POST', '/admin/sender-ids/PJ-Connect/assign', { token: root, body: { projectId: ownerPid } })).status, 409);
+  // The owner sees it (house names don't count towards the limit) and can send with it.
+  const list = await call('GET', '/customer/sender-ids', { token: owner });
+  assert.ok(list.body.senderIds.some((s: { value: string; status: string }) => s.value === 'PJ-Connect' && s.status === 'approved'));
+  assert.equal(list.body.limit.used, 1, 'PJDIGI only');
+  cloud.provider.mode = 'ok';
+  const sent = await call('POST', '/customer/sms/send', { token: owner, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'PJ-Connect', message: 'Your data bundle is ready.', recipients: ['0241110002'] } });
+  assert.equal(sent.status, 201, JSON.stringify(sent.body));
+  // Admin Send SMS bills the chosen account's wallet with the same rules.
+  const before = Number(walletOf(ownerPid).availableUnits);
+  const adminSend = await call('POST', `/admin/projects/${ownerPid}/sms/send`, { token: root, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'PJ-Connect', message: 'Service update from ProfJero.', recipients: ['0241110003'] } });
+  assert.equal(adminSend.status, 201, JSON.stringify(adminSend.body));
+  await drainBackground();
+  assert.equal(Number(walletOf(ownerPid).availableUnits), before - 1);
+  // Everyone else: can't request it, can't send with it.
+  const r = await call('POST', '/customer/sender-ids', { token: other, body: { value: 'PJ-Connect', purpose: 'Business Notifications', description: D2 } });
+  assert.equal(r.status, 400);
+  seedWallet(cloud, projectOf('notowner'), 10);
+  const s = await call('POST', '/customer/sms/send', { token: other, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'PJ-Connect', message: 'Hi', recipients: ['0241110004'] } });
+  assert.equal(s.status, 400);
+  assert.match(s.body.error.message, /not assigned to this project/);
+  assertIntegrity();
+});
+
+// =====================================================================
+section('SMS pricing: profit per unit and the service charge on every SMS purchase');
+// =====================================================================
+
+await step('pricing economics: money roles only; cost and fees come from settings and the provider', async () => {
+  const root = await h.token('root', 'root@ops.example');
+  const e = await call('GET', '/admin/pricing/sms/economics', { token: root });
+  assert.equal(e.status, 200, JSON.stringify(e.body));
+  assert.equal(e.body.gatewayFeePercent, 1.98);
+  assert.equal(e.body.serviceChargePercent, 2);
+  assert.ok('costPerUnitGhs' in e.body);
+  assert.equal((await call('GET', '/admin/pricing/sms/economics', { token: await h.token('viewer1', 'viewer1@ops.example') })).status, 403);
+});
+
+await step('API and admin-started SMS top-ups carry the 2% service charge at the gateway only', async () => {
+  const before = cloud.list('payments').length;
+  const r = await call('POST', '/v1/payments', { token: secretKey, headers: { 'Idempotency-Key': ikey('pay') }, body: { packageId: 'starter', email: 'billing@kojo.example' } });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.payment.amountGhs, 20, 'the customer-facing price is unchanged');
+  assert.ok(!JSON.stringify(r.body).match(/charge|fee/i), 'nothing about the charge in the response');
+  const doc = cloud.list('payments').find((p) => p.id === r.body.payment.reference || p.data.reference === r.body.payment.reference)!;
+  assert.equal(doc.data.chargePesewas, 2040, 'gateway charged GH₵20.40');
+  const root = await h.token('root', 'root@ops.example');
+  const a = await call('POST', '/admin/payments/initiate', { token: root, body: { projectId: kojo.pid, customerEmail: 'billing@kojo.example', packageId: 'starter' } });
+  assert.equal(a.status, 201, JSON.stringify(a.body));
+  const adoc = cloud.list('payments').find((p) => p.id === a.body.payment.reference || p.data.reference === a.body.payment.reference)!;
+  assert.equal(adoc.data.chargePesewas, 2040);
+  assert.ok(cloud.list('payments').length >= before + 2);
+  // The webhook must report the full charged amount to credit.
+  const raw = JSON.stringify({ event: 'charge.success', data: { reference: r.body.payment.reference, amount: 2040, currency: 'GHS' } });
+  const w = await call('POST', '/webhooks/paystack', { raw, headers: { 'x-paystack-signature': createHmac('sha512', PAYSTACK_SECRET).update(raw).digest('hex') } });
+  assert.equal(w.status, 200);
+  assert.equal((await call('GET', `/v1/payments/${r.body.payment.reference}`, { token: secretKey })).body.payment.status, 'success');
+  assertIntegrity();
 });
 
 finish('Features suite');

@@ -15,6 +15,7 @@ import { notifyProject } from './notifications';
 import { notifyAdmins } from './adminNotify';
 import { getProviderSenderIdStatus, registerProviderSenderId, type ProviderSenderIdState } from '../providers/arkeselSenderIds';
 import type { Env } from '../types/env';
+import { isReservedSenderId, senderIdNetworkStatus } from '@profjero/shared';
 import type {
   SenderId,
   SenderIdAssignment,
@@ -350,8 +351,16 @@ export async function adminCreateSenderId(
     notes,
   );
 
+  await markReservedIfHouse(env, value);
   if (autoApprove) await syncProviderRegistration(env, value, { register: true });
   return { senderId: (await getSenderId(env, value)) ?? senderId, assignment };
+}
+
+/** Flag a platform ("house") name so customers can never request it. */
+export async function markReservedIfHouse(env: Env, value: string): Promise<void> {
+  if (!isReservedSenderId(value)) return;
+  const v = await getSenderId(env, value);
+  if (v && !v.reserved) await firestoreUpdateDoc(env, 'senderIds', value, { reserved: true });
 }
 
 // ---------- Read helpers ----------
@@ -427,7 +436,11 @@ export async function assertSenderIdAllowed(
 
   // The provider reviews every name; it refuses to send until approved.
   const reg = providerSenderIdsEnabled(env) ? senderId.providerRegistration : null;
-  if (reg?.status === 'pending' || reg?.status === 'portal') {
+  const assignmentForStatus = reg?.status === 'pending' || reg?.status === 'portal' ? await getAssignment(env, projectId, value) : null;
+  // A name that has already had a message accepted is working, whatever
+  // the review record says.
+  if ((reg?.status === 'pending' || reg?.status === 'portal') &&
+      senderIdNetworkStatus({ registration: reg, assignmentStatus: assignmentForStatus?.providerStatus ?? null }) === 'review') {
     throw new Error(
       `Sender ID "${value}" is waiting for approval by the mobile networks (usually within 1 business day). You'll be notified as soon as you can send with it.`,
     );
@@ -500,14 +513,16 @@ export async function noteSenderIdUse(
   if (!a || a.status !== 'approved' || a.providerStatus === 'verified') return false;
   const now = new Date().toISOString();
   if (outcome.submittedCount > 0) {
-    if (a.providerStatus !== 'pending') {
-      await firestoreUpdateDoc(env, 'senderIdAssignments', assignmentId(batch.projectId, batch.senderId), {
-        providerStatus: 'pending',
-        providerFirstSentAt: now,
-        providerNote: null,
-      });
-    }
-    return true;
+    // The provider accepted a message from this name: it works. Mark it
+    // verified for this account, and correct a stale "in review" record.
+    await firestoreUpdateDoc(env, 'senderIdAssignments', assignmentId(batch.projectId, batch.senderId), {
+      providerStatus: 'verified',
+      providerFirstSentAt: a.providerFirstSentAt ?? now,
+      providerVerifiedAt: now,
+      providerNote: null,
+    });
+    await confirmRegistrationByUse(env, batch.senderId).catch((err) => console.error('[sender-id] confirm by use failed:', err));
+    return false;
   }
   // The provider refused the name: make sure it's registered for review.
   if (outcome.senderErrors > 0) {
@@ -550,6 +565,120 @@ export async function markSenderIdVerified(env: Env, projectId: string, value: s
     body: `Messages from "${value}" are being delivered — our SMS provider has verified it with the networks.`,
     link: '/messaging/sender-ids',
   });
+}
+
+/**
+ * A message from the name was accepted, so the provider has approved it:
+ * bring a stale "in review" / "not checked" record up to date. A manual
+ * status and a rejection are left alone.
+ */
+async function confirmRegistrationByUse(env: Env, value: string): Promise<void> {
+  const v = await getSenderId(env, value);
+  if (!v) return;
+  const reg = v.providerRegistration ?? null;
+  if (reg?.manual || reg?.status === 'approved' || reg?.status === 'rejected' || reg?.status === 'block') return;
+  const now = new Date().toISOString();
+  await firestoreUpdateDoc(env, 'senderIds', value, {
+    providerRegistration: {
+      status: 'approved',
+      message: 'Confirmed: the SMS provider accepted a message from this Sender ID.',
+      comment: reg?.comment ?? null,
+      submittedAt: reg?.submittedAt ?? null,
+      reviewedAt: reg?.reviewedAt ?? now,
+      checkedAt: now,
+      raw: reg?.raw ?? null,
+    },
+  });
+}
+
+/**
+ * Admin: set the network status of a name by hand (after checking with the
+ * provider), with a note. Kept by the background sync unless the provider
+ * later reports a rejection. Audited.
+ */
+export async function setNetworkStatusManually(
+  env: Env,
+  value: string,
+  status: 'verified' | 'review' | 'rejected',
+  note: string,
+  adminUid: string,
+): Promise<SenderId> {
+  const v = await getSenderId(env, value);
+  if (!v) throw new Error(`Sender ID "${value}" not found.`);
+  const now = new Date().toISOString();
+  const prev = v.providerRegistration ?? null;
+  const mapped = status === 'verified' ? 'approved' : status === 'review' ? 'pending' : 'rejected';
+  await firestoreUpdateDoc(env, 'senderIds', value, {
+    providerRegistration: {
+      status: mapped,
+      message: prev?.message ?? null,
+      comment: status === 'rejected' ? note : (prev?.comment ?? null),
+      submittedAt: prev?.submittedAt ?? null,
+      reviewedAt: now,
+      checkedAt: now,
+      raw: prev?.raw ?? null,
+      manual: true,
+      manualNote: note,
+      manualBy: adminUid,
+      manualAt: now,
+    },
+  });
+  // Accounts' own records follow, so badges and banners agree.
+  for (const a of await listAssignmentsForValue(env, value)) {
+    if (a.status !== 'approved') continue;
+    if (status === 'verified' && a.providerStatus !== 'verified') {
+      await firestoreUpdateDoc(env, 'senderIdAssignments', assignmentId(a.projectId, value), { providerStatus: 'verified', providerVerifiedAt: now, providerNote: null });
+    } else if (status === 'rejected') {
+      await firestoreUpdateDoc(env, 'senderIdAssignments', assignmentId(a.projectId, value), { providerStatus: 'rejected', providerNote: note });
+    } else if (status === 'review' && a.providerStatus === 'rejected') {
+      await firestoreUpdateDoc(env, 'senderIdAssignments', assignmentId(a.projectId, value), { providerStatus: 'not_sent', providerNote: null });
+    }
+  }
+  const next = (await getSenderId(env, value))!;
+  if ((prev?.status ?? null) !== mapped && next.providerRegistration) await announceRegistrationChange(env, value, next.providerRegistration);
+  return next;
+}
+
+/** Admin: drop a manual status so the provider's review decides again. */
+export async function clearManualNetworkStatus(env: Env, value: string, adminUid: string): Promise<SenderId['providerRegistration']> {
+  const v = await getSenderId(env, value);
+  if (!v) throw new Error(`Sender ID "${value}" not found.`);
+  if (v.providerRegistration?.manual) {
+    await firestoreUpdateDoc(env, 'senderIds', value, {
+      providerRegistration: { ...v.providerRegistration, manual: false, manualNote: null, manualBy: null, manualAt: null },
+    });
+  }
+  return syncProviderRegistration(env, value, { register: true });
+}
+
+// ---------- Limits ----------
+
+export interface SenderIdLimitInfo {
+  /** Approved + pending Sender IDs counted against the limit (house names excluded). */
+  used: number;
+  /** null = unlimited. */
+  max: number | null;
+  /** Where the limit comes from. */
+  source: 'account' | 'default' | 'unlimited';
+}
+
+export async function senderIdLimitFor(env: Env, projectId: string): Promise<SenderIdLimitInfo> {
+  const [{ getSettings }, { getProject }, { listAssignmentsForProject }] = await Promise.all([
+    import('./settings'),
+    import('../repositories/projects'),
+    import('../repositories/senderIds'),
+  ]);
+  const [settings, project, assignments] = await Promise.all([
+    getSettings(env),
+    getProject(env, projectId),
+    listAssignmentsForProject(env, projectId),
+  ]);
+  const used = assignments.filter((a) => (a.status === 'approved' || a.status === 'pending') && !isReservedSenderId(a.senderId)).length;
+  const override = project?.senderIdLimit ?? null;
+  if (override === -1) return { used, max: null, source: 'unlimited' };
+  if (override !== null && override !== undefined) return { used, max: override, source: 'account' };
+  const def = settings.sms.maxSenderIdsPerAccount ?? null;
+  return { used, max: def, source: def === null ? 'unlimited' : 'default' };
 }
 
 /** Admin override after confirming with the provider. */
@@ -645,7 +774,14 @@ export async function syncProviderRegistration(
   if (state.status === 'error' && current.providerRegistration && current.providerRegistration.status !== 'error') {
     return current.providerRegistration;
   }
-  const next = { ...state, checkedAt: new Date().toISOString() };
+  const prev = current.providerRegistration ?? null;
+  // An admin's manual status stands until the provider reports a rejection.
+  if (prev?.manual && state.status !== 'rejected' && state.status !== 'block') {
+    const kept = { ...prev, checkedAt: new Date().toISOString(), raw: state.raw ?? prev.raw ?? null };
+    await firestoreUpdateDoc(env, 'senderIds', value, { providerRegistration: kept });
+    return kept;
+  }
+  const next = { ...state, raw: state.raw ?? null, checkedAt: new Date().toISOString() };
   await firestoreUpdateDoc(env, 'senderIds', value, { providerRegistration: next });
   const before = current.providerRegistration?.status ?? null;
   if (before !== next.status) await announceRegistrationChange(env, value, next);

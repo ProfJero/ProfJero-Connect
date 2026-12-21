@@ -38,6 +38,11 @@ export const SmsSettingsSchema = z.object({
    */
   senderIdAutoApproval: z.boolean().default(true),
   /**
+   * Default most Sender IDs (approved + pending) one account may hold.
+   * null = no limit. Each account can be given its own limit in admin.
+   */
+  maxSenderIdsPerAccount: z.number().int().min(1).max(1000).nullable().default(5),
+  /**
    * Ask the SMS provider about a message after this many minutes without a
    * delivery receipt (background job, every 30 minutes).
    */
@@ -138,6 +143,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
     maxRecipientsPerSend: 1000,
     senderIdReviewSla: 'up to 1 business day',
     senderIdAutoApproval: true,
+    maxSenderIdsPerAccount: 5,
     receiptPollAfterMinutes: 30,
     contentRules: DEFAULT_CONTENT_RULES,
   },

@@ -833,6 +833,9 @@ await step('sign-ups are limited per network address', async () => {
 
 await step('Sender ID requests and API key creation are capped', async () => {
   const jo = await h.signUp('jo', 'jo@example.com', 'Jo Org');
+  // Per-account limit (default 5) off for this account, so the daily cap is what's measured.
+  const joPid = String(cloud.get('customers/jo')!.projectId);
+  cloud.put(`projects/${joPid}`, { ...cloud.get(`projects/${joPid}`)!, senderIdLimit: -1 });
   const s: number[] = [];
   for (let i = 0; i < 11; i++) {
     s.push((await call('POST', '/customer/sender-ids', { token: jo, body: { value: `JOBRAND${i}`.slice(0, 11), purpose: 'Business Notifications', description: 'We send order confirmations, delivery updates and receipts to customers who buy from our shop.' } })).status);

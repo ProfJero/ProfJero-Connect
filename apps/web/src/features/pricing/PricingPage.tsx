@@ -7,6 +7,7 @@ import { PackageFormModal } from '../../components/pricing/PackageFormModal';
 import { DataPricingPanel } from '../../components/pricing/DataPricingPanel';
 import { useApi } from '../../lib/useApi';
 import { cn } from '../../lib/utils';
+import type { SmsEconomics } from '../../lib/smsEconomics';
 import type { Package, PricingResponse, Service } from '@profjero/shared';
 
 const SERVICE_TABS: Array<{
@@ -29,6 +30,10 @@ export function PricingPage() {
   const api = useApi<PricingResponse>(
     service && service !== 'data' ? `/admin/pricing/${service}` : null,
   );
+
+  // Costs and fees for profit per unit (money roles only; others get 403 and see no profit column).
+  const economicsApi = useApi<SmsEconomics>(service === 'sms' ? '/admin/pricing/sms/economics' : null);
+  const economics = economicsApi.data ?? null;
 
   const pricing = api.data?.pricing;
   const packages = pricing?.packages ?? [];
@@ -114,9 +119,11 @@ export function PricingPage() {
             settings={pricing}
             packages={packages}
             onEdit={() => setEditSettingsOpen(true)}
+            economics={economics}
           />
 
           <PackagesTable
+            economics={economics}
             packages={packages}
             loading={api.loading && !api.data}
             service={service}

@@ -2,6 +2,8 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { ArrowLeft, AlertCircle, BadgeCheck, Key, Plus } from 'lucide-react';
 import { useApi } from '../../lib/useApi';
 import { ProjectMetrics } from '../../components/projects/ProjectMetrics';
+import { SenderIdLimitControl } from '../../components/projects/SenderIdLimitControl';
+import { isReservedSenderId } from '@profjero/shared';
 import { splitDateTime } from '../../lib/datetime';
 import { cn } from '../../lib/utils';
 import type {
@@ -188,6 +190,13 @@ export function ProjectDetailsPage() {
             ))}
           </div>
         )}
+        <SenderIdLimitControl
+          key={String(project.senderIdLimit ?? 'default')}
+          projectId={project.id}
+          limit={project.senderIdLimit}
+          used={senderIds.filter((x) => (x.status === 'approved' || x.status === 'pending') && !isReservedSenderId(x.senderId)).length}
+          onSaved={reload}
+        />
       </div>
 
       {/* API Keys card */}

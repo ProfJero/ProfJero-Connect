@@ -19,6 +19,7 @@ import {
 } from '../services/payments';
 import { z } from 'zod';
 import { DomainError } from '../lib/domainError';
+import { getSettings } from '../services/settings';
 import type { AuthVariables, Env } from '../types/env';
 
 export const adminPaymentsRouter = new Hono<{
@@ -93,6 +94,8 @@ adminPaymentsRouter.post(
         amountPesewas: parsed.data.amountPesewas,
         callbackUrl: parsed.data.callbackUrl,
         createdBy: admin.uid,
+        // Same as every customer purchase: added at the payment page only.
+        serviceChargePercent: (await getSettings(c.env)).payments.serviceChargePercent,
       });
 
       return c.json(

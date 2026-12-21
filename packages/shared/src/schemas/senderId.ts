@@ -61,9 +61,24 @@ export const SenderIdSchema = z.object({
       submittedAt: z.string().nullable(),
       reviewedAt: z.string().nullable(),
       checkedAt: z.string(),
+      /** The provider's own status word, as received (for diagnosing the mapping). */
+      raw: z.string().nullable().optional(),
+      /**
+       * Set by an admin. The background sync keeps a manual status and only
+       * replaces it when the provider reports a rejection.
+       */
+      manual: z.boolean().optional(),
+      manualNote: z.string().nullable().optional(),
+      manualBy: z.string().nullable().optional(),
+      manualAt: z.string().nullable().optional(),
     })
     .nullable()
     .optional(),
+  /**
+   * A platform ("house") name such as PJ-Connect. Customers can't request
+   * it; only an admin can assign it to an account.
+   */
+  reserved: z.boolean().optional(),
 });
 export type SenderId = z.infer<typeof SenderIdSchema>;
 export type ProviderRegistrationStatus = NonNullable<SenderId['providerRegistration']>['status'];
@@ -156,6 +171,12 @@ export const AdminCreateSenderIdInputSchema = z.object({
   autoApprove: z.boolean().optional(),
   notes: z.string().max(300).nullable().optional(),
 });
+export const AdminSetNetworkStatusInputSchema = z.object({
+  status: z.enum(['verified', 'review', 'rejected']),
+  note: z.string().trim().min(3, 'Add a short note (at least 3 characters).').max(300),
+});
+export type AdminSetNetworkStatusInput = z.infer<typeof AdminSetNetworkStatusInputSchema>;
+
 export type AdminCreateSenderIdInput = z.infer<
   typeof AdminCreateSenderIdInputSchema
 >;

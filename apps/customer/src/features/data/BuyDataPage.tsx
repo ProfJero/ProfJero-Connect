@@ -99,7 +99,7 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
         { bundleId: selectedBundle.id, recipientNumber: number, method, ...(guest && email.trim() ? { email: email.trim() } : {}) },
         { idempotencyKey: key },
       );
-      const outcome = await openCheckout(res.accessCode, res.checkoutUrl);
+      const outcome = await openCheckout(res.accessCode, res.checkoutUrl, { item: `${selectedBundle.network} ${selectedBundle.size} to ${formatPhone(normalizePhone(number))}` });
       if (outcome === 'paid') {
         navigate(orderPath(res.order.id));
       } else if (outcome === 'closed') {

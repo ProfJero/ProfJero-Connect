@@ -3,6 +3,7 @@ import { HTTPException } from 'hono/http-exception';
 import {
   CustomerRequestSenderIdSchema,
   checkSenderId,
+  senderIdNetworkStatus,
   type SenderId,
   type SenderIdAssignment,
 } from '@profjero/shared';
@@ -14,7 +15,7 @@ import {
   getSenderId,
   listAssignmentsForProject,
 } from '../../repositories/senderIds';
-import { autoDecideSenderId, requestSenderId } from '../../services/senderIds';
+import { autoDecideSenderId, requestSenderId, senderIdLimitFor } from '../../services/senderIds';
 import { notifyProject } from '../../services/notifications';
 import { parseBody } from './helpers';
 import { getSettings } from '../../services/settings';
@@ -35,11 +36,8 @@ const router = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
  * registration review is open, "rejected" if the networks refused it,
  * otherwise first-send verification (not_sent → pending → verified).
  */
-function customerProviderStatus(a: SenderIdAssignment, value: SenderId | null) {
-  const reg = value?.providerRegistration?.status;
-  if (reg === 'pending' || reg === 'portal') return 'review' as const;
-  if (reg === 'rejected' || reg === 'block') return 'rejected' as const;
-  return a.providerStatus ?? 'not_sent';
+export function customerProviderStatus(a: SenderIdAssignment, value: SenderId | null) {
+  return senderIdNetworkStatus({ registration: value?.providerRegistration ?? null, assignmentStatus: a.providerStatus ?? null });
 }
 
 function toCustomerSenderId(a: SenderIdAssignment, value: SenderId | null) {
@@ -78,7 +76,8 @@ router.get('/sender-ids', async (c) => {
     assignments.map((a) => getSenderId(c.env, a.senderId)),
   );
   const senderIds = assignments.map((a, i) => toCustomerSenderId(a, values[i]));
-  return c.json({ senderIds, count: senderIds.length });
+  const limit = await senderIdLimitFor(c.env, projectId);
+  return c.json({ senderIds, count: senderIds.length, limit: { used: limit.used, max: limit.max } });
 });
 
 /**
@@ -104,10 +103,20 @@ router.post('/sender-ids', async (c) => {
   if (check.verdict === 'reject') {
     throw new HTTPException(400, { message: check.findings.filter((f) => f.verdict === 'reject').map((f) => f.message).join(' ') });
   }
+  // Most Sender IDs one account may hold (approved + pending).
+  const limit = await senderIdLimitFor(c.env, projectId);
+  if (limit.max !== null && limit.used >= limit.max) {
+    throw new HTTPException(409, {
+      message: `You've reached your limit of ${limit.max} Sender ID${limit.max === 1 ? '' : 's'}. Contact support if you need more.`,
+    });
+  }
   await durableLimit(c.env, `senderid:${projectId}`, 10, 86400, 'Sender ID requests today');
 
   // The same name in another letter case counts as the same name.
   const variants = await findCaseVariants(c.env, value);
+  if (variants.some((v) => v.reserved)) {
+    throw new HTTPException(400, { message: 'This name is reserved by the platform.' });
+  }
   const rejectedVariant = variants.find((v) => v.status === 'rejected');
   if (rejectedVariant) {
     throw new HTTPException(409, {

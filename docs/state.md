@@ -1433,3 +1433,14 @@ least that many); the price is always computed by
 `services/topups.ts priceCustomTopup`. `GET /v1/pricing` adds
 `effectiveTiers` for SMS. `unitPriceGhs` / `min|maxPurchaseUnits` are
 legacy (no longer used for checkout).
+
+## Task 8 — Sender ID limits, house names, network status (Dec 2026)
+- Network status shown to customers and admins comes from one shared rule (`packages/shared/src/lib/senderIdStatus.ts`): provider rejection → rejected; provider approval or any accepted message → verified; provider still reviewing → review; else not_sent. The old "Provider verifying" (first message sent, waiting for a receipt) now counts as verified.
+- An accepted message marks the account's assignment verified and corrects a stale provider record (unless set by hand or rejected).
+- Provider status words are mapped leniently (`mapProviderVerificationStatus`); the raw word is stored as `providerRegistration.raw`.
+- Admin manual status: `POST /admin/sender-ids/:value/network-status {status: verified|review|rejected, note}`, `DELETE` to clear. Stored as `providerRegistration.manual*`; the sync keeps it unless the provider reports a rejection. Audited by route.
+- House names: `isReservedSenderId()` (PROFJERO, PJCONNECT, PROFJEROCONNECT, any spelling). Customers can't request them; `POST /admin/sender-ids/:value/assign {projectId}` gives one to an account (value flagged `reserved: true`). House names don't count towards limits.
+- Limits: `settings.sms.maxSenderIdsPerAccount` (default 5, null = none) and `project.senderIdLimit` (null = default, -1 = unlimited). Enforced in `POST /customer/sender-ids`; `GET /customer/sender-ids` returns `limit {used, max}`.
+- Pricing: `GET /admin/pricing/sms/economics` (money roles) feeds the profit-per-unit column: rate × (1 + service charge) × (1 − gateway fee) − provider cost; ≤ 0 shows red "Below cost".
+- The 2% service charge now also applies to `/v1/payments` and admin-started payments.
+- Checkout: `openCheckout(..., {item})` shows a ProfJero-branded full-screen frame under Paystack's card and makes Paystack's black backdrop transparent while open. On phones Paystack's window is full-screen, so the frame only shows while it loads.

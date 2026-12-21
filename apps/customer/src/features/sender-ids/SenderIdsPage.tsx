@@ -24,7 +24,9 @@ const FILTERS: Array<{ id: SenderIdStatus | 'all'; label: string }> = [
 
 export function SenderIdsPage() {
   const { senderIdReviewSla } = usePlatformConfig();
-  const { data, loading, error, refresh } = useApi<{ senderIds: CustomerSenderId[] }>('/customer/sender-ids');
+  const { data, loading, error, refresh } = useApi<{ senderIds: CustomerSenderId[]; limit?: { used: number; max: number | null } }>('/customer/sender-ids');
+  const limit = data?.limit ?? null;
+  const atLimit = !!limit && limit.max !== null && limit.used >= limit.max;
   const [filter, setFilter] = useState<SenderIdStatus | 'all'>('all');
   const all = data?.senderIds ?? [];
   const rows = filter === 'all' ? all : all.filter((s) => s.status === filter);
@@ -37,21 +39,41 @@ export function SenderIdsPage() {
         title="Sender IDs"
         subtitle="The names recipients see when you message them."
         actions={
-          <Link to="/messaging/sender-ids/request" className={btnPrimary}>
-            <Plus className="w-4 h-4" strokeWidth={2.5} />
-            Request Sender ID
-          </Link>
+          <div className="flex flex-col items-end gap-1">
+            {atLimit ? (
+              <span className={cn(btnPrimary, 'opacity-50 cursor-not-allowed')} aria-disabled="true" title="You've reached your Sender ID limit">
+                <Plus className="w-4 h-4" strokeWidth={2.5} />
+                Request Sender ID
+              </span>
+            ) : (
+              <Link to="/messaging/sender-ids/request" className={btnPrimary}>
+                <Plus className="w-4 h-4" strokeWidth={2.5} />
+                Request Sender ID
+              </Link>
+            )}
+            {limit && limit.max !== null && (
+              <span id="sender-id-usage" className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                {limit.used} of {limit.max} Sender ID{limit.max === 1 ? '' : 's'} used
+              </span>
+            )}
+          </div>
         }
       />
 
       <MessagingTabs />
+
+      {atLimit && (
+        <div role="status" className="rounded-xl p-4 text-xs border bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-500/10 dark:border-amber-500/30 dark:text-amber-100">
+          You've used all {limit!.max} of your Sender IDs. Contact support if you need more.
+        </div>
+      )}
 
       {just?.requested && (
         <div role="status" className={cn('rounded-xl p-4 text-xs border', just.decision === 'approved' ? 'bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-emerald-500/10 dark:border-emerald-500/30 dark:text-emerald-100' : 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-500/10 dark:border-amber-500/30 dark:text-amber-100')}>
           {just.decision === 'approved' ? (
             <>
               <p className="font-bold">"{just.requested}" is approved and ready to use.</p>
-              <p className="mt-0.5">Send your first message from it now — our SMS provider verifies it with the networks on that first send.</p>
+              <p className="mt-0.5">It has been sent to the mobile networks for approval (usually within 1 business day). We'll notify you as soon as you can send with it.</p>
               <Link to="/messaging/sms" className="mt-2 inline-block font-bold underline">Send a message</Link>
             </>
           ) : (

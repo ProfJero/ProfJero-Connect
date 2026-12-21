@@ -6,6 +6,8 @@ import { cn } from '../../lib/utils';
 import { splitDateTime } from '../../lib/datetime';
 import { RejectReasonModal } from './RejectReasonModal';
 import { apiFetch, ApiError } from '../../lib/api';
+import { NetworkStatusModal } from './SenderIdAdminModals';
+import { senderIdNetworkStatus, type SenderIdNetworkStatus } from '@profjero/shared';
 import type {
   SenderIdValueStatus,
   SenderIdAssignmentStatus,
@@ -25,11 +27,12 @@ const ASSIGNMENT_STATUS_STYLES: Record<SenderIdAssignmentStatus, string> = {
   revoked: 'bg-slate-100 text-slate-600 border-slate-200',
 };
 
-const PROVIDER_LABEL: Record<'not_sent' | 'pending' | 'verified' | 'rejected', string> = {
-  not_sent: 'not used yet (verifies on first send)',
-  pending: 'verifying (first message sent)',
-  verified: 'verified',
-  rejected: 'refused',
+/** Same status the customer sees for this account (shared rule). */
+const ACCOUNT_NETWORK_LABEL: Record<SenderIdNetworkStatus, { label: string; cls: string }> = {
+  verified: { label: 'verified — can send', cls: 'text-emerald-800' },
+  review: { label: 'awaiting network approval', cls: 'text-amber-800' },
+  not_sent: { label: 'not used yet', cls: 'text-slate-700' },
+  rejected: { label: 'not approved by networks', cls: 'text-rose-800' },
 };
 
 interface Props {
@@ -58,6 +61,7 @@ export function SenderIdRegistryTable({
   onSearchChange,
   onChanged,
 }: Props) {
+  const [networkTarget, setNetworkTarget] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -191,16 +195,11 @@ export function SenderIdRegistryTable({
                           apiFetch(`/admin/sender-ids/${encodeURIComponent(s.value)}/provider-sync`, { method: 'POST', body: '{}' }),
                         )
                       }
-                      onProviderStatus={(projectId, status) => {
-                        const msg = status === 'verified'
-                          ? `Mark "${s.value}" as verified by the provider for this project?\n\nOnly do this after confirming on the provider dashboard.`
-                          : `Mark "${s.value}" as refused by the provider? The customer is not notified automatically.`;
-                        if (!window.confirm(msg)) return;
-                        void runAction(`p:${s.value}:${projectId}`, () =>
-                          apiFetch(`/admin/sender-ids/${encodeURIComponent(s.value)}/assignments/${projectId}/provider-status`, {
-                            method: 'POST',
-                            body: JSON.stringify({ status }),
-                          }),
+                      onSetNetwork={() => setNetworkTarget(s.value)}
+                      onClearManual={() => {
+                        if (!window.confirm(`Remove the manual status of "${s.value}" and use the provider's review again?`)) return;
+                        void runAction(`sync:${s.value}`, () =>
+                          apiFetch(`/admin/sender-ids/${encodeURIComponent(s.value)}/network-status`, { method: 'DELETE' }),
                         );
                       }}
                     />
@@ -211,6 +210,15 @@ export function SenderIdRegistryTable({
           </TableScroll>
         )}
       </Card>
+
+      <NetworkStatusModal
+        value={networkTarget}
+        onClose={() => setNetworkTarget(null)}
+        onDone={() => {
+          setNetworkTarget(null);
+          onChanged();
+        }}
+      />
 
       <RejectReasonModal
         open={rejectTarget !== null}
@@ -260,8 +268,9 @@ function RowGroup({
   onRejectValue,
   onApproveAssignment,
   onRejectAssignment,
-  onProviderStatus,
   onProviderSync,
+  onSetNetwork,
+  onClearManual,
 }: {
   senderId: SenderIdWithAssignments;
   expanded: boolean;
@@ -272,8 +281,9 @@ function RowGroup({
   onRejectValue: () => void;
   onApproveAssignment: (projectId: string) => void;
   onRejectAssignment: (projectId: string) => void;
-  onProviderStatus?: (projectId: string, status: 'verified' | 'rejected') => void;
   onProviderSync?: () => void;
+  onSetNetwork?: () => void;
+  onClearManual?: () => void;
 }) {
   const Chevron = expanded ? ChevronDown : ChevronRight;
   const s = senderId;
@@ -300,6 +310,11 @@ function RowGroup({
             {s.status}
           </span>
           {s.status === 'approved' && <NetworkBadge reg={s.providerRegistration ?? null} />}
+          {s.reserved && (
+            <span title="Platform name: customers can't request it" className="ml-1.5 inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border text-indigo-800 bg-indigo-50 border-indigo-200">
+              House
+            </span>
+          )}
         </td>
         <td className="py-3 px-3 text-slate-500 whitespace-nowrap">
           {s.assignments.length}{' '}
@@ -307,16 +322,29 @@ function RowGroup({
         </td>
         <td className="py-3 px-3 text-slate-500 whitespace-nowrap">{date}</td>
         <td className="py-3 px-3 text-right whitespace-nowrap">
-          {s.status === 'approved' && onProviderSync && s.providerRegistration?.status !== 'approved' && (
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); onProviderSync(); }}
-              disabled={busy === `sync:${s.value}`}
-              title="Register with the SMS provider if needed, then read its review status"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[10px] font-semibold disabled:opacity-50 transition"
-            >
-              {busy === `sync:${s.value}` ? 'Checking…' : 'Check with provider'}
-            </button>
+          {s.status === 'approved' && (
+            <div className="inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+              {onProviderSync && (
+                <button
+                  type="button"
+                  onClick={onProviderSync}
+                  disabled={busy === `sync:${s.value}`}
+                  title="Register with the SMS provider if needed, then read its review status"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[10px] font-semibold disabled:opacity-50 transition"
+                >
+                  {busy === `sync:${s.value}` ? 'Checking…' : 'Refresh from provider'}
+                </button>
+              )}
+              {onSetNetwork && (
+                <button
+                  type="button"
+                  onClick={onSetNetwork}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[10px] font-semibold transition"
+                >
+                  Set status…
+                </button>
+              )}
+            </div>
           )}
           {s.status === 'pending' && (
             <div
@@ -349,7 +377,20 @@ function RowGroup({
       {expanded && (
         <tr className="bg-slate-50/50">
           <td colSpan={6} className="px-6 py-3">
-            <div className="text-[11px] font-semibold text-slate-500 mb-2">
+            {s.providerRegistration?.manual && (
+              <div className="mb-3 text-[11px] text-slate-800 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2">
+                <span className="font-semibold">Network status set by hand</span>
+                {s.providerRegistration.manualAt && <> on {new Date(s.providerRegistration.manualAt).toLocaleString()}</>}
+                {s.providerRegistration.manualNote && <>: “{s.providerRegistration.manualNote}”</>}. The automatic sync keeps it unless the provider reports a rejection.
+                {onClearManual && (
+                  <button type="button" onClick={onClearManual} className="ml-2 font-semibold text-[#1565c0] hover:underline">Use provider's status again</button>
+                )}
+              </div>
+            )}
+            {s.providerRegistration?.raw && (
+              <div className="mb-2 text-[10px] text-slate-600">Provider's last reply: <span className="font-mono">{s.providerRegistration.raw}</span>{s.providerRegistration.checkedAt && <> · checked {new Date(s.providerRegistration.checkedAt).toLocaleString()}</>}</div>
+            )}
+            <div className="text-[11px] font-semibold text-slate-600 mb-2">
               Project assignments
             </div>
             {s.assignments.length === 0 ? (
@@ -376,20 +417,15 @@ function RowGroup({
                           {a.description}
                         </p>
                       )}
-                      {a.status === 'approved' && (
-                        <div className="mt-1 text-[10px] text-slate-500">
-                          Provider: <span className={cn('font-semibold', a.providerStatus === 'verified' ? 'text-emerald-700' : a.providerStatus === 'rejected' ? 'text-rose-700' : 'text-amber-700')}>
-                            {PROVIDER_LABEL[a.providerStatus ?? 'not_sent']}
-                          </span>
-                          {a.decidedByAdminUid === 'system:auto-check' && <span> · auto-approved</span>}
-                          {onProviderStatus && a.providerStatus !== 'verified' && (
-                            <button type="button" onClick={() => onProviderStatus(a.projectId, 'verified')} className="ml-2 font-semibold text-[#1976d2] hover:underline">Mark verified</button>
-                          )}
-                          {onProviderStatus && a.providerStatus !== 'rejected' && (
-                            <button type="button" onClick={() => onProviderStatus(a.projectId, 'rejected')} className="ml-2 font-semibold text-rose-700 hover:underline">Mark refused</button>
-                          )}
-                        </div>
-                      )}
+                      {a.status === 'approved' && (() => {
+                        const net = ACCOUNT_NETWORK_LABEL[senderIdNetworkStatus({ registration: s.providerRegistration ?? null, assignmentStatus: a.providerStatus ?? null })];
+                        return (
+                          <div className="mt-1 text-[10px] text-slate-600">
+                            Networks: <span className={cn('font-semibold', net.cls)}>{net.label}</span>
+                            {a.decidedByAdminUid === 'system:auto-check' && <span> · auto-approved</span>}
+                          </div>
+                        );
+                      })()}
                     </div>
                     <span
                       className={cn(
@@ -434,6 +470,7 @@ function RowGroup({
 const NETWORK: Record<string, { label: string; cls: string }> = {
   approved: { label: 'Networks: approved', cls: 'text-emerald-800 bg-emerald-50 border-emerald-200' },
   pending: { label: 'Networks: in review', cls: 'text-amber-800 bg-amber-50 border-amber-200' },
+  // (manual statuses get a "· set by hand" suffix below)
   portal: { label: 'Register in provider portal', cls: 'text-rose-800 bg-rose-50 border-rose-200' },
   rejected: { label: 'Networks: rejected', cls: 'text-rose-800 bg-rose-50 border-rose-200' },
   block: { label: 'Networks: blocked', cls: 'text-rose-800 bg-rose-50 border-rose-200' },
@@ -441,13 +478,14 @@ const NETWORK: Record<string, { label: string; cls: string }> = {
 };
 
 /** The SMS provider's own review of the name (it must approve before sending works). */
-function NetworkBadge({ reg }: { reg: { status: string; message: string | null; comment: string | null } | null }) {
+function NetworkBadge({ reg }: { reg: { status: string; message: string | null; comment: string | null; manual?: boolean; manualNote?: string | null } | null }) {
   const n = reg ? NETWORK[reg.status] : { label: 'Networks: not checked yet', cls: 'text-slate-700 bg-slate-50 border-slate-300' };
   if (!n) return null;
-  const detail = reg?.comment ?? reg?.message ?? undefined;
+  const detail = reg?.manual ? (reg.manualNote ?? undefined) : (reg?.comment ?? reg?.message ?? undefined);
   return (
     <span title={detail} className={cn('ml-1.5 inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border', n.cls)}>
       {n.label}
+      {reg?.manual && ' · set by hand'}
     </span>
   );
 }

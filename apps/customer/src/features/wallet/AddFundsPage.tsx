@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Lock, ArrowRight, Info, Check, Package, ShieldCheck, Receipt } from 'lucide-react';
 import {
@@ -9,7 +9,7 @@ import { RecentPayments } from '../../components/add-funds/RecentPayments';
 import { ErrorState, Notice, SkeletonRows, Spinner } from '../../components/ui/States';
 import { inputClass } from '../../components/ui/buttons';
 import { api, errorMessage, newIdempotencyKey } from '../../lib/api';
-import { openCheckout } from '../../lib/paystack';
+import { openCheckout, preloadCheckout } from '../../lib/paystack';
 import { useApi } from '../../lib/useApi';
 import { usePlatformConfig, useWallet } from '../../lib/account';
 import { formatGhs } from '../../lib/format';
@@ -66,6 +66,9 @@ export function AddFundsPage() {
         ? { name: `Custom amount (${custom.tierLabel})`, units: custom.units, price: custom.price }
         : null;
 
+  // Warm the payment script so the secure window opens instantly.
+  useEffect(() => preloadCheckout(), []);
+
   const navigate = useNavigate();
   const handleContinue = async () => {
     if (!summary || !active) return;
@@ -83,7 +86,7 @@ export function AddFundsPage() {
           : { amountGhs: summary.price, method },
         { idempotencyKey: keyRef.current.key },
       );
-      const outcome = await openCheckout(res.accessCode, res.checkoutUrl);
+      const outcome = await openCheckout(res.accessCode, res.checkoutUrl, { item: `${summary.units.toLocaleString('en-US')} SMS units` });
       if (outcome === 'paid') {
         navigate(`/wallet/add-funds/complete?reference=${encodeURIComponent(res.payment.reference)}`);
       } else if (outcome === 'closed') {

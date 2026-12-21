@@ -137,6 +137,9 @@ export function SmsSection(props: SectionProps<SmsSettings>) {
         <Field label="Manual review time (shown to customers)" htmlFor="s-sla" hint={<>Completes the sentence “usually takes <em>…</em>”.</>}>
           <input id="s-sla" required maxLength={80} disabled={ro} value={v.senderIdReviewSla} onChange={(e) => draft.set('senderIdReviewSla', e.target.value)} className={inputCls} />
         </Field>
+        <Field label="Sender IDs per account" htmlFor="s-maxsid" hint="Most Sender IDs (approved + waiting) one account may hold. Leave empty for no limit. You can give an account its own limit on its project page. House names you assign don't count.">
+          <NumberInput id="s-maxsid" nullable min={1} max={1000} disabled={ro} value={v.maxSenderIdsPerAccount ?? null} onChange={(n) => draft.set('maxSenderIdsPerAccount', n)} placeholder="No limit" />
+        </Field>
         <Field label="Check delivery after (minutes without a receipt)" htmlFor="s-poll" hint="A background job asks the SMS provider about messages still waiting this long for a delivery receipt (5–1440).">
           <NumberInput id="s-poll" min={5} max={1440} disabled={ro} value={v.receiptPollAfterMinutes ?? 30} onChange={(n) => draft.set('receiptPollAfterMinutes', n ?? 30)} />
         </Field>

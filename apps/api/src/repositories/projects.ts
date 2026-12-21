@@ -127,6 +127,7 @@ export async function updateProject(
   if (patch.contactEmail !== undefined) updates.contactEmail = patch.contactEmail;
   if (patch.contactPhone !== undefined) updates.contactPhone = patch.contactPhone;
   if (patch.status !== undefined) updates.status = patch.status;
+  if (patch.senderIdLimit !== undefined) updates.senderIdLimit = patch.senderIdLimit;
 
   const doc = await firestoreUpdateDoc(env, COLLECTION, id, updates);
   return parseProject(doc);
