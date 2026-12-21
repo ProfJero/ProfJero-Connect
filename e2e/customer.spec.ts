@@ -334,6 +334,40 @@ test.describe('customer app', () => {
     await expect(page.getByText('No orders here yet')).toBeVisible();
   });
 
+  test('SMS top-up opens the payment window inside a ProfJero-branded frame (no amount or charge shown by us)', async ({ page }) => {
+    // Stand-in for the gateway's in-page window: records what was on screen, then is closed.
+    await page.route('https://js.paystack.co/**', (route) =>
+      route.fulfill({
+        contentType: 'application/javascript',
+        body: `window.PaystackPop = function () {};
+          window.PaystackPop.prototype.resumeTransaction = function (code, cb) {
+            window.__paystackCode = code;
+            if (cb.onLoad) cb.onLoad();
+            window.__closeCheckout = function () { cb.onCancel(); };
+          };`,
+      }),
+    );
+    await customerSignup(page, 'Frame Check Ltd');
+    await page.goto(`${CUSTOMER_URL}/wallet/add-funds`);
+    await page.getByRole('button', { name: /Starter/ }).first().click();
+    await page.getByRole('button', { name: /^Pay GH₵20\.00/ }).click();
+    const frame = page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' });
+    await expect(frame).toBeVisible();
+    await expect(frame.getByText('ProfJero Connect', { exact: true })).toBeVisible();
+    await expect(frame.getByText('Secure checkout · 500 SMS units')).toBeVisible();
+    // Once the gateway's card is up, our centre text gets out of its way.
+    await expect(frame.getByText('Opening secure payment…')).toBeHidden();
+    await expect(frame.getByText(/GH₵|GHS|charge|fee/i)).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { __paystackCode?: string }).__paystackCode)).toMatch(/^ac_pjc_/);
+    // The gateway charges GH₵20.40 (2% added there only).
+    const ref = (await page.evaluate(() => (window as unknown as { __paystackCode: string }).__paystackCode)).replace(/^ac_/, '');
+    const pay = (await adminApi('GET', `/admin/payments/${ref}`)) as { payment: { amountPesewas: number; chargePesewas?: number } };
+    expect(pay.payment.amountPesewas).toBe(2000);
+    expect(pay.payment.chargePesewas).toBe(2040);
+    await page.evaluate(() => (window as unknown as { __closeCheckout: () => void }).__closeCheckout());
+    await expect(frame).toBeHidden();
+  });
+
   test('buy data without an account: in-page payment, pending, then track by number', async ({ page }) => {
     // Stand-in for the payment gateway's in-page window: "pays" at once.
     await page.route('https://js.paystack.co/**', (route) =>

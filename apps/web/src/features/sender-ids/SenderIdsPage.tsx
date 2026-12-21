@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { BadgeCheck, AlertCircle, RefreshCw } from 'lucide-react';
+import { BadgeCheck, AlertCircle, RefreshCw, UserPlus } from 'lucide-react';
+import { AssignSenderIdModal } from '../../components/sender-ids/SenderIdAdminModals';
 import { PendingQueueSection } from '../../components/sender-ids/PendingQueueSection';
 import { SenderIdRegistryTable } from '../../components/sender-ids/SenderIdRegistryTable';
 import { useApi } from '../../lib/useApi';
@@ -16,6 +17,7 @@ export function SenderIdsPage() {
   const [filter, setFilter] = useState<SenderIdValueStatus | 'all'>('all');
   const [search, setSearch] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [assignOpen, setAssignOpen] = useState(false);
 
   const all = useMemo(() => listApi.data?.senderIds ?? [], [listApi.data?.senderIds]);
   const queue = queueApi.data;
@@ -66,6 +68,15 @@ export function SenderIdsPage() {
           </div>
         </div>
 
+        <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => setAssignOpen(true)}
+          className="flex items-center justify-center gap-2 bg-[#1976d2] hover:bg-[#1565c0] text-white px-4 py-2 rounded-lg text-xs font-semibold shadow-xs transition shrink-0"
+        >
+          <UserPlus className="w-3.5 h-3.5" strokeWidth={2} />
+          Assign to account
+        </button>
         <button
           type="button"
           onClick={refresh}
@@ -78,7 +89,18 @@ export function SenderIdsPage() {
           />
           Refresh
         </button>
+        </div>
       </div>
+
+      <AssignSenderIdModal
+        open={assignOpen}
+        onClose={() => setAssignOpen(false)}
+        onDone={() => {
+          setAssignOpen(false);
+          listApi.reload();
+          queueApi.reload();
+        }}
+      />
 
       {error && (
         <div className="flex items-start gap-2.5 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">

@@ -18,6 +18,24 @@ export interface ProviderSenderIdState {
   comment: string | null;
   submittedAt: string | null;
   reviewedAt: string | null;
+  /** The provider's own status word, unchanged. */
+  raw?: string | null;
+}
+
+/**
+ * The provider's status words → ours. Seen: "approved", "pending",
+ * "rejected", "block". Synonyms are accepted so a renamed word doesn't
+ * leave an approved name stuck "in review"; anything unknown is logged.
+ */
+export function mapProviderVerificationStatus(raw: string | null | undefined): ProviderRegistrationStatus {
+  const v = (raw ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (['approved', 'approve', 'verified', 'active', 'accepted', 'success', 'successful', 'enabled', 'live', 'completed'].includes(v)) return 'approved';
+  if (['rejected', 'reject', 'declined', 'denied', 'disapproved', 'failed', 'cancelled', 'canceled'].includes(v)) return 'rejected';
+  if (['block', 'blocked', 'blacklisted', 'banned', 'suspended', 'disabled'].includes(v)) return 'block';
+  if (!['pending', 'in_review', 'under_review', 'review', 'submitted', 'processing', 'awaiting_approval', 'new', ''].includes(v)) {
+    console.warn(`[sender-id] unrecognised provider status "${raw}" — treated as pending`);
+  }
+  return 'pending';
 }
 
 interface StatusBody {
@@ -35,11 +53,10 @@ interface StatusBody {
 }
 
 function toState(body: StatusBody | null): ProviderSenderIdState {
-  const v = (body?.data?.verification_status ?? '').toLowerCase();
-  const status: ProviderRegistrationStatus =
-    v === 'approved' ? 'approved' : v === 'rejected' ? 'rejected' : v === 'block' || v === 'blocked' ? 'block' : 'pending';
+  const raw = body?.data?.verification_status ?? null;
   return {
-    status,
+    status: mapProviderVerificationStatus(raw),
+    raw,
     message: body?.data?.verification_message ?? body?.message ?? null,
     comment: body?.data?.comment ?? null,
     submittedAt: body?.data?.submitted_at ?? null,

@@ -489,6 +489,7 @@ v1Router.post('/payments', async (c) => {
     createdBy: `apiKey:${apiKey.id}`,
     reference,
     channels: parsed.data.method ? [parsed.data.method] : undefined,
+    serviceChargePercent: paySettings.serviceChargePercent,
   });
   return c.json({ payment: toPublicPayment(result.payment), checkoutUrl: result.authorizationUrl }, 201);
 });

@@ -159,6 +159,17 @@ function describeQuality(description: string): string | null {
   return null;
 }
 
+/**
+ * A platform ("house") name customers can never request, such as
+ * PJ-Connect. Admins assign these to an account directly.
+ */
+export function isReservedSenderId(rawValue: string): boolean {
+  const value = rawValue.trim();
+  const sq = squash(value);
+  const ul = unleet(value);
+  return RESERVED.some((t) => sq.includes(t) || ul.includes(t));
+}
+
 export function checkSenderId(
   rawValue: string,
   context: { organisationName?: string | null; description?: string | null } = {},

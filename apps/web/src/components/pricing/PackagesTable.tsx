@@ -4,6 +4,8 @@ import { Card } from '../ui/Card';
 import { TableScroll } from '../ui/TableScroll';
 import { cn } from '../../lib/utils';
 import { apiFetch, ApiError } from '../../lib/api';
+import { ProfitCell } from './ProfitCell';
+import { profitPerUnit, type SmsEconomics } from '../../lib/smsEconomics';
 import type { Package } from '@profjero/shared';
 
 interface Props {
@@ -13,6 +15,7 @@ interface Props {
   onAdd: () => void;
   onEdit: (pkg: Package) => void;
   onChanged: () => void;
+  economics?: SmsEconomics | null;
 }
 
 export function PackagesTable({
@@ -22,6 +25,7 @@ export function PackagesTable({
   onAdd,
   onEdit,
   onChanged,
+  economics = null,
 }: Props) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -94,6 +98,7 @@ export function PackagesTable({
                 <th className="py-3 px-3 text-right">Units</th>
                 <th className="py-3 px-3 text-right">Price</th>
                 <th className="py-3 px-3 text-right">Effective Rate</th>
+                {economics && <th className="py-3 px-3 text-right">Profit / unit</th>}
                 <th className="py-3 px-3 text-center">Status</th>
                 <th className="py-3 px-3 text-right">Actions</th>
               </tr>
@@ -101,7 +106,7 @@ export function PackagesTable({
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {packages.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-500 text-sm">
+                  <td colSpan={economics ? 8 : 7} className="py-12 text-center text-slate-500 text-sm">
                     No packages yet.
                   </td>
                 </tr>
@@ -112,6 +117,7 @@ export function PackagesTable({
                   className={cn(
                     'transition-colors',
                     p.active ? 'hover:bg-slate-50/70' : 'opacity-60',
+                    (profitPerUnit(p.effectiveRate, economics) ?? 1) <= 0 && 'bg-rose-50',
                   )}
                 >
                   <td className="py-3 px-4 text-right text-slate-500">
@@ -129,6 +135,7 @@ export function PackagesTable({
                   <td className="py-3 px-3 text-right font-mono text-[11px] text-slate-600">
                     {p.effectiveRate.toFixed(4)}
                   </td>
+                  {economics && <ProfitCell rateGhs={p.effectiveRate} economics={economics} className="py-3 px-3 text-right" />}
                   <td className="py-3 px-3 text-center">
                     <span
                       className={cn(

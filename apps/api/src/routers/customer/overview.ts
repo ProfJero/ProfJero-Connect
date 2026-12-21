@@ -2,7 +2,9 @@ import { Hono } from 'hono';
 import { getSettings } from '../../services/settings';
 import { listBatchesSince } from '../../repositories/sms';
 import { listOrdersSince } from '../../repositories/dataOrders';
-import { listAssignmentsForProject } from '../../repositories/senderIds';
+import { getSenderId, listAssignmentsForProject } from '../../repositories/senderIds';
+import { senderIdNetworkStatus } from '@profjero/shared';
+import { providerSenderIdsEnabled } from '../../services/senderIds';
 import { getWalletForProject } from '../../repositories/wallets';
 import { listProjectPayments } from '../../services/topups';
 import type { AuthVariables, Env } from '../../types/env';
@@ -135,7 +137,16 @@ router.get('/overview', async (c) => {
   if (inReview.length > 0) {
     attention.push({ id: 'sender_review', tone: 'info', text: `${inReview.length} Sender ID${inReview.length === 1 ? ' is' : 's are'} being reviewed by our team.`, link: '/messaging/sender-ids', action: 'View' });
   }
-  const notSent = approved.filter((a) => (a.providerStatus ?? 'not_sent') === 'not_sent');
+  // Same status the Sender IDs page shows (provider review + this account's sends).
+  const regs = new Map((await Promise.all(approved.map((a) => getSenderId(c.env, a.senderId)))).filter(Boolean).map((v) => [v!.value, v!.providerRegistration ?? null]));
+  const statusOf = (a: (typeof approved)[number]) => senderIdNetworkStatus({ registration: regs.get(a.senderId) ?? null, assignmentStatus: a.providerStatus ?? null });
+  const awaitingNetworks = approved.filter((a) => statusOf(a) === 'review');
+  if (awaitingNetworks.length > 0) {
+    attention.push({ id: 'sender_network_review', tone: 'info', text: `${awaitingNetworks.map((a) => `"${a.senderId}"`).slice(0, 2).join(', ')} ${awaitingNetworks.length === 1 ? 'is' : 'are'} awaiting approval by the mobile networks (usually within 1 business day).`, link: '/messaging/sender-ids', action: 'View' });
+  }
+  // Only without provider registration (test/mock provider) does a first
+  // send matter; otherwise the networks' review decides, shown above.
+  const notSent = providerSenderIdsEnabled(c.env) ? [] : approved.filter((a) => statusOf(a) === 'not_sent');
   if (notSent.length > 0) {
     attention.push({ id: 'sender_first_send', tone: 'info', text: `Send a first message from ${notSent.map((a) => `"${a.senderId}"`).slice(0, 2).join(', ')} so our provider can verify it.`, link: '/messaging/sms', action: 'Send' });
   }

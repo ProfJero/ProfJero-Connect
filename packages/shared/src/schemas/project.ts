@@ -14,6 +14,11 @@ export const ProjectSchema = z.object({
   updatedAt: z.string().datetime(),
   createdBy: z.string(),
   updatedBy: z.string(),
+  /**
+   * Most Sender IDs (approved + pending) this account may hold.
+   * null/absent = the platform default (Settings → SMS); -1 = unlimited.
+   */
+  senderIdLimit: z.number().int().min(-1).max(1000).nullable().optional(),
 });
 export type Project = z.infer<typeof ProjectSchema>;
 
@@ -31,6 +36,7 @@ export const UpdateProjectInputSchema = z.object({
   contactEmail: z.string().email().nullable().optional(),
   contactPhone: z.string().max(30).nullable().optional(),
   status: ProjectStatusSchema.optional(),
+  senderIdLimit: z.number().int().min(-1).max(1000).nullable().optional(),
 });
 export type UpdateProjectInput = z.infer<typeof UpdateProjectInputSchema>;
 

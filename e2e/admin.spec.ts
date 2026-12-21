@@ -254,4 +254,58 @@ test.describe('admin dashboard', () => {
     // Put it back for other tests.
     await adminApi('PUT', '/admin/pricing/sms', { customTiers: [{ minAmountGhs: 0, rateGhs: 0.06, label: 'Small top-up' }, { minAmountGhs: 10, rateGhs: 0.05, label: 'Medium top-up' }] });
   });
+
+  test('pricing: profit per unit after fees and provider cost; prices below cost are red', async ({ page }) => {
+    const providers = (await adminApi('GET', '/admin/providers')) as { providers: Array<{ id: string; service: string; label: string; costPerUnitGhs: number | null }> };
+    const sms = providers.providers.find((p) => p.service === 'sms')!;
+    // Cost GH₵0.045/unit: Starter (0.04) loses money, Small top-up (0.06) doesn't.
+    await adminApi('PUT', `/admin/providers/${sms.id}`, { label: sms.label, costPerUnitGhs: 0.045 });
+    try {
+      await adminLogin(page);
+      await page.goto(`${ADMIN_URL}/pricing`);
+      const tiers = page.getByRole('table', { name: 'Custom amount tiers' });
+      await expect(tiers.getByRole('columnheader', { name: 'Profit / unit' })).toBeVisible();
+      const small = tiers.getByRole('row', { name: /Small top-up/ });
+      // 0.06 × 1.02 × (1 − 0.0198) − 0.045 = 0.0150
+      await expect(small).toContainText('GHS 0.0150');
+      await expect(small.getByText('Below cost')).toHaveCount(0);
+      const starterTier = tiers.getByRole('row', { name: /Starter rate/ });
+      await expect(starterTier.getByText('Below cost')).toBeVisible();
+      await expect(starterTier).toContainText('−GHS 0.0050');
+      await expect(page.getByText(/2% service charge, less the 1\.98% Paystack fee/)).toBeVisible();
+      // Packages table too.
+      const starterPkg = page.getByRole('row', { name: /Starter/ }).filter({ hasText: '500' }).last();
+      await expect(starterPkg.getByText('Below cost')).toBeVisible();
+    } finally {
+      await adminApi('PUT', `/admin/providers/${sms.id}`, { label: sms.label, costPerUnitGhs: sms.costPerUnitGhs });
+    }
+  });
+
+  test('sender IDs: assign a house name to an account and set a network status by hand', async ({ page }) => {
+    await adminLogin(page);
+    await page.goto(`${ADMIN_URL}/sender-ids`);
+    await page.getByRole('button', { name: 'Assign to account' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Assign a Sender ID to an account' });
+    await dialog.getByLabel('Sender ID').fill('PJ-Connect');
+    const account = dialog.getByLabel('Account');
+    const option = account.locator('option', { hasText: 'Boateng Pharmacy' });
+    await expect(option).toHaveCount(1);
+    await account.selectOption(await option.getAttribute('value'));
+    await dialog.getByRole('button', { name: 'Assign' }).click();
+    await expect(dialog).toBeHidden();
+    const row = page.getByRole('row', { name: /PJ-Connect/ });
+    await expect(row.getByText('House')).toBeVisible();
+    await row.getByRole('button', { name: 'Set status…' }).click();
+    const st = page.getByRole('dialog', { name: 'Network status of "PJ-Connect"' });
+    await st.getByRole('button', { name: 'Save status' }).click();
+    await expect(st.getByRole('alert')).toContainText('Add a short note');
+    await st.getByText('Verified', { exact: true }).click();
+    await st.getByLabel(/Note/).fill('Confirmed on the provider dashboard');
+    await st.getByRole('button', { name: 'Save status' }).click();
+    await expect(st).toBeHidden();
+    await expect(row.getByText(/set by hand/)).toBeVisible();
+    await row.click();
+    await expect(page.getByText(/Network status set by hand/)).toBeVisible();
+    await expect(page.getByText(/verified — can send/)).toBeVisible();
+  });
 });

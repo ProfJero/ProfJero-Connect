@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import {
+  AdminSetNetworkStatusInputSchema,
   PendingQueueSchema,
   RejectSenderIdInputSchema,
   SenderIdListResponseSchema,
@@ -18,7 +19,14 @@ import {
   revokeAssignment,
   setSenderIdProviderStatus,
   syncProviderRegistration,
+  setNetworkStatusManually,
+  clearManualNetworkStatus,
+  adminCreateSenderId,
+  approveAssignment as approveAssignmentDecision,
+  markReservedIfHouse,
 } from '../services/senderIds';
+import { getAssignment, getSenderId } from '../repositories/senderIds';
+import { getProject } from '../repositories/projects';
 import {
   listPendingAssignments,
   listSenderIds,
@@ -272,5 +280,81 @@ adminSenderIdsRouter.post(
     const value = parseValue(c.req.param('value'));
     const registration = await syncProviderRegistration(c.env, value, { register: true });
     return c.json({ value, providerRegistration: registration ?? null });
+  },
+);
+
+// --- POST /admin/sender-ids/:value/network-status ---
+// Set the network (provider) status by hand with a note. The background
+// sync keeps it unless the provider later reports a rejection.
+adminSenderIdsRouter.post(
+  '/:value/network-status',
+  requireRole('super_admin', 'admin'),
+  async (c) => {
+    const value = parseValue(c.req.param('value'));
+    const parsed = AdminSetNetworkStatusInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      throw new HTTPException(400, { message: parsed.error.issues[0]?.message ?? 'status (verified, review or rejected) and a note are required.' });
+    }
+    try {
+      const senderId = await setNetworkStatusManually(c.env, value, parsed.data.status, parsed.data.note, c.get('admin').uid);
+      return c.json({ senderId });
+    } catch (err) {
+      throw new HTTPException(404, { message: err instanceof Error ? err.message : 'Update failed.' });
+    }
+  },
+);
+
+// --- DELETE /admin/sender-ids/:value/network-status ---
+// Remove the manual status and read the provider's review again.
+adminSenderIdsRouter.delete(
+  '/:value/network-status',
+  requireRole('super_admin', 'admin'),
+  async (c) => {
+    const value = parseValue(c.req.param('value'));
+    try {
+      const providerRegistration = await clearManualNetworkStatus(c.env, value, c.get('admin').uid);
+      return c.json({ value, providerRegistration: providerRegistration ?? null });
+    } catch (err) {
+      throw new HTTPException(404, { message: err instanceof Error ? err.message : 'Update failed.' });
+    }
+  },
+);
+
+// --- POST /admin/sender-ids/:value/assign { projectId, notes? } ---
+// Give an account a Sender ID directly, approved — the way to hand a
+// reserved house name (e.g. PJ-Connect) to the platform's own account.
+// Customers still can't request reserved names themselves.
+adminSenderIdsRouter.post(
+  '/:value/assign',
+  requireRole('super_admin', 'admin'),
+  async (c) => {
+    const value = parseValue(c.req.param('value'));
+    const body = (await c.req.json().catch(() => ({}))) as { projectId?: unknown; notes?: unknown };
+    const projectId = typeof body.projectId === 'string' ? body.projectId.trim() : '';
+    if (!projectId) throw new HTTPException(400, { message: 'projectId is required.' });
+    const project = await getProject(c.env, projectId);
+    if (!project) throw new HTTPException(404, { message: 'Account not found.' });
+    const notes = typeof body.notes === 'string' && body.notes.trim() ? body.notes.trim().slice(0, 300) : 'Assigned by an admin.';
+    const admin = c.get('admin');
+    const existing = await getAssignment(c.env, projectId, value);
+    try {
+      if (existing?.status === 'approved') {
+        throw new Error(`${project.name} already has "${value}".`);
+      }
+      if (existing?.status === 'pending') {
+        const v = await getSenderId(c.env, value);
+        if (v?.status === 'pending') await approveSenderIdValue(c.env, value, admin.uid);
+        await approveAssignmentDecision(c.env, projectId, value, admin.uid);
+        await markReservedIfHouse(c.env, value);
+      } else if (existing) {
+        throw new Error(`${project.name} has "${value}" marked ${existing.status}. Remove that first.`);
+      } else {
+        await adminCreateSenderId(c.env, value, projectId, admin.uid, true, notes);
+      }
+      const senderId = await getSenderIdWithAssignments(c.env, value);
+      return c.json(SenderIdWithAssignmentsResponseSchema.parse({ senderId }), 201);
+    } catch (err) {
+      throw new HTTPException(409, { message: err instanceof Error ? err.message : 'Assignment failed.' });
+    }
   },
 );

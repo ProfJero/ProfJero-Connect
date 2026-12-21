@@ -44,8 +44,8 @@ export const PAYMENT_STATUS: Record<PaymentStatus, { label: string; tone: BadgeT
 /** Our SMS provider's verification of an approved Sender ID (starts on first send). */
 export const SENDER_ID_PROVIDER_STATUS: Record<'review' | 'not_sent' | 'pending' | 'verified' | 'rejected', { label: string; tone: BadgeTone; hint: string }> = {
   review: { label: 'Awaiting network approval', tone: 'warning', hint: 'The mobile networks are reviewing this name (usually within 1 business day). You can send with it once approved — we will notify you.' },
-  not_sent: { label: 'Send first message', tone: 'info', hint: 'Our provider verifies it with the networks when you send your first message.' },
-  pending: { label: 'Provider verifying', tone: 'warning', hint: 'Our provider is verifying it with the networks. Early messages may arrive with a delay.' },
-  verified: { label: 'Verified by provider', tone: 'success', hint: 'Messages from this Sender ID are being delivered.' },
+  not_sent: { label: 'Ready — not used yet', tone: 'info', hint: 'Approved. Send a message from it whenever you are ready.' },
+  pending: { label: 'Verified', tone: 'success', hint: 'Approved by the networks. You can send with it.' },
+  verified: { label: 'Verified', tone: 'success', hint: 'Approved by the networks. You can send with it.' },
   rejected: { label: 'Not approved by networks', tone: 'danger', hint: 'The mobile networks did not approve this name. Request a different Sender ID or contact support.' },
 };

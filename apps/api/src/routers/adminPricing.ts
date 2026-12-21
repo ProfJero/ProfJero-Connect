@@ -18,6 +18,8 @@ import {
   updatePackage,
   updatePricingSettings,
 } from '../repositories/pricing';
+import { getSettings } from '../services/settings';
+import { getProviderRecord } from '../repositories/providers';
 import type { AuthVariables, Env } from '../types/env';
 
 export const adminPricingRouter = new Hono<{
@@ -43,6 +45,21 @@ function validationError(
 }
 
 // --- GET /admin/pricing/sms ---
+// --- GET /admin/pricing/sms/economics ---
+// What one SMS unit earns: the fees and provider cost the Pricing page
+// uses to show profit per unit. Money roles only.
+adminPricingRouter.get('/sms/economics', requireRole('super_admin', 'admin', 'finance'), async (c) => {
+  const [settings, provider] = await Promise.all([
+    getSettings(c.env),
+    getProviderRecord(c.env, c.env.DEFAULT_SMS_PROVIDER_ID ?? 'sms_gw_01').catch(() => null),
+  ]);
+  return c.json({
+    costPerUnitGhs: provider?.costPerUnitGhs ?? null,
+    gatewayFeePercent: settings.payments.gatewayFeePercent,
+    serviceChargePercent: settings.payments.serviceChargePercent,
+  });
+});
+
 adminPricingRouter.get('/:service', async (c) => {
   const service = parseService(c.req.param('service'));
   const settings = await getPricingSettings(c.env, service);
