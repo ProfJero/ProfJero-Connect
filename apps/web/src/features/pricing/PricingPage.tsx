@@ -112,6 +112,7 @@ export function PricingPage() {
         <>
           <UnitRateCard
             settings={pricing}
+            packages={packages}
             onEdit={() => setEditSettingsOpen(true)}
           />
 

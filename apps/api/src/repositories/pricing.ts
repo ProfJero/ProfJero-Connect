@@ -5,7 +5,9 @@ import {
   firestoreUpdateDoc,
 } from '../lib/firestore';
 import type { Env } from '../types/env';
+import { CustomTierSchema, DEFAULT_SMS_TIER_SETTINGS } from '@profjero/shared';
 import type {
+  CustomTier,
   Currency,
   Package,
   PricingSettings,
@@ -31,10 +33,12 @@ function parseSettings(
       minPurchaseUnits: null,
       maxPurchaseUnits: null,
       active: false,
+      ...DEFAULT_SMS_TIER_SETTINGS,
       updatedAt: now,
       updatedBy: 'system',
     };
   }
+  const tiers = CustomTierSchema.array().safeParse(data.customTiers);
 
   return {
     service,
@@ -52,6 +56,11 @@ function parseSettings(
         ? null
         : Number(data.maxPurchaseUnits),
     active: Boolean(data.active ?? false),
+    customTiers: tiers.success ? tiers.data : DEFAULT_SMS_TIER_SETTINGS.customTiers,
+    usePackageRates: typeof data.usePackageRates === 'boolean' ? data.usePackageRates : DEFAULT_SMS_TIER_SETTINGS.usePackageRates,
+    minCustomAmountGhs: typeof data.minCustomAmountGhs === 'number' ? data.minCustomAmountGhs : DEFAULT_SMS_TIER_SETTINGS.minCustomAmountGhs,
+    maxCustomAmountGhs:
+      data.maxCustomAmountGhs === null ? null : typeof data.maxCustomAmountGhs === 'number' ? data.maxCustomAmountGhs : DEFAULT_SMS_TIER_SETTINGS.maxCustomAmountGhs,
     updatedAt: String(data.updatedAt ?? new Date().toISOString()),
     updatedBy: String(data.updatedBy ?? 'system'),
   };
@@ -82,6 +91,10 @@ export interface UpdateSettingsArgs {
   minPurchaseUnits?: number | null;
   maxPurchaseUnits?: number | null;
   active?: boolean;
+  customTiers?: CustomTier[];
+  usePackageRates?: boolean;
+  minCustomAmountGhs?: number;
+  maxCustomAmountGhs?: number | null;
 }
 
 export async function updatePricingSettings(
@@ -106,6 +119,9 @@ export async function updatePricingSettings(
   if (patch.maxPurchaseUnits !== undefined)
     fields.maxPurchaseUnits = patch.maxPurchaseUnits;
   if (patch.active !== undefined) fields.active = patch.active;
+  for (const k of ['customTiers', 'usePackageRates', 'minCustomAmountGhs', 'maxCustomAmountGhs'] as const) {
+    if (patch[k] !== undefined) fields[k] = patch[k];
+  }
 
   if (existing) {
     const doc = await firestoreUpdateDoc(env, SETTINGS, service, fields);
@@ -120,6 +136,10 @@ export async function updatePricingSettings(
     minPurchaseUnits: patch.minPurchaseUnits ?? null,
     maxPurchaseUnits: patch.maxPurchaseUnits ?? null,
     active: patch.active ?? false,
+    customTiers: patch.customTiers ?? DEFAULT_SMS_TIER_SETTINGS.customTiers,
+    usePackageRates: patch.usePackageRates ?? DEFAULT_SMS_TIER_SETTINGS.usePackageRates,
+    minCustomAmountGhs: patch.minCustomAmountGhs ?? DEFAULT_SMS_TIER_SETTINGS.minCustomAmountGhs,
+    maxCustomAmountGhs: patch.maxCustomAmountGhs === undefined ? DEFAULT_SMS_TIER_SETTINGS.maxCustomAmountGhs : patch.maxCustomAmountGhs,
     updatedAt: now,
     updatedBy: adminUid,
   };

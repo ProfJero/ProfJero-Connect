@@ -442,7 +442,17 @@ await step('client-chosen prices are ignored: custom units are priced server-sid
     body: { units: 1000, amountPesewas: 1, priceGhs: 0.01 },
   });
   assert.equal(r.status, 201, JSON.stringify(r.body));
-  assert.equal(r.body.payment.amountGhs, 50); // 1000 × GH₵0.05, whatever the client sent
+  assert.equal(r.body.payment.amountGhs, 40); // 1000 × Starter rate GH₵0.04, whatever the client sent
+  assert.equal(r.body.payment.units, 1000);
+  const doc = cloud.get(`payments/${r.body.payment.reference}`)!;
+  assert.equal(doc.amountPesewas, 4000);
+  // An amount: units are worked out on the server; a smuggled unit count is refused, not trusted.
+  const a = await call('POST', '/customer/payments', { token: alice.token, headers: { 'Idempotency-Key': ikey('pay') }, body: { amountGhs: 15, unitsToCredit: 99999 } });
+  assert.equal(a.status, 201, JSON.stringify(a.body));
+  assert.equal(a.body.payment.units, 300);
+  const mixed = await call('POST', '/customer/payments', { token: alice.token, headers: { 'Idempotency-Key': ikey('pay') }, body: { amountGhs: 15, units: 99999 } });
+  assert.equal(mixed.status, 400);
+  h.reset(); // fresh checkout rate-limit window for later steps
 });
 
 // =====================================================================

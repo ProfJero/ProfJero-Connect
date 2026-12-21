@@ -1,10 +1,23 @@
 import { z } from 'zod';
+import { DEFAULT_SMS_TIER_SETTINGS } from '../lib/smsTiers';
 
 export const ServiceSchema = z.enum(['sms', 'airtime', 'data']);
 export type Service = z.infer<typeof ServiceSchema>;
 
 export const CurrencySchema = z.enum(['GHS']);
 export type Currency = z.infer<typeof CurrencySchema>;
+
+export const CustomTierSchema = z.object({
+  minAmountGhs: z.number().nonnegative().max(1_000_000),
+  rateGhs: z.number().min(0.0001).max(10),
+  label: z.string().trim().min(1).max(40),
+});
+export type CustomTier = z.infer<typeof CustomTierSchema>;
+
+const customTiersInput = z
+  .array(CustomTierSchema)
+  .max(10)
+  .refine((t) => new Set(t.map((x) => x.minAmountGhs)).size === t.length, 'Each tier needs a different starting amount.');
 
 export const PricingSettingsSchema = z.object({
   service: ServiceSchema,
@@ -17,6 +30,12 @@ export const PricingSettingsSchema = z.object({
   maxPurchaseUnits: z.number().int().nonnegative().nullable(),
   /** When false, the service is hidden from the public pricing endpoint. */
   active: z.boolean(),
+  /** Custom-amount tiers (SMS). See lib/smsTiers.ts. */
+  customTiers: z.array(CustomTierSchema).default(DEFAULT_SMS_TIER_SETTINGS.customTiers),
+  /** From each active package's price upwards, a custom amount gets that package's rate. */
+  usePackageRates: z.boolean().default(true),
+  minCustomAmountGhs: z.number().nonnegative().default(1),
+  maxCustomAmountGhs: z.number().positive().nullable().default(50_000),
   updatedAt: z.string().datetime(),
   updatedBy: z.string(),
 });
@@ -40,8 +59,19 @@ export const PackageSchema = z.object({
 });
 export type Package = z.infer<typeof PackageSchema>;
 
+/** A custom-amount tier as shown to customers (effective, packages included). */
+export const PublicSmsTierSchema = z.object({
+  label: z.string(),
+  minAmountGhs: z.number(),
+  rateGhs: z.number(),
+  packageId: z.string().nullable(),
+});
+export type PublicSmsTier = z.infer<typeof PublicSmsTierSchema>;
+
 export const PricingWithPackagesSchema = PricingSettingsSchema.extend({
   packages: z.array(PackageSchema),
+  /** SMS only: the effective custom-amount tiers, lowest starting amount first. */
+  effectiveTiers: z.array(PublicSmsTierSchema).optional(),
 });
 export type PricingWithPackages = z.infer<typeof PricingWithPackagesSchema>;
 
@@ -60,6 +90,10 @@ export const UpdatePricingSettingsInputSchema = z.object({
   minPurchaseUnits: z.number().int().nonnegative().nullable().optional(),
   maxPurchaseUnits: z.number().int().nonnegative().nullable().optional(),
   active: z.boolean().optional(),
+  customTiers: customTiersInput.optional(),
+  usePackageRates: z.boolean().optional(),
+  minCustomAmountGhs: z.number().min(0.01).max(1_000).optional(),
+  maxCustomAmountGhs: z.number().positive().max(10_000_000).nullable().optional(),
 });
 export type UpdatePricingSettingsInput = z.infer<
   typeof UpdatePricingSettingsInputSchema

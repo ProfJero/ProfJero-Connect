@@ -27,7 +27,7 @@ import { sendSmsBatch } from '../services/sms';
 import { composeSend } from '../services/compose';
 import { getSettings } from '../services/settings';
 import { cancelCampaign, getOwnCampaign, listCampaigns, saveCampaign } from '../services/campaigns';
-import { listProjectPayments, priceCustomUnits, refreshPayment, toPublicPayment } from '../services/topups';
+import { getSmsTierContext, listProjectPayments, priceCustomTopup, refreshPayment, toPublicPayment } from '../services/topups';
 import { initiatePayment } from '../services/payments';
 import { getPaymentByReference } from '../repositories/payments';
 import { durableLimit } from '../lib/rateLimit';
@@ -63,9 +63,14 @@ v1PublicRouter.get('/pricing', async (c) => {
   for (const s of settings) {
     if (!s.active) continue;
     const packages = await listPackagesForService(c.env, s.service);
+    const effectiveTiers =
+      s.service === 'sms'
+        ? (await getSmsTierContext(c.env)).tiers.map((t) => ({ label: t.label, minAmountGhs: t.minAmountGhs, rateGhs: t.rateGhs, packageId: t.packageId }))
+        : undefined;
     services.push({
       ...s,
       packages: packages.filter((p) => p.active),
+      ...(effectiveTiers ? { effectiveTiers } : {}),
     });
   }
   return c.json(PricingCatalogResponseSchema.parse({ services }));
@@ -428,14 +433,16 @@ const V1TopupSchema = z
   .object({
     packageId: z.string().min(1).max(100).optional(),
     units: z.number().int().positive().max(10_000_000).optional(),
+    /** Custom amount in GHS; units = floor(amount / tier rate). */
+    amountGhs: z.number().positive().max(10_000_000).optional(),
     /** Receipt email for the payer. Defaults to the project's contact email. */
     email: z.string().email().max(200).optional(),
     /** Where to send the payer after checkout (https only). */
     callbackUrl: z.string().url().max(500).refine((u) => u.startsWith('https://'), 'callbackUrl must use https.').optional(),
     method: z.enum(['mobile_money', 'card']).optional(),
   })
-  .refine((d) => (d.packageId ? 1 : 0) + (d.units !== undefined ? 1 : 0) === 1, {
-    message: 'Provide either packageId or units (not both).',
+  .refine((d) => (d.packageId ? 1 : 0) + (d.units !== undefined ? 1 : 0) + (d.amountGhs !== undefined ? 1 : 0) === 1, {
+    message: 'Provide exactly one of packageId, amountGhs or units.',
   });
 
 /**
@@ -466,14 +473,18 @@ v1Router.post('/payments', async (c) => {
   if (!(await getPaymentByReference(c.env, reference))) {
     await durableLimit(c.env, `topup:${apiKey.projectId}`, 10, 60, 'checkout attempts');
   }
-  const amountPesewas = parsed.data.units !== undefined ? await priceCustomUnits(c.env, parsed.data.units) : undefined;
+  // Server-side price; any price-like field a client sends is ignored.
+  const quote =
+    parsed.data.units !== undefined || parsed.data.amountGhs !== undefined
+      ? await priceCustomTopup(c.env, { units: parsed.data.units, amountGhs: parsed.data.amountGhs })
+      : undefined;
   const base = (c.env.CUSTOMER_APP_URL ?? '').replace(/\/+$/, '');
   const result = await initiatePayment(c.env, {
     projectId: apiKey.projectId,
     customerEmail: email,
     packageId: parsed.data.packageId,
-    units: parsed.data.units,
-    amountPesewas,
+    units: quote?.units,
+    amountPesewas: quote?.amountPesewas,
     callbackUrl: parsed.data.callbackUrl ?? (base ? `${base}/wallet/add-funds/complete` : undefined),
     createdBy: `apiKey:${apiKey.id}`,
     reference,

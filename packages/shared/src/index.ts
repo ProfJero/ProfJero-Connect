@@ -22,3 +22,4 @@ export * from './lib/dataPricing';
 export * from './lib/emailCheck';
 export * from './lib/smsContentCheck';
 export * from './lib/contentRules';
+export * from './lib/smsTiers';

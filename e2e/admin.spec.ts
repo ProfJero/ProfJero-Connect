@@ -235,4 +235,23 @@ test.describe('admin dashboard', () => {
       await fetch(`${API}/__test/email?failures=0`);
     }
   });
+
+  test('pricing: custom tiers are shown, editable, and the calculator follows them', async ({ page }) => {
+    await adminLogin(page);
+    await page.goto(`${ADMIN_URL}/pricing`);
+    const tiers = page.getByRole('table', { name: 'Custom amount tiers' });
+    await expect(tiers.getByText('Small top-up')).toBeVisible();
+    await expect(tiers.getByText('Growth rate')).toBeVisible();
+    await page.getByLabel('Try an amount (GHS)').fill('150');
+    await expect(page.getByText('4,125 units · GHS 0.0364 · Growth rate')).toBeVisible();
+    await page.getByRole('button', { name: 'Edit tiers' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Rate / unit').first().fill('0.055');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toBeHidden();
+    await page.getByLabel('Try an amount (GHS)').fill('5');
+    await expect(page.getByText('90 units · GHS 0.0550 · Small top-up')).toBeVisible();
+    // Put it back for other tests.
+    await adminApi('PUT', '/admin/pricing/sms', { customTiers: [{ minAmountGhs: 0, rateGhs: 0.06, label: 'Small top-up' }, { minAmountGhs: 10, rateGhs: 0.05, label: 'Medium top-up' }] });
+  });
 });

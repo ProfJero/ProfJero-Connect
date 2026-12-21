@@ -3,7 +3,8 @@ import { firestoreQuery } from '../lib/firestore';
 import { scrubProviderNames } from '../lib/scrub';
 import { DomainError } from '../lib/domainError';
 import { getPaymentByReference } from '../repositories/payments';
-import { getPricingSettings } from '../repositories/pricing';
+import { getPricingSettings, listPackagesForService } from '../repositories/pricing';
+import { buildSmsTiers, quoteSmsByAmount, quoteSmsByUnits } from '@profjero/shared';
 import { verifyAndSettlePayment } from './payments';
 import type { Env } from '../types/env';
 
@@ -32,21 +33,31 @@ export function toPublicPayment(p: Payment) {
 }
 export type PublicPayment = ReturnType<typeof toPublicPayment>;
 
-/** Price a custom number of units at the SMS unit price (pesewas). */
-export async function priceCustomUnits(env: Env, units: number): Promise<number> {
+/** The SMS custom-amount tiers in force: settings + active packages. */
+export async function getSmsTierContext(env: Env) {
   const pricing = await getPricingSettings(env, 'sms');
-  if (!pricing.active || pricing.unitPriceGhs === null || pricing.unitPriceGhs <= 0) {
-    throw new DomainError('Custom amounts are not available right now. Please choose a package.', 400);
-  }
-  if (pricing.minPurchaseUnits !== null && units < pricing.minPurchaseUnits) {
-    throw new DomainError(`The minimum purchase is ${pricing.minPurchaseUnits.toLocaleString('en-US')} units.`, 400);
-  }
-  if (pricing.maxPurchaseUnits !== null && units > pricing.maxPurchaseUnits) {
-    throw new DomainError(`The maximum purchase is ${pricing.maxPurchaseUnits.toLocaleString('en-US')} units.`, 400);
-  }
-  const amountPesewas = Math.round(units * pricing.unitPriceGhs * 100);
-  if (amountPesewas < 100) throw new DomainError('The minimum payment is GH₵1.00.', 400);
-  return amountPesewas;
+  const packages = await listPackagesForService(env, 'sms');
+  const tiers = buildSmsTiers(pricing, packages);
+  return { pricing, tiers, available: pricing.active && tiers.length > 0 };
+}
+
+export interface CustomQuote {
+  units: number;
+  amountPesewas: number;
+  tierLabel: string;
+}
+
+/**
+ * Price a custom top-up on the server. Exactly one of `amountGhs` (units =
+ * floor(amount / rate)) or `units` (cheapest amount that buys at least
+ * that many). The client never sets the price.
+ */
+export async function priceCustomTopup(env: Env, input: { amountGhs?: number; units?: number }): Promise<CustomQuote> {
+  const { pricing, tiers, available } = await getSmsTierContext(env);
+  if (!available) throw new DomainError('Custom amounts are not available right now. Please choose a package.', 400);
+  const q = input.amountGhs !== undefined ? quoteSmsByAmount(pricing, tiers, input.amountGhs) : quoteSmsByUnits(pricing, tiers, input.units ?? 0);
+  if (!q.ok) throw new DomainError(q.error, 400);
+  return { units: q.units, amountPesewas: q.amountPesewas, tierLabel: q.tier.label };
 }
 
 /** A project's payments, newest first, plus headline totals. */

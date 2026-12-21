@@ -6,7 +6,7 @@ import {
 import { customerAppBaseUrl } from '../../lib/origins';
 import { getPaymentByReference } from '../../repositories/payments';
 import { initiatePayment } from '../../services/payments';
-import { listProjectPayments, loadOwnPayment, priceCustomUnits, refreshPayment, toPublicPayment } from '../../services/topups';
+import { listProjectPayments, loadOwnPayment, priceCustomTopup, refreshPayment, toPublicPayment } from '../../services/topups';
 import {
   paginateByCreatedAt,
   parseBody,
@@ -25,8 +25,8 @@ const toCustomerPayment = toPublicPayment;
 /**
  * POST /customer/payments  (Idempotency-Key required)
  *
- * Starts a checkout for a package, or for a custom unit count billed at
- * the SMS unit price. Returns `checkoutUrl` for the browser to redirect
+ * Starts a checkout for a package, or for a custom amount (or unit count)
+ * priced on the server by the tiered rates (services/topups.ts). Returns `checkoutUrl` for the browser to redirect
  * to. The reference is derived from the Idempotency-Key, so a double
  * click or retry returns the same checkout instead of creating a second.
  *
@@ -56,9 +56,10 @@ router.post('/payments', async (c) => {
   let units: number | undefined;
   let amountPesewas: number | undefined;
 
-  if (body.units !== undefined) {
-    units = body.units;
-    amountPesewas = await priceCustomUnits(c.env, body.units);
+  if (body.units !== undefined || body.amountGhs !== undefined) {
+    const q = await priceCustomTopup(c.env, { units: body.units, amountGhs: body.amountGhs });
+    units = q.units;
+    amountPesewas = q.amountPesewas;
   }
 
   const base = customerAppBaseUrl(c.req.header('Origin'), c.env.CUSTOMER_APP_URL);
