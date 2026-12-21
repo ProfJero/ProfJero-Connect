@@ -26,6 +26,7 @@ name = "profjero-sms-api-prod"
 
 [env.production.vars]
 ENVIRONMENT = "production"
+ADMIN_APP_URL = "https://manage-profjeroconnect.pages.dev"
 
 [env.production.observability]
 enabled = true

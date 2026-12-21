@@ -29,6 +29,7 @@ import { getSettings, getSettingsWithMeta, writeSettingsSection } from '../servi
 import { listAuditLogs } from '../services/audit';
 import { computeAlerts } from '../services/alerts';
 import { emailConfigSummary, sendEmail } from '../services/mailer';
+import { composeEmail } from '../services/emailTemplate';
 import { getJobRuns } from '../services/systemStatus';
 import { getMonitoringReport } from '../services/monitoring';
 import { parseBody, parseLimit } from './customer/helpers';
@@ -138,8 +139,14 @@ async function sendInviteEmail(env: Env, email: string, name: string, link: stri
   const { general } = await getSettings(env);
   const r = await sendEmail(env, {
     to: [email],
-    subject: `You've been added to ${general.platformName} admin`,
-    text: `Hi ${name},\n\nYou've been given access to the ${general.platformName} admin dashboard. Set your password here:\n\n${link}\n\nThen sign in with ${email}.`,
+    subject: `Your ${general.platformName} admin access`,
+    ...composeEmail({
+      name,
+      heading: `You now have access to the ${general.platformName} admin dashboard`,
+      paragraphs: [`Set your password using the link below, then sign in with ${email}. The link works once.`],
+      action: { label: 'Set your password', href: link },
+      footer: `You received this because a ${general.platformName} administrator added you to the team. If you weren't expecting it, ignore this email.`,
+    }),
   });
   return r.ok;
 }
@@ -332,7 +339,11 @@ adminPlatformRouter.post('/system/test-email', requireRole('super_admin', 'admin
   const r = await sendEmail(c.env, {
     to: [admin.email],
     subject: 'ProfJero Connect test email',
-    text: 'This is a test email from ProfJero Connect. If you can read it, customer and admin emails are working.',
+    ...composeEmail({
+      heading: 'Email is working',
+      paragraphs: ['This is a test email from ProfJero Connect. If you can read it, customer receipts and admin alerts are being sent.'],
+      footer: 'You received this because you clicked "Send me a test email" in admin → Settings → System.',
+    }),
   });
   return c.json(r);
 });

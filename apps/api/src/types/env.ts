@@ -74,6 +74,8 @@ export interface Env {
    * and for links in notification emails.
    */
   CUSTOMER_APP_URL?: string;
+  /** Admin site, linked from operator alert emails. */
+  ADMIN_APP_URL?: string;
 
   // ─────────────────────────────────────────────────────────────────
   // Data bundles (EliteData)

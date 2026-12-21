@@ -1406,3 +1406,14 @@ failures in a row (reset on success). Bell alert `email_failing` (red)
 when 3+ in a row, any failure in the last hour, or the setup is invalid.
 The admin dashboard shows every red alert as a banner, and the bell keeps
 a red dot while a red alert is active even after it was read.
+
+**Email deliverability (2026-12-21).** Every email is built by
+`services/emailTemplate.ts` `composeEmail` (matching plain text + HTML,
+no images, full link written out next to the button, footer saying why
+it was sent) and passes `sendEmail`, which cleans the subject
+(`cleanSubject`: no emoji, no "!!!", ≤78 chars), adds HTML if a caller
+gave only text, and sets Reply-To to Settings → General support email.
+SMTP messages (`lib/smtp.ts`): quoted-printable parts, From
+`"ProfJero Connect" <GMAIL_USER>`, RFC 5322 Date, unique Message-ID,
+`Auto-Submitted: auto-generated`. Operator alerts go one email per admin
+("Admin alert: …"), linking to `ADMIN_APP_URL` (wrangler var).

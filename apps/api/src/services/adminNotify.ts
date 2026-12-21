@@ -1,6 +1,7 @@
 import type { NotificationSettings } from '@profjero/shared';
 import { getSettings } from './settings';
 import { emailTransport, sendEmail } from './mailer';
+import { composeEmail } from './emailTemplate';
 import type { Env } from '../types/env';
 
 /**
@@ -21,7 +22,17 @@ export async function notifyAdmins(
     if (emailTransport(env) === 'none') return;
     const { notifications } = await getSettings(env);
     if (!notifications[event] || notifications.adminAlertEmails.length === 0) return;
-    await sendEmail(env, { to: notifications.adminAlertEmails, subject: `[Admin] ${subject}`, text }, { fromName: 'ProfJero Connect alerts' });
+    const adminUrl = env.ADMIN_APP_URL?.replace(/\/+$/, '') ?? null;
+    const content = composeEmail({
+      heading: subject,
+      paragraphs: text.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean),
+      action: adminUrl ? { label: 'Open the admin dashboard', href: adminUrl } : null,
+      footer: 'You received this operator alert because your address is listed in ProfJero Connect admin → Settings → Notifications.',
+    });
+    // One message per admin: recipients don't see each other's addresses.
+    for (const to of [...new Set(notifications.adminAlertEmails)]) {
+      await sendEmail(env, { to: [to], subject: `Admin alert: ${subject}`, ...content });
+    }
   } catch (err) {
     console.error('[adminNotify] failed:', err);
   }

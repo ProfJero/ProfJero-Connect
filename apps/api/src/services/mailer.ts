@@ -1,4 +1,5 @@
 import { smtpSend } from '../lib/smtp';
+import { cleanSubject, composeEmail } from './emailTemplate';
 import { firestoreGetDoc, firestoreUpdateDoc, runTransaction } from '../lib/firestore';
 import type { Env } from '../types/env';
 
@@ -107,9 +108,27 @@ export async function getEmailHealth(env: Env): Promise<EmailHealth> {
   };
 }
 
-export async function sendEmail(env: Env, msg: EmailMessage, opts: { fromName?: string } = {}): Promise<EmailResult> {
-  const to = [...new Set(msg.to.map((t) => t.trim()).filter(Boolean))];
+/** Replies go to the support address from Settings → General, when set. */
+async function replyToAddress(env: Env): Promise<string | undefined> {
+  try {
+    const { getSettings } = await import('./settings');
+    const email = (await getSettings(env)).general.supportEmail;
+    return email && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) ? email : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function sendEmail(env: Env, input: EmailMessage, opts: { fromName?: string } = {}): Promise<EmailResult> {
+  const to = [...new Set(input.to.map((t) => t.trim()).filter(Boolean))];
   if (to.length === 0) return { ok: false, via: 'none', error: 'No recipients.' };
+  // Every email carries a plain-text and an HTML version, and a plain subject.
+  const msg: EmailMessage = {
+    ...input,
+    subject: cleanSubject(input.subject),
+    html: input.html ?? composeEmail({ heading: cleanSubject(input.subject), paragraphs: input.text.split(/\n{2,}/), footer: 'Sent by ProfJero Connect.' }).html,
+  };
+  const replyTo = await replyToAddress(env);
   const transport = emailTransport(env);
   let result: EmailResult;
   try {
@@ -120,7 +139,7 @@ export async function sendEmail(env: Env, msg: EmailMessage, opts: { fromName?: 
         await Promise.race([
           (async () => {
             await socket.opened;
-            await smtpSend(socket, { user: env.GMAIL_USER!, pass: env.GMAIL_APP_PASSWORD!.replace(/\s+/g, ''), fromName: opts.fromName ?? 'ProfJero Connect', to, subject: msg.subject, text: msg.text, html: msg.html });
+            await smtpSend(socket, { user: env.GMAIL_USER!, pass: env.GMAIL_APP_PASSWORD!.replace(/\s+/g, ''), fromName: opts.fromName ?? 'ProfJero Connect', to, subject: msg.subject, text: msg.text, html: msg.html, replyTo });
           })(),
           new Promise((_, reject) => setTimeout(() => reject(new Error('Gmail did not answer within 20 s')), 20_000)),
         ]);
@@ -134,7 +153,7 @@ export async function sendEmail(env: Env, msg: EmailMessage, opts: { fromName?: 
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: env.EMAIL_FROM!.trim(), to, subject: msg.subject, text: msg.text, ...(msg.html ? { html: msg.html } : {}) }),
+        body: JSON.stringify({ from: env.EMAIL_FROM!.trim(), to, subject: msg.subject, text: msg.text, html: msg.html, ...(replyTo ? { reply_to: replyTo } : {}) }),
         signal: AbortSignal.timeout(8000),
       });
       if (!res.ok) throw new Error(`Resend ${res.status}: ${(await res.text()).slice(0, 200)}`);
