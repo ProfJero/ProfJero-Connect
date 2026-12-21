@@ -1451,3 +1451,12 @@ legacy (no longer used for checkout).
 - Registration number is hidden everywhere until set in admin → Settings → General.
 - Linked from: signup checkbox, complete-setup, guest footer, /data checkout, developer docs; listed in sitemap.xml and robots.txt.
 - Bump `LEGAL_LAST_UPDATED` when the text changes.
+
+## Task 4 — API on the site's own address (2026-12-21)
+- `apps/customer/pages-worker/_worker.js` is emitted into `dist/` by the Vite plugin (advanced-mode Pages worker).
+  - `/api/v1/*` → API Worker via the `API` service binding (Pages project setting, production + preview), `/api` prefix stripped; caller IP (CF-Connecting-IP) preserved for rate limits. No binding → 503 (never a public fetch, which would lose the caller IP).
+  - `/api` itself is the customer app's API-keys page and is not proxied.
+  - `/terms`, `/privacy`: business details (incl. registration number) written in on the server with HTMLRewriter; cached 5 min in the isolate.
+  - Adds the security headers to site responses.
+- Base URL shown to developers: one setting, `VITE_PUBLIC_API_URL` (Pages env var) = `https://profjeroconnect.pages.dev/api`. The app itself still calls `VITE_API_URL` (workers.dev), which keeps working for every client.
+- Tests: `npm run test:worker --workspace=customer`; checked end-to-end with `wrangler pages dev dist --binding API_ORIGIN=http://localhost:8787` against the fake API.
