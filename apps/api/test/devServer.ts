@@ -13,6 +13,8 @@
  *   GET  /__test/token?uid=&email=   mint a Firebase-style ID token
  *   GET  /__test/approve?value=      approve a Sender ID
  *   GET  /__test/paid                gateway marks pending payments paid
+ *   GET  /__test/stale-payment       a 3-day-old unpaid top-up (returns its reference)
+ *   GET  /__test/email?failures=n    set the outgoing-email health record
  */
 import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
@@ -22,6 +24,7 @@ import { join } from 'node:path';
 import { importPKCS8, SignJWT } from 'jose';
 import worker from '../src/index';
 import { approveSenderIdValue } from '../src/services/senderIds';
+import { resetAlertsCache } from '../src/services/alerts';
 import type { Env } from '../src/types/env';
 import { createFakeCloud } from './fakeCloud';
 
@@ -78,11 +81,11 @@ async function mint(uid: string, email: string, verified = false, provider = 'pa
     .sign(key);
 }
 
-async function call(method: string, path: string, token: string, body?: unknown) {
+async function call(method: string, path: string, token: string, body?: unknown, extraHeaders: Record<string, string> = {}) {
   const res = await worker.fetch(
     new Request(`http://localhost${path}`, {
       method,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...extraHeaders },
       body: body === undefined ? undefined : JSON.stringify(body),
     }) as never,
     env,
@@ -151,6 +154,25 @@ createServer(async (req, res) => {
     }
     if (url.pathname === '/__test/paid') {
       for (const ref of cloud.gatewayStatus.keys()) cloud.gatewayStatus.set(ref, 'success');
+      res.writeHead(200, cors).end('ok');
+      return;
+    }
+    if (url.pathname === '/__test/stale-payment') {
+      const r = await call('POST', '/customer/payments', await mint('seedcust', 'kofi@example.com', true), { packageId: 'p1' }, { 'Idempotency-Key': `stale-${Date.now()}-${Math.random()}` });
+      const ref = String((r as { payment: { reference: string } }).payment.reference);
+      cloud.put(`payments/${ref}`, { ...cloud.get(`payments/${ref}`)!, createdAt: new Date(Date.now() - 3 * 86400_000).toISOString() });
+      cloud.gatewayStatus.set(ref, 'abandoned');
+      resetAlertsCache();
+      res.writeHead(200, { 'content-type': 'text/plain', ...cors }).end(ref);
+      return;
+    }
+    if (url.pathname === '/__test/email') {
+      const n = Number(url.searchParams.get('failures') ?? 0);
+      const old = new Date(Date.now() - 3 * 3600_000).toISOString();
+      cloud.put('systemStatus/email', n > 0
+        ? { consecutiveFailures: n, lastErrorAt: new Date().toISOString(), lastError: 'Resend 422: Invalid `from` field', lastVia: 'resend' }
+        : { consecutiveFailures: 0, lastOkAt: new Date().toISOString(), lastErrorAt: old, lastVia: 'resend' });
+      resetAlertsCache();
       res.writeHead(200, cors).end('ok');
       return;
     }

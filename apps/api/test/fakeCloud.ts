@@ -488,6 +488,11 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     }
     if (url.href.startsWith('https://api.paystack.co/transaction/verify/')) {
       const ref = decodeURIComponent(url.pathname.split('/').pop()!);
+      // Test hooks: a checkout Paystack never saw, and a Paystack outage.
+      if (gatewayStatus.get(ref) === 'not_found') {
+        return new Response(JSON.stringify({ status: false, message: 'Transaction reference not found', code: 'transaction_not_found' }), { status: 400 });
+      }
+      if (gatewayStatus.get(ref) === 'outage') return new Response('upstream error', { status: 503 });
       return json({
         status: true,
         message: 'Verification successful',

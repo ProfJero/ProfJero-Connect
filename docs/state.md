@@ -1386,3 +1386,23 @@ last attempt failed. Refund, delivery and retry are claimed in
 transactions (`refundClaimedAt`); history in `dataOrderEvents`. Lost
 replies (timeouts) are still "needs review", never auto-refunded.
 Reports count held orders separately (not profit, not refunded).
+
+**Task 6 — stuck top-ups.** New payment status `expired` and fields
+`resolvedBy`, `resolvedAt`, `resolutionReason`, `lastCheckedAt` (all
+optional). Admin → Payments: per payment and in bulk (≤50),
+`POST /admin/payments/:ref/recheck` (asks Paystack via
+`verifyTransactionOutcome`; credits only on `success` with the exact
+charged amount, idempotent on the reference; tells "not found" apart from
+an outage, which changes nothing) and `POST /admin/payments/:ref/resolve`
+`{status: failed|expired|abandoned, reason}` (refused if Paystack shows
+it paid or it was credited; written in a transaction; never credits),
+`POST /admin/payments/bulk`. All audit-logged with the reason. A closed
+payment is still credited if a success webhook arrives later. Every 6 h
+(`paymentExpiry` job) top-ups pending over 24 h are re-checked and closed
+as `expired` unless paid. Bell alert `payments_pending` for >24 h ones.
+
+**Email failure alert.** `systemStatus/email.consecutiveFailures` counts
+failures in a row (reset on success). Bell alert `email_failing` (red)
+when 3+ in a row, any failure in the last hour, or the setup is invalid.
+The admin dashboard shows every red alert as a banner, and the bell keeps
+a red dot while a red alert is active even after it was read.

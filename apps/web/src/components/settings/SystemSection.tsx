@@ -28,7 +28,7 @@ interface SystemResponse {
     email?: { transport: 'gmail' | 'resend' | 'none'; from: string | null; problem: string | null; lastOkAt?: string; lastErrorAt?: string; lastError?: string };
     customerAppUrl: string | null;
   };
-  jobs: Partial<Record<'reconciliation' | 'providerCleanup' | 'balanceRefresh' | 'dispatcher' | 'dataBundleSync' | 'dataOrders' | 'senderIdRegistrations' | 'deliveryPoll', JobRun>>;
+  jobs: Partial<Record<'reconciliation' | 'providerCleanup' | 'balanceRefresh' | 'dispatcher' | 'dataBundleSync' | 'dataOrders' | 'senderIdRegistrations' | 'deliveryPoll' | 'paymentExpiry', JobRun>>;
   queues: {
     unknownRecords: number;
     unknownOlderThanHour: number;
@@ -139,6 +139,12 @@ export function SystemSection() {
             value={data.jobs.deliveryPoll ? timeAgo(data.jobs.deliveryPoll.lastRunAt) : 'Never run'}
             health={data.jobs.deliveryPoll ? (data.jobs.deliveryPoll.ok ? 'ok' : 'bad') : 'warn'}
             hint={data.jobs.deliveryPoll?.summary ?? 'Asks the SMS provider about messages still waiting for a receipt.'}
+          />
+          <Row
+            label="Payments: close top-ups pending over 24 hours (every 6 h)"
+            value={data.jobs.paymentExpiry ? timeAgo(data.jobs.paymentExpiry.lastRunAt) : 'Never run'}
+            health={data.jobs.paymentExpiry ? (data.jobs.paymentExpiry.ok ? 'ok' : 'bad') : 'warn'}
+            hint={data.jobs.paymentExpiry?.summary ?? 'Re-checks old pending top-ups with Paystack: credits paid ones, marks the rest expired.'}
           />
           <Row
             label="Sender IDs: network approval checks (every 15 min)"

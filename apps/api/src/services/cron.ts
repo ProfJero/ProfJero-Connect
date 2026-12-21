@@ -23,7 +23,7 @@ import type { Env } from '../types/env';
  * Scheduled handler entry point. Cloudflare invokes this on each cron
  * expression configured in wrangler.toml. We route based on the expression.
  */
-export { runReconciliation, runBalanceRefresh, runDispatcher, runDeliveryPoll };
+export { runReconciliation, runBalanceRefresh, runDispatcher, runDeliveryPoll, runPaymentExpiry };
 
 export async function handleScheduled(
   controller: ScheduledController,
@@ -59,6 +59,7 @@ export async function handleScheduled(
 
   if (cron === '0 */6 * * *') {
     await runDataBundleSync(env);
+    await runPaymentExpiry(env);
     return;
   }
 
@@ -253,6 +254,27 @@ async function runDataBundleSync(env: Env): Promise<void> {
  * Every 15 minutes: ask the data provider about orders still processing.
  * Reads: one indexed query (0 docs when nothing is pending).
  */
+/**
+ * Every 6 hours: top-ups still pending after 24 hours are re-checked with
+ * Paystack — credited if paid, otherwise closed as expired.
+ */
+async function runPaymentExpiry(env: Env): Promise<void> {
+  const started = Date.now();
+  try {
+    const { expireStalePayments } = await import('./payments');
+    const r = await expireStalePayments(env);
+    await recordJobRun(env, 'paymentExpiry', {
+      lastRunAt: new Date().toISOString(),
+      ok: r.errors === 0,
+      summary: `checked=${r.checked} credited=${r.credited} expired=${r.expired} failed=${r.failed} errors=${r.errors}`,
+      durationMs: Date.now() - started,
+    });
+  } catch (err) {
+    console.error('[cron] payment expiry failed:', err);
+    await recordJobRun(env, 'paymentExpiry', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
+  }
+}
+
 /** Every 30 min: settle messages that never got a delivery receipt. */
 async function runDeliveryPoll(env: Env): Promise<void> {
   const started = Date.now();

@@ -6,6 +6,8 @@ export const PaymentStatusSchema = z.enum([
   'failed',
   'abandoned',
   'refunded',
+  /** Pending too long and never confirmed by Paystack; closed by admin or the daily job. */
+  'expired',
 ]);
 export type PaymentStatus = z.infer<typeof PaymentStatusSchema>;
 
@@ -40,6 +42,12 @@ export const PaymentSchema = z.object({
   /** Ledger entry ID, for cross-reference. */
   walletTransactionId: z.string().nullable(),
   failureReason: z.string().nullable(),
+  /** Set when an admin or the expiry job closed the payment by hand. */
+  resolvedBy: z.string().nullable().optional(),
+  resolvedAt: z.string().datetime().nullable().optional(),
+  resolutionReason: z.string().nullable().optional(),
+  /** Last time this payment was re-checked with Paystack. */
+  lastCheckedAt: z.string().datetime().nullable().optional(),
   /** Raw Paystack webhook payload, stored for debugging. */
   webhookData: z.record(z.string(), z.unknown()).nullable(),
 });

@@ -9,6 +9,7 @@ import { RecentWalletActivity } from '../../components/dashboard/RecentWalletAct
 import { LowBalanceAlerts } from '../../components/dashboard/LowBalanceAlerts';
 import { PlatformHealth } from '../../components/dashboard/PlatformHealth';
 import { useApi } from '../../lib/useApi';
+import { useAdminData } from '../../lib/adminData';
 import type {
   DashboardResponse,
   WalletListResponse,
@@ -20,6 +21,11 @@ export function DashboardPage() {
   const dashApi = useApi<DashboardResponse>('/admin/dashboard');
   const walletsApi = useApi<WalletListResponse>('/admin/wallets');
   const senderQueueApi = useApi<PendingQueue>('/admin/sender-ids/queue');
+  const { alerts } = useAdminData();
+  // Critical problems first, email failures at the very top.
+  const critical = alerts
+    .filter((a) => a.severity === 'error')
+    .sort((a, b) => Number(b.type === 'email_failing') - Number(a.type === 'email_failing'));
 
   const loading = dashApi.loading || walletsApi.loading;
   const error = dashApi.error || walletsApi.error;
@@ -122,6 +128,30 @@ export function DashboardPage() {
             Retry
           </button>
         </div>
+      )}
+
+      {critical.length > 0 && (
+        <section aria-label="Critical alerts" className="space-y-2">
+          {critical.map((a) => (
+            <div
+              key={a.id}
+              role="alert"
+              className="flex items-start gap-3 p-3.5 rounded-xl bg-rose-600 text-white shadow-sm"
+            >
+              <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" strokeWidth={2} />
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-semibold">{a.title}</div>
+                <p className="text-xs text-rose-50 mt-0.5 leading-relaxed break-words">{a.body}</p>
+              </div>
+              <Link
+                to={a.link}
+                className="shrink-0 px-3 py-1.5 rounded-lg bg-white text-rose-700 text-xs font-semibold hover:bg-rose-50"
+              >
+                {a.type === 'email_failing' ? 'Fix email' : 'Review'}
+              </Link>
+            </div>
+          ))}
+        </section>
       )}
 
       {/* Pending Sender ID requests alert */}

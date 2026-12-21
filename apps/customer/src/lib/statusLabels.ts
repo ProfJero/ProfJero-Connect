@@ -37,6 +37,7 @@ export const PAYMENT_STATUS: Record<PaymentStatus, { label: string; tone: BadgeT
   success: { label: 'Paid', tone: 'success' },
   failed: { label: 'Failed', tone: 'danger' },
   abandoned: { label: 'Not completed', tone: 'neutral' },
+  expired: { label: 'Expired — not paid', tone: 'neutral' },
   refunded: { label: 'Refunded', tone: 'purple' },
 };
 

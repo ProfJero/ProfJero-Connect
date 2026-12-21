@@ -1066,4 +1066,53 @@ await step('reports: SMS and data profit are separate, and the overall profit ad
   assert.equal((await call('GET', '/admin/reports/profit?days=7', { token: await h.token('view2', 'view2@ops.example') })).status, 403);
 });
 
+await step('email failures raise a red bell alert: 3 in a row, any in the last hour, or a broken setup', async () => {
+  const { sendEmail } = await import('../src/services/mailer');
+  const root = await h.token('root', 'root@ops.example');
+  const emailAlert = async () => {
+    const r = await call('GET', '/admin/alerts', { token: root });
+    return r.body.alerts.find((a: { id: string }) => a.id === 'email_failing') as { severity: string; body: string; count: number } | undefined;
+  };
+  cloud.put('systemStatus/email', { lastOkAt: new Date().toISOString(), consecutiveFailures: 0 });
+  assert.equal(await emailAlert(), undefined);
+
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url === 'https://api.resend.com/emails') return new Response('{"message":"Invalid `from` field"}', { status: 422 });
+    return realFetch(input, init);
+  }) as typeof fetch;
+  try {
+    for (let i = 0; i < 3; i++) {
+      const r = await sendEmail(h.env, { to: ['owner@example.com'], subject: 'Receipt', text: 'x' });
+      assert.equal(r.ok, false);
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.equal(cloud.get('systemStatus/email')!.consecutiveFailures, 3);
+  const a = await emailAlert();
+  assert.equal(a?.severity, 'error');
+  assert.equal(a?.count, 3);
+  assert.match(a!.body, /last 3 emails failed/);
+  assert.match(a!.body, /Invalid `from` field/);
+
+  // A success resets the streak; the alert stays while the failure is under an hour old.
+  assert.equal((await sendEmail(h.env, { to: ['owner@example.com'], subject: 'Receipt', text: 'x' })).ok, true);
+  assert.equal(cloud.get('systemStatus/email')!.consecutiveFailures, 0);
+  assert.ok(await emailAlert());
+  cloud.put('systemStatus/email', { ...cloud.get('systemStatus/email')!, lastErrorAt: new Date(Date.now() - 2 * 3600_000).toISOString() });
+  assert.equal(await emailAlert(), undefined);
+
+  // A broken setup is flagged even before anything is sent.
+  const env = h.env as Env & { EMAIL_FROM?: string };
+  const saved = env.EMAIL_FROM;
+  env.EMAIL_FROM = 'not an address';
+  try {
+    assert.match((await emailAlert())!.body, /EMAIL_FROM is not a valid address/);
+  } finally {
+    env.EMAIL_FROM = saved;
+  }
+});
+
 finish('Features suite');

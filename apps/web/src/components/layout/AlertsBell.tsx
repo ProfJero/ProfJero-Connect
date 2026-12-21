@@ -29,6 +29,8 @@ export function AlertsBell() {
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
+  const critical = alerts.filter((a) => a.severity === 'error').length;
+
   const toggle = () => {
     const next = !open;
     setOpen(next);
@@ -40,12 +42,22 @@ export function AlertsBell() {
       <button
         type="button"
         onClick={toggle}
-        aria-label={unreadCount > 0 ? `Alerts (${unreadCount} new)` : 'Alerts'}
+        aria-label={
+          unreadCount > 0
+            ? `Alerts (${unreadCount} new)`
+            : critical > 0
+              ? `Alerts (${critical} critical)`
+              : 'Alerts'
+        }
         aria-expanded={open}
         aria-haspopup="dialog"
         className="relative p-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors"
       >
         <Bell className="w-5 h-5" />
+        {unreadCount === 0 && critical > 0 && (
+          // Critical problems (e.g. email failing) stay flagged until fixed, even once seen.
+          <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-red-500 rounded-full ring-2 ring-white" aria-hidden="true" />
+        )}
         {unreadCount > 0 && (
           <span className="absolute top-1 right-1 min-w-4 h-4 px-1 bg-red-500 text-white rounded-full text-[10px] font-bold flex items-center justify-center leading-none">
             {unreadCount > 9 ? '9+' : unreadCount}
