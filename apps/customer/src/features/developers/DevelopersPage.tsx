@@ -12,7 +12,8 @@ import { cn } from '../../lib/utils';
  * Example responses were captured from the real API.
  */
 
-const BASE = PUBLIC_API_URL || 'https://profjero-sms-api-prod.amoakob947.workers.dev';
+const LEGACY_BASE = 'https://profjero-sms-api-prod.amoakob947.workers.dev';
+const BASE = PUBLIC_API_URL || LEGACY_BASE;
 
 type Lang = 'curl' | 'node' | 'python' | 'php';
 const LANGS: Array<[Lang, string]> = [['curl', 'cURL'], ['node', 'Node.js'], ['python', 'Python'], ['php', 'PHP']];
@@ -83,7 +84,10 @@ export function DevelopersPage() {
               same wallet, Sender IDs and message history.
             </p>
             <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <Fact label="Base URL"><code className="font-mono break-all">{BASE}</code></Fact>
+              <Fact label="Base URL">
+                <code className="font-mono break-all">{BASE}</code>
+                {BASE !== LEGACY_BASE && <span className="block mt-1 text-[11px] text-slate-500 dark:text-slate-400">Integrations using <code className="font-mono break-all">{LEGACY_BASE}</code> keep working.</span>}
+              </Fact>
               <Fact label="Format">JSON over HTTPS</Fact>
               <Fact label="Phone numbers">Ghana numbers: <code className="font-mono">0241234567</code> or <code className="font-mono">233241234567</code></Fact>
             </div>

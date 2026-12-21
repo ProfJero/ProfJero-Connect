@@ -1,0 +1,69 @@
+/**
+ * Unit checks for the Pages worker (no Cloudflare needed):
+ *   node apps/customer/pages-worker/worker.test.mjs
+ * The legal-page fill uses HTMLRewriter, which only exists on Cloudflare;
+ * it was checked with `wrangler pages dev` (see docs/state.md).
+ */
+import assert from 'node:assert/strict';
+import worker from './_worker.js';
+
+const seen = [];
+const API = {
+  async fetch(req) {
+    seen.push({ url: req.url, method: req.method, auth: req.headers.get('authorization'), ip: req.headers.get('cf-connecting-ip'), fwdHost: req.headers.get('x-forwarded-host'), body: req.body ? await req.text() : null });
+    return new Response(JSON.stringify({ ok: true }), { status: 201, headers: { 'Content-Type': 'application/json', 'X-Request-Id': 'abc' } });
+  },
+};
+const ASSETS = { async fetch(req) { return new Response(`asset ${new URL(req.url).pathname}`, { headers: { 'Content-Type': 'text/plain' } }); } };
+const run = (path, init = {}, env = { API, ASSETS }) => worker.fetch(new Request('https://profjeroconnect.pages.dev' + path, init), env, {});
+
+let passed = 0;
+const step = async (name, fn) => { await fn(); passed++; console.log('  ✓', name); };
+
+await step('/api/v1/* goes to the API with /api removed; method, headers, body, query and caller IP pass through', async () => {
+  const r = await run('/api/v1/sms/send?x=1', { method: 'POST', headers: { Authorization: 'Bearer pk_live_x', 'CF-Connecting-IP': '1.2.3.4', 'Content-Type': 'application/json' }, body: '{"a":1}' });
+  assert.equal(r.status, 201);
+  assert.equal(r.headers.get('x-request-id'), 'abc');
+  assert.equal(r.headers.get('x-robots-tag'), 'noindex');
+  const s = seen.at(-1);
+  assert.equal(new URL(s.url).pathname, '/v1/sms/send');
+  assert.equal(new URL(s.url).search, '?x=1');
+  assert.equal(s.method, 'POST');
+  assert.equal(s.auth, 'Bearer pk_live_x');
+  assert.equal(s.ip, '1.2.3.4');
+  assert.equal(s.fwdHost, 'profjeroconnect.pages.dev');
+  assert.equal(s.body, '{"a":1}');
+});
+
+await step('/api (the API-keys page) and other paths stay with the site', async () => {
+  const before = seen.length;
+  for (const p of ['/api', '/api/', '/api/keys', '/apiv1', '/dashboard', '/v1/balance']) {
+    const r = await run(p);
+    assert.equal(await r.text(), `asset ${p}`, p);
+  }
+  assert.equal(seen.length, before, 'nothing reached the API');
+});
+
+await step('no path tricks reach other API routes', async () => {
+  for (const p of ['/api/v1/../admin/settings', '/api/v1/%2e%2e/admin/settings', '/api/v1x/admin']) {
+    const before = seen.length;
+    await run(p);
+    const s = seen.length > before ? new URL(seen.at(-1).url).pathname : null;
+    assert.ok(s === null || s.startsWith('/v1/') || s === '/v1', `${p} → ${s}`);
+  }
+});
+
+await step('without the binding the proxy refuses (503) instead of fetching publicly', async () => {
+  const r = await run('/api/v1/balance', {}, { ASSETS });
+  assert.equal(r.status, 503);
+  assert.equal((await r.json()).error.code, 'service_unavailable');
+});
+
+await step('site pages carry the security headers', async () => {
+  const r = await run('/dashboard');
+  assert.equal(r.headers.get('x-frame-options'), 'DENY');
+  assert.equal(r.headers.get('content-security-policy'), "frame-ancestors 'none'");
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+});
+
+console.log(`\nPages worker: ${passed} passed, 0 failed.`);

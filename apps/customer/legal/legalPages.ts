@@ -326,7 +326,7 @@ function liveScript(apiUrl: string): string {
       var reg=clean(b.registrationNumber);
       if(reg) document.querySelectorAll('[data-biz-reg]').forEach(function(el){
         var k=el.getAttribute('data-biz-reg');
-        if(k==='line'){el.appendChild(document.createElement('br'));el.appendChild(document.createTextNode('Business registration number: '+reg));}
+        if(k==='line'){el.textContent='';el.appendChild(document.createElement('br'));el.appendChild(document.createTextNode('Business registration number: '+reg));}
         else el.textContent=k==='short'?' · Reg. no. '+reg:' Business registration number: '+reg+'.';
       });
     }).catch(function(){});

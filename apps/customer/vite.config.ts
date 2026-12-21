@@ -62,6 +62,8 @@ function legalPages(mode: string): Plugin {
       for (const kind of LEGAL_KINDS) {
         this.emitFile({ type: 'asset', fileName: `${kind}.html`, source: renderLegalPage(kind, opts) })
       }
+      // Pages worker: /api/v1 proxy to the API Worker + server-filled legal pages.
+      this.emitFile({ type: 'asset', fileName: '_worker.js', source: readFileSync(new URL('./pages-worker/_worker.js', import.meta.url), 'utf8') })
     },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {

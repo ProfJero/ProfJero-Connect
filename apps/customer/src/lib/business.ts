@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BUSINESS_DEFAULTS, type BusinessDetails } from '@profjero/shared/business';
-import { PUBLIC_API_URL } from './config';
+const API_URL: string = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '');
 
 let cached: BusinessDetails | null = null;
 let pending: Promise<BusinessDetails> | null = null;
@@ -8,7 +8,7 @@ let pending: Promise<BusinessDetails> | null = null;
 function load(): Promise<BusinessDetails> {
   if (cached) return Promise.resolve(cached);
   if (!pending) {
-    pending = fetch(`${PUBLIC_API_URL.replace(/\/+$/, '')}/public/business`)
+    pending = fetch(`${API_URL}/public/business`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { business?: BusinessDetails } | null) => (cached = d?.business ?? BUSINESS_DEFAULTS))
       .catch(() => BUSINESS_DEFAULTS)
