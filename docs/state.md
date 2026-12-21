@@ -1444,3 +1444,10 @@ legacy (no longer used for checkout).
 - Pricing: `GET /admin/pricing/sms/economics` (money roles) feeds the profit-per-unit column: rate × (1 + service charge) × (1 − gateway fee) − provider cost; ≤ 0 shows red "Below cost".
 - The 2% service charge now also applies to `/v1/payments` and admin-started payments.
 - Checkout: `openCheckout(..., {item})` shows a ProfJero-branded full-screen frame under Paystack's card and makes Paystack's black backdrop transparent while open. On phones Paystack's window is full-screen, so the frame only shows while it loads.
+
+## Task 3 — Terms and Privacy (2026-12-21)
+- `/terms` and `/privacy` are static HTML generated at build by `apps/customer/legal/legalPages.ts` (Vite plugin `legalPages` in `apps/customer/vite.config.ts`); readable without JavaScript.
+- Business details: `packages/shared/src/lib/business.ts` (defaults) merged with admin Settings → General (`legalName`, `registrationNumber`), served by `GET /public/business`. A small inline script fills them into the legal pages; `SiteFooter` uses `useBusiness()`.
+- Registration number is hidden everywhere until set in admin → Settings → General.
+- Linked from: signup checkbox, complete-setup, guest footer, /data checkout, developer docs; listed in sitemap.xml and robots.txt.
+- Bump `LEGAL_LAST_UPDATED` when the text changes.

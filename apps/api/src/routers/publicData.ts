@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { GuestDataOrderInputSchema, canonicalNetwork, type DataOrder, type TrackedDataOrder } from '@profjero/shared';
+import { BUSINESS_DEFAULTS, GuestDataOrderInputSchema, canonicalNetwork, type BusinessDetails, type DataOrder, type TrackedDataOrder } from '@profjero/shared';
 import { customerAppBaseUrl } from '../lib/origins';
 import { durableLimit, memoryLimit } from '../lib/rateLimit';
 import { isValidNormalizedPhone, normalizePhone } from '../lib/phone';
@@ -30,6 +30,25 @@ function clientIp(c: Context): string {
 router.use('*', async (c, next) => {
   memoryLimit(`pubdata:${clientIp(c)}`, 120, 60);
   await next();
+});
+
+/**
+ * GET /public/business — who runs the platform (Terms, Privacy, footer).
+ * Settings → General, with the built-in details as fallbacks. Public data
+ * only; cached briefly by browsers and the edge.
+ */
+router.get('/business', async (c) => {
+  const g = (await getSettings(c.env)).general;
+  const b: BusinessDetails = {
+    legalName: g.legalName || BUSINESS_DEFAULTS.legalName,
+    tradingName: g.platformName || BUSINESS_DEFAULTS.tradingName,
+    address: g.address || BUSINESS_DEFAULTS.address,
+    phone: g.supportPhone || BUSINESS_DEFAULTS.phone,
+    email: g.supportEmail || BUSINESS_DEFAULTS.email,
+    registrationNumber: g.registrationNumber || null,
+  };
+  c.header('Cache-Control', 'public, max-age=300');
+  return c.json({ business: b });
 });
 
 /** GET /public/data/bundles — what can be bought right now. */

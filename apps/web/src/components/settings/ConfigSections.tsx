@@ -104,6 +104,12 @@ export function GeneralSection(props: SectionProps<GeneralSettings>) {
         <Field label="Support phone" htmlFor="g-phone">
           <input id="g-phone" type="tel" maxLength={30} disabled={ro} value={v.supportPhone ?? ''} onChange={(e) => draft.set('supportPhone', e.target.value.trim() || null)} className={inputCls} placeholder="+233 …" />
         </Field>
+        <Field label="Registered business name" htmlFor="g-legal" hint="Shown with the platform name as the trading name, e.g. “ProfJero Digital Studio (trading as ProfJero Connect)”, on the Terms, Privacy Policy and site footer.">
+          <input id="g-legal" required maxLength={120} disabled={ro} value={v.legalName ?? ''} onChange={(e) => draft.set('legalName', e.target.value)} className={inputCls} placeholder="ProfJero Digital Studio" />
+        </Field>
+        <Field label="Business registration number" htmlFor="g-reg" hint="Leave empty until you have it. Once set, it appears automatically on the Terms, Privacy Policy and site footer.">
+          <input id="g-reg" maxLength={60} disabled={ro} value={v.registrationNumber ?? ''} onChange={(e) => draft.set('registrationNumber', e.target.value.trim() || null)} className={inputCls} placeholder="Not registered yet" />
+        </Field>
         <div className="md:col-span-2">
           <Field label="Business address" htmlFor="g-addr">
             <input id="g-addr" maxLength={200} disabled={ro} value={v.address ?? ''} onChange={(e) => draft.set('address', e.target.value.trim() || null)} className={inputCls} />

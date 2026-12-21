@@ -1402,4 +1402,25 @@ await step('API and admin-started SMS top-ups carry the 2% service charge at the
   assertIntegrity();
 });
 
+section('Terms, Privacy and business details (Task 3)');
+
+await step('GET /public/business serves the business details, and the registration number appears once set', async () => {
+  const d = await call('GET', '/public/business');
+  assert.equal(d.status, 200, JSON.stringify(d.body));
+  assert.equal(d.body.business.legalName, 'ProfJero Digital Studio');
+  assert.equal(d.body.business.address, 'Cape Coast, Ghana');
+  assert.equal(d.body.business.phone, '0531207256');
+  assert.equal(d.body.business.email, 'profjero.org@gmail.com');
+  assert.equal(d.body.business.registrationNumber, null, 'left out until the admin fills it in');
+  const root = await h.token('root', 'root@ops.example');
+  const cur = (await call('GET', '/admin/settings', { token: root })).body.settings.general;
+  const put = await call('PUT', '/admin/settings/general', { token: root, body: { ...cur, registrationNumber: 'CS123456789' } });
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  assert.equal((await call('GET', '/public/business')).body.business.registrationNumber, 'CS123456789');
+  const viewer = await call('PUT', '/admin/settings/general', { token: await h.token('viewer1', 'viewer1@ops.example'), body: { ...cur, registrationNumber: 'HACK' } });
+  assert.ok(viewer.status === 403 || viewer.status === 401, 'only admins change business details');
+  await call('PUT', '/admin/settings/general', { token: root, body: { ...cur, registrationNumber: null } });
+  assert.equal((await call('GET', '/public/business')).body.business.registrationNumber, null);
+});
+
 finish('Features suite');

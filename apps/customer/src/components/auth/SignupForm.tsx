@@ -308,11 +308,11 @@ export function SignupForm() {
           />
           <span className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
             I agree to the{' '}
-            <a href="#" className="text-[#1764e0] dark:text-blue-400 font-semibold hover:underline">
+            <a href="/terms" target="_blank" rel="noopener" className="text-[#1764e0] dark:text-blue-400 font-semibold hover:underline">
               Terms of Service
             </a>{' '}
             and{' '}
-            <a href="#" className="text-[#1764e0] dark:text-blue-400 font-semibold hover:underline">
+            <a href="/privacy" target="_blank" rel="noopener" className="text-[#1764e0] dark:text-blue-400 font-semibold hover:underline">
               Privacy Policy
             </a>
             .

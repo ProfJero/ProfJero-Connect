@@ -18,6 +18,10 @@ export const GeneralSettingsSchema = z.object({
   supportEmail: z.string().trim().email().max(200).nullable(),
   supportPhone: z.string().trim().max(30).nullable(),
   address: z.string().trim().max(200).nullable(),
+  /** Registered business name; the platform name is the trading name. Shown on Terms, Privacy and the footer. */
+  legalName: z.string().trim().min(1).max(120).default('ProfJero Digital Studio'),
+  /** Business registration number. Empty = not shown anywhere; once set it appears on Terms, Privacy and the footer. */
+  registrationNumber: z.string().trim().max(60).nullable().default(null),
   /** IANA zone used for daily report boundaries in the admin UI. */
   timezone: z.string().trim().min(1).max(60),
 });
@@ -132,6 +136,8 @@ export interface PlatformSettings {
 export const DEFAULT_SETTINGS: PlatformSettings = {
   general: {
     platformName: 'ProfJero Connect',
+    legalName: 'ProfJero Digital Studio',
+    registrationNumber: null,
     supportEmail: null,
     supportPhone: null,
     address: null,

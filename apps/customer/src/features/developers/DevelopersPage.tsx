@@ -329,6 +329,8 @@ export function DevelopersPage() {
             <span>© {new Date().getFullYear()} ProfJero Connect</span>
             <Link to="/signup" className="hover:text-[#1764e0]">Create an account</Link>
             <Link to="/login" className="hover:text-[#1764e0]">Sign in</Link>
+            <a href="/terms#api" className="hover:text-[#1764e0]">Terms (API keys)</a>
+            <a href="/privacy" className="hover:text-[#1764e0]">Privacy</a>
           </footer>
         </main>
       </div>
