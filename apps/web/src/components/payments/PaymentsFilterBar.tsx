@@ -19,6 +19,7 @@ const STATUS_OPTIONS: Array<{ value: PaymentStatus | 'all'; label: string }> = [
   { value: 'pending', label: 'Pending' },
   { value: 'failed', label: 'Failed' },
   { value: 'abandoned', label: 'Abandoned' },
+  { value: 'expired', label: 'Expired' },
   { value: 'refunded', label: 'Refunded' },
 ];
 

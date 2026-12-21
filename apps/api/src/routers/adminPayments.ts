@@ -12,8 +12,12 @@ import { requireRole } from '../middleware/roles';
 import { getPaymentByReference, listPayments } from '../repositories/payments';
 import {
   initiatePayment,
+  recheckPayment,
+  resolvePaymentByAdmin,
   verifyAndSettlePayment,
+  type ClosedPaymentStatus,
 } from '../services/payments';
+import { z } from 'zod';
 import { DomainError } from '../lib/domainError';
 import type { AuthVariables, Env } from '../types/env';
 
@@ -135,5 +139,93 @@ adminPaymentsRouter.post(
       }
       throw err;
     }
+  },
+);
+// --- Resolving stuck payments ---
+
+const ResolveBodySchema = z.object({
+  status: z.enum(['failed', 'expired', 'abandoned']),
+  reason: z.string().trim().min(3, 'Give a short reason (3+ characters).').max(500),
+});
+
+const BulkBodySchema = z.object({
+  action: z.enum(['recheck', 'failed', 'expired', 'abandoned']),
+  references: z.array(z.string().min(1).max(100)).min(1).max(50),
+  reason: z.string().trim().max(500).optional(),
+});
+
+function domainToHttp(err: unknown): never {
+  if (err instanceof DomainError) {
+    throw new HTTPException(err.status as 400 | 404 | 409 | 502, { message: err.message });
+  }
+  throw err;
+}
+
+// POST /admin/payments/:reference/recheck — ask Paystack; credit only if it confirms payment.
+adminPaymentsRouter.post(
+  '/:reference/recheck',
+  requireRole('super_admin', 'admin', 'finance'),
+  async (c) => {
+    const admin = c.get('admin');
+    try {
+      const r = await recheckPayment(c.env, c.req.param('reference'), { actor: admin.email ?? admin.uid });
+      return c.json({ payment: PaymentResponseSchema.shape.payment.parse(r.payment), outcome: r.outcome, gatewayStatus: r.gatewayStatus });
+    } catch (err) {
+      domainToHttp(err);
+    }
+  },
+);
+
+// POST /admin/payments/:reference/resolve — mark failed / expired / abandoned (never credits).
+adminPaymentsRouter.post(
+  '/:reference/resolve',
+  requireRole('super_admin', 'admin', 'finance'),
+  async (c) => {
+    const parsed = ResolveBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) validationError(parsed.error.issues);
+    const admin = c.get('admin');
+    try {
+      const payment = await resolvePaymentByAdmin(
+        c.env,
+        c.req.param('reference'),
+        parsed.data.status,
+        parsed.data.reason,
+        admin.email ?? admin.uid,
+      );
+      return c.json({ payment: PaymentResponseSchema.shape.payment.parse(payment) });
+    } catch (err) {
+      domainToHttp(err);
+    }
+  },
+);
+
+// POST /admin/payments/bulk — the same actions for up to 50 payments.
+adminPaymentsRouter.post(
+  '/bulk',
+  requireRole('super_admin', 'admin', 'finance'),
+  async (c) => {
+    const parsed = BulkBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) validationError(parsed.error.issues);
+    const { action, references, reason } = parsed.data;
+    if (action !== 'recheck' && (!reason || reason.length < 3)) {
+      throw new HTTPException(400, { message: 'Give a short reason (3+ characters).' });
+    }
+    const admin = c.get('admin');
+    const actor = admin.email ?? admin.uid;
+    const results: Array<{ reference: string; ok: boolean; outcome?: string; status?: string; error?: string }> = [];
+    for (const reference of [...new Set(references)]) {
+      try {
+        if (action === 'recheck') {
+          const r = await recheckPayment(c.env, reference, { actor });
+          results.push({ reference, ok: true, outcome: r.outcome, status: r.payment.status });
+        } else {
+          const p = await resolvePaymentByAdmin(c.env, reference, action as ClosedPaymentStatus, reason!, actor);
+          results.push({ reference, ok: true, outcome: action, status: p.status });
+        }
+      } catch (err) {
+        results.push({ reference, ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    return c.json({ results, succeeded: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length });
   },
 );

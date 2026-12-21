@@ -15,23 +15,18 @@ import {
 import { cn } from '../../lib/utils';
 import { splitDateTime } from '../../lib/datetime';
 import { apiFetch, ApiError } from '../../lib/api';
-import type { Payment, PaymentStatus } from '@profjero/shared';
+import type { Payment } from '@profjero/shared';
+import { useAuth } from '../../lib/auth';
+import {
+  PAYMENT_STATUS_LABELS,
+  PAYMENT_STATUS_STYLES,
+  describeOutcome,
+  isResolvable,
+} from './paymentStatus';
+import { ResolvePaymentsDialog, type CloseStatus } from './ResolvePaymentsDialog';
 
-const STATUS_STYLES: Record<PaymentStatus, string> = {
-  success: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  pending: 'bg-amber-50 text-amber-700 border-amber-200',
-  failed: 'bg-rose-50 text-rose-700 border-rose-200',
-  abandoned: 'bg-slate-100 text-slate-600 border-slate-200',
-  refunded: 'bg-purple-50 text-purple-700 border-purple-200',
-};
-
-const STATUS_LABELS: Record<PaymentStatus, string> = {
-  success: 'Successful',
-  pending: 'Pending',
-  failed: 'Failed',
-  abandoned: 'Abandoned',
-  refunded: 'Refunded',
-};
+const STATUS_STYLES = PAYMENT_STATUS_STYLES;
+const STATUS_LABELS = PAYMENT_STATUS_LABELS;
 
 function AttrRow({
   icon: Icon,
@@ -73,10 +68,23 @@ export function PaymentDetailsInspector({
   onClose,
   onChanged,
 }: Props) {
+  const { user } = useAuth();
+  const canAct = ['super_admin', 'admin', 'finance'].includes(user?.role ?? '');
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [verifyNote, setVerifyNote] = useState<string | null>(null);
+  const [closing, setClosing] = useState(false);
+  const [closeBusy, setCloseBusy] = useState(false);
+  const [closeError, setCloseError] = useState<string | null>(null);
+  const [shownRef, setShownRef] = useState<string | null>(null);
 
   if (!payment) return null;
+  if (shownRef !== payment.reference) {
+    // New payment selected: clear the previous one's messages.
+    setShownRef(payment.reference);
+    setVerifyError(null);
+    setVerifyNote(null);
+  }
 
   const created = splitDateTime(payment.createdAt);
   const paidAt = payment.paidAt ? splitDateTime(payment.paidAt) : null;
@@ -84,27 +92,43 @@ export function PaymentDetailsInspector({
     ? splitDateTime(payment.walletCreditedAt)
     : null;
 
-  const canVerify = payment.status === 'pending' && !payment.walletCreditedAt;
+  const canVerify = canAct && isResolvable(payment);
+  const errText = (err: unknown, fallback: string) =>
+    err instanceof ApiError ? err.message : err instanceof Error ? err.message : fallback;
 
   const handleVerify = async () => {
     setVerifying(true);
     setVerifyError(null);
+    setVerifyNote(null);
     try {
-      await apiFetch(`/admin/payments/${payment.reference}/verify`, {
+      const res = await apiFetch<{ outcome: string }>(`/admin/payments/${encodeURIComponent(payment.reference)}/recheck`, {
         method: 'POST',
         body: '{}',
       });
+      setVerifyNote(describeOutcome(res.outcome));
       onChanged();
     } catch (err) {
-      setVerifyError(
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : 'Verification failed.',
-      );
+      setVerifyError(errText(err, 'Could not check with Paystack.'));
     } finally {
       setVerifying(false);
+    }
+  };
+
+  const handleClose = async (status: CloseStatus, reason: string) => {
+    setCloseBusy(true);
+    setCloseError(null);
+    try {
+      await apiFetch(`/admin/payments/${encodeURIComponent(payment.reference)}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({ status, reason }),
+      });
+      setClosing(false);
+      setVerifyNote(`Marked as ${status}.`);
+      onChanged();
+    } catch (err) {
+      setCloseError(errText(err, 'Could not update this payment.'));
+    } finally {
+      setCloseBusy(false);
     }
   };
 
@@ -148,38 +172,67 @@ export function PaymentDetailsInspector({
           </span>
         </div>
 
-        {/* Verify action */}
+        {/* Resolve actions */}
         {canVerify && (
-          <div className="p-3 rounded-lg bg-amber-50 border border-amber-200">
+          <div className={cn('p-3 rounded-lg border', payment.status === 'pending' ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-200')}>
             <div className="flex items-start gap-2.5">
-              <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" strokeWidth={2} />
+              <Clock className={cn('w-4 h-4 shrink-0 mt-0.5', payment.status === 'pending' ? 'text-amber-700' : 'text-slate-600')} strokeWidth={2} />
               <div className="flex-1 min-w-0">
-                <div className="text-xs font-semibold text-amber-900">
-                  Awaiting confirmation
+                <div className={cn('text-xs font-semibold', payment.status === 'pending' ? 'text-amber-900' : 'text-slate-900')}>
+                  {payment.status === 'pending' ? 'Awaiting confirmation' : 'Not paid'}
                 </div>
-                <p className="text-[11px] text-amber-700 mt-0.5 leading-relaxed">
-                  If the customer has paid, click Verify to check with Paystack
-                  and credit the wallet.
+                <p className={cn('text-[11px] mt-0.5 leading-relaxed', payment.status === 'pending' ? 'text-amber-800' : 'text-slate-700')}>
+                  Re-check asks Paystack: if it was paid, the wallet is credited (once). Otherwise you can close it
+                  with a reason.
                 </p>
-                <button
-                  type="button"
-                  onClick={handleVerify}
-                  disabled={verifying}
-                  className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold disabled:opacity-50 transition"
-                >
-                  <RefreshCw
-                    className={cn('w-3 h-3', verifying && 'animate-spin')}
-                    strokeWidth={2.5}
-                  />
-                  {verifying ? 'Verifying…' : 'Verify now'}
-                </button>
-                {verifyError && (
-                  <p className="mt-1.5 text-[11px] text-rose-700">{verifyError}</p>
-                )}
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleVerify}
+                    disabled={verifying}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold disabled:opacity-50 transition"
+                  >
+                    <RefreshCw className={cn('w-3 h-3', verifying && 'animate-spin')} strokeWidth={2.5} />
+                    {verifying ? 'Checking…' : 'Re-check with Paystack'}
+                  </button>
+                  {payment.status === 'pending' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCloseError(null);
+                        setClosing(true);
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[11px] font-semibold transition"
+                    >
+                      Mark as…
+                    </button>
+                  )}
+                </div>
+                {verifyNote && <p className="mt-1.5 text-[11px] text-slate-800" role="status">{verifyNote}</p>}
+                {verifyError && <p className="mt-1.5 text-[11px] text-rose-700" role="alert">{verifyError}</p>}
               </div>
             </div>
           </div>
         )}
+
+        {payment.resolvedAt && (
+          <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-700 space-y-0.5">
+            <div className="font-semibold text-slate-900">Closed {splitDateTime(payment.resolvedAt).date} {splitDateTime(payment.resolvedAt).time}</div>
+            <div>By: {payment.resolvedBy?.startsWith('system') ? 'Automatic check' : payment.resolvedBy ?? '—'}</div>
+            {(payment.resolutionReason ?? payment.failureReason) && (
+              <div>Reason: {payment.resolutionReason ?? payment.failureReason}</div>
+            )}
+          </div>
+        )}
+
+        <ResolvePaymentsDialog
+          open={closing}
+          count={1}
+          busy={closeBusy}
+          error={closeError}
+          onClose={() => setClosing(false)}
+          onConfirm={handleClose}
+        />
 
         {/* Attributes */}
         <div className="space-y-3 text-xs">
@@ -268,7 +321,7 @@ export function PaymentDetailsInspector({
           <p className="text-[11px] text-blue-900 leading-snug">
             <span className="font-bold">Note:</span> Payment verification and
             unit crediting are separate. A successful payment should normally
-            credit within seconds; if not, use Verify now.
+            credit within seconds; if not, use Re-check with Paystack.
           </p>
         </div>
       </div>

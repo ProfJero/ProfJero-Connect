@@ -29,6 +29,10 @@ function parsePayment(id: string, data: Record<string, unknown>): Payment {
     walletCreditedAt: (data.walletCreditedAt as string | null) ?? null,
     walletTransactionId: (data.walletTransactionId as string | null) ?? null,
     failureReason: (data.failureReason as string | null) ?? null,
+    resolvedBy: (data.resolvedBy as string | null) ?? null,
+    resolvedAt: (data.resolvedAt as string | null) ?? null,
+    resolutionReason: (data.resolutionReason as string | null) ?? null,
+    lastCheckedAt: (data.lastCheckedAt as string | null) ?? null,
     webhookData:
       (data.webhookData as Record<string, unknown> | null) ?? null,
   };

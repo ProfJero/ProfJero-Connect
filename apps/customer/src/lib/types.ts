@@ -32,7 +32,7 @@ export interface PricingCatalog {
 
 // ── Payments ────────────────────────────────────────────────────────
 
-export type PaymentStatus = 'pending' | 'success' | 'failed' | 'abandoned' | 'refunded';
+export type PaymentStatus = 'pending' | 'success' | 'failed' | 'abandoned' | 'expired' | 'refunded';
 
 export interface CustomerPayment {
   reference: string;

@@ -9,7 +9,9 @@ import { creditFromPayment } from './wallet';
 import {
   initializeTransaction,
   verifyTransaction,
+  verifyTransactionOutcome,
 } from '../providers/paystackClient';
+import { firestoreQuery, runTransaction } from '../lib/firestore';
 import { DomainError } from '../lib/domainError';
 import { gatewayAmountPesewas } from '@profjero/shared';
 import { notifyProject } from './notifications';
@@ -310,4 +312,191 @@ export async function verifyAndSettlePayment(
   }
 
   return markPaymentSuccessful(env, reference);
+}
+// ---------- Resolving stuck payments (admin + expiry job) ----------
+
+export type ClosedPaymentStatus = 'failed' | 'expired' | 'abandoned';
+
+export type RecheckOutcome =
+  | 'credited' // Paystack confirmed it; wallet credited now
+  | 'already_credited'
+  | 'failed' // Paystack says failed/reversed
+  | 'abandoned' // checkout never finished (30+ min old)
+  | 'expired' // closed by the expiry rule
+  | 'still_pending' // checkout may still be in progress
+  | 'not_found' // Paystack has no record of the checkout
+  | 'unchanged'; // refunded etc.
+
+export interface RecheckResult {
+  payment: Payment;
+  outcome: RecheckOutcome;
+  /** What Paystack said, in plain words, for the admin. */
+  gatewayStatus: string | null;
+}
+
+/**
+ * Re-check one payment with Paystack. The wallet is only ever credited when
+ * Paystack's verify API reports `success` for the exact amount charged
+ * (markPaymentSuccessful is idempotent on the reference). A payment already
+ * closed as failed/expired/abandoned is still credited if Paystack now says
+ * it was paid — the customer's money arrived.
+ *
+ * `expireIfUnconfirmed` (the 24-hour job): anything Paystack doesn't confirm
+ * as paid or failed is closed as `expired`. A Paystack outage never closes a
+ * payment — it throws and the payment stays as it was.
+ */
+export async function recheckPayment(
+  env: Env,
+  reference: string,
+  opts: { expireIfUnconfirmed?: boolean; actor?: string } = {},
+): Promise<RecheckResult> {
+  const payment = await getPaymentByReference(env, reference);
+  if (!payment) throw new DomainError('Payment not found.', 404);
+  if (payment.walletCreditedAt) return { payment, outcome: 'already_credited', gatewayStatus: 'success' };
+  if (payment.status === 'refunded') return { payment, outcome: 'unchanged', gatewayStatus: null };
+
+  const v = await verifyTransactionOutcome(env, reference);
+  if (v.kind === 'error') {
+    throw new DomainError(`Could not reach Paystack to check this payment — nothing was changed. (${v.detail})`, 502);
+  }
+  const now = new Date().toISOString();
+  const actor = opts.actor ?? 'system';
+
+  if (v.kind === 'found' && v.result.success) {
+    const expected = payment.chargePesewas ?? payment.amountPesewas;
+    if (v.result.amountPesewas !== expected) {
+      throw new DomainError(
+        `Paystack shows GH₵${(v.result.amountPesewas / 100).toFixed(2)} paid but GH₵${(expected / 100).toFixed(2)} was expected — not credited. Check this payment in the Paystack dashboard.`,
+        409,
+      );
+    }
+    const settled = await markPaymentSuccessful(env, reference);
+    return { payment: settled.payment, outcome: settled.walletCredited ? 'credited' : 'already_credited', gatewayStatus: 'success' };
+  }
+
+  const gatewayStatus = v.kind === 'found' ? v.result.status : 'not_found';
+  if (v.kind === 'found' && (v.result.status === 'failed' || v.result.status === 'reversed')) {
+    if (payment.status === 'failed') {
+      return { payment: await updatePayment(env, reference, { lastCheckedAt: now }), outcome: 'failed', gatewayStatus };
+    }
+    const failed = await closePayment(env, reference, 'failed', `Paystack reports status: ${v.result.status}`, actor, { auto: true });
+    return { payment: failed, outcome: 'failed', gatewayStatus };
+  }
+
+  // Not paid and not definitively failed: abandoned / ongoing / pending / not found.
+  const closedAlready = payment.status === 'failed' || payment.status === 'expired' || payment.status === 'abandoned';
+  if (closedAlready) {
+    return { payment: await updatePayment(env, reference, { lastCheckedAt: now }), outcome: payment.status as RecheckOutcome, gatewayStatus };
+  }
+  if (opts.expireIfUnconfirmed) {
+    const why = v.kind === 'not_found'
+      ? 'Not paid: Paystack has no record of this checkout.'
+      : `Not paid within 24 hours (Paystack status: ${gatewayStatus}).`;
+    const expired = await closePayment(env, reference, 'expired', why, actor, { auto: true });
+    return { payment: expired, outcome: 'expired', gatewayStatus };
+  }
+  const age = Date.now() - new Date(payment.createdAt).getTime();
+  if (v.kind === 'found' && v.result.status === 'abandoned' && age > 30 * 60_000) {
+    const abandoned = await closePayment(env, reference, 'abandoned', 'Checkout was not completed.', actor, { auto: true });
+    return { payment: abandoned, outcome: 'abandoned', gatewayStatus };
+  }
+  return {
+    payment: await updatePayment(env, reference, { lastCheckedAt: now }),
+    outcome: v.kind === 'not_found' ? 'not_found' : 'still_pending',
+    gatewayStatus,
+  };
+}
+
+/**
+ * Close a payment without crediting it. Runs in a transaction so it can't
+ * overwrite a payment that was credited a moment earlier; refuses paid
+ * and refunded payments outright.
+ */
+export async function closePayment(
+  env: Env,
+  reference: string,
+  status: ClosedPaymentStatus,
+  reason: string,
+  actor: string,
+  opts: { auto?: boolean } = {},
+): Promise<Payment> {
+  await runTransaction(env, async (txn) => {
+    const doc = await txn.get('payments', reference);
+    if (!doc) throw new DomainError('Payment not found.', 404);
+    const d = doc.data;
+    if (d.walletCreditedAt || d.status === 'success') {
+      throw new DomainError('This payment was paid and credited — it can\'t be marked as not paid.', 409);
+    }
+    if (d.status === 'refunded') throw new DomainError('This payment was refunded.', 409);
+    const now = new Date().toISOString();
+    txn.write({
+      path: `payments/${reference}`,
+      fields: {
+        status,
+        failureReason: reason.slice(0, 500),
+        resolvedBy: actor,
+        resolvedAt: now,
+        resolutionReason: opts.auto ? null : reason.slice(0, 500),
+        lastCheckedAt: now,
+      },
+      updateFieldPaths: ['status', 'failureReason', 'resolvedBy', 'resolvedAt', 'resolutionReason', 'lastCheckedAt'],
+      precondition: doc.updateTime ? { updateTime: doc.updateTime } : { exists: true },
+    });
+  });
+  return (await getPaymentByReference(env, reference))!;
+}
+
+/**
+ * Admin "Mark as failed / expired / abandoned". Asks Paystack first: a
+ * payment Paystack confirms as paid is refused (re-check credits it).
+ * If Paystack can't be reached the admin's decision stands — a later
+ * success webhook still credits the wallet.
+ */
+export async function resolvePaymentByAdmin(
+  env: Env,
+  reference: string,
+  status: ClosedPaymentStatus,
+  reason: string,
+  actor: string,
+): Promise<Payment> {
+  const payment = await getPaymentByReference(env, reference);
+  if (!payment) throw new DomainError('Payment not found.', 404);
+  if (payment.walletCreditedAt || payment.status === 'success') {
+    throw new DomainError('This payment was paid and credited — it can\'t be marked as not paid.', 409);
+  }
+  const v = await verifyTransactionOutcome(env, reference);
+  if (v.kind === 'found' && v.result.success) {
+    throw new DomainError('Paystack shows this payment as PAID. Use "Re-check with Paystack" to credit the wallet instead.', 409);
+  }
+  return closePayment(env, reference, status, reason, actor);
+}
+
+/**
+ * Expiry job: payments still pending after `olderThanMs` are re-checked
+ * with Paystack — credited if paid, otherwise closed as expired.
+ */
+export async function expireStalePayments(
+  env: Env,
+  opts: { olderThanMs?: number; limit?: number } = {},
+): Promise<{ checked: number; credited: number; expired: number; failed: number; errors: number }> {
+  const cutoff = new Date(Date.now() - (opts.olderThanMs ?? 24 * 3600_000)).toISOString();
+  const docs = await firestoreQuery(env, 'payments', [{ field: 'status', op: 'EQUAL', value: 'pending' }]);
+  const stale = docs
+    .filter((d) => String(d.data.createdAt) < cutoff)
+    .sort((a, b) => String(a.data.createdAt).localeCompare(String(b.data.createdAt)))
+    .slice(0, opts.limit ?? 50);
+  const out = { checked: 0, credited: 0, expired: 0, failed: 0, errors: 0 };
+  for (const d of stale) {
+    out.checked++;
+    try {
+      const r = await recheckPayment(env, d.id, { expireIfUnconfirmed: true, actor: 'system:expiry' });
+      if (r.outcome === 'credited') out.credited++;
+      else if (r.outcome === 'expired') out.expired++;
+      else if (r.outcome === 'failed') out.failed++;
+    } catch (err) {
+      out.errors++;
+      console.error(`[payments] expiry check failed for ${d.id}:`, err);
+    }
+  }
+  return out;
 }

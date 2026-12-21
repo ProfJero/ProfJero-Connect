@@ -7,6 +7,7 @@ import { listProjects } from '../repositories/projects';
 import { listProviderRecords } from '../repositories/providers';
 import { getSettings } from './settings';
 import { getJobRuns } from './systemStatus';
+import { getEmailHealth } from './mailer';
 import type { Env } from '../types/env';
 
 /**
@@ -41,7 +42,7 @@ export async function computeAlerts(env: Env, seenAt: string | null): Promise<Ad
 
 async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>> {
   const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
-  const [settings, pendingAssign, pendingValues, wallets, projects, providers, failedPayments, unknownRecords, newCustomers, jobs, reviewOrders, heldOrders] =
+  const [settings, pendingAssign, pendingValues, wallets, projects, providers, failedPayments, unknownRecords, newCustomers, jobs, reviewOrders, heldOrders, emailHealth, pendingPayments] =
     await Promise.all([
       getSettings(env),
       listPendingAssignments(env),
@@ -55,6 +56,8 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       getJobRuns(env),
       firestoreQuery(env, 'dataOrders', [{ field: 'needsReview', op: 'EQUAL', value: true }], { limit: 50 }),
       firestoreQuery(env, 'dataOrders', [{ field: 'orderStatus', op: 'EQUAL', value: 'on_hold' }], { limit: 50 }),
+      getEmailHealth(env),
+      firestoreQuery(env, 'payments', [{ field: 'status', op: 'EQUAL', value: 'pending' }]),
     ]);
 
   const names = new Map(projects.map((p) => [p.id, p.name]));
@@ -138,6 +141,40 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       link: '/payments',
       count: recentFailed.length,
       latestAt: newest(recentFailed.map((d) => String(d.data.createdAt))),
+    });
+  }
+
+  // Outgoing email must never fail silently: receipts, alerts and invites depend on it.
+  if (emailHealth.failing) {
+    const via = emailHealth.transport === 'gmail' ? 'Gmail' : emailHealth.transport === 'resend' ? 'Resend' : 'no email service';
+    const why = emailHealth.problem
+      ?? (emailHealth.consecutiveFailures >= 3
+        ? `The last ${emailHealth.consecutiveFailures} emails failed.`
+        : 'An email failed in the last hour.');
+    alerts.push({
+      id: 'email_failing',
+      type: 'email_failing',
+      severity: 'error',
+      title: 'Outgoing email is failing',
+      body: `${why}${emailHealth.lastError ? ` Last error (${via}): ${emailHealth.lastError.slice(0, 160)}` : ''} Customers are not getting receipts and you are not getting alert emails. Fix it in Settings → System → Email, then send a test email.`,
+      link: '/settings?tab=system',
+      count: Math.max(1, emailHealth.consecutiveFailures),
+      latestAt: emailHealth.lastErrorAt ?? new Date().toISOString(),
+    });
+  }
+
+  const dayAgo = new Date(Date.now() - 86400_000).toISOString();
+  const stalePending = pendingPayments.filter((d) => String(d.data.createdAt) < dayAgo);
+  if (stalePending.length > 0) {
+    alerts.push({
+      id: 'payments_pending',
+      type: 'payments_pending',
+      severity: 'warning',
+      title: `${plural(stalePending.length, 'top-up')} pending for over 24 hours`,
+      body: 'Re-check them with Paystack (paid ones are credited) or close them as expired. The 6-hourly job does this automatically.',
+      link: '/payments?status=pending',
+      count: stalePending.length,
+      latestAt: newest(stalePending.map((d) => String(d.data.createdAt))),
     });
   }
 

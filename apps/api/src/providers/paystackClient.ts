@@ -136,6 +136,51 @@ interface PaystackVerifyResponse {
   };
 }
 
+export type VerifyOutcome =
+  | { kind: 'found'; result: VerifyResult }
+  /** Paystack has no transaction with this reference (checkout never opened). */
+  | { kind: 'not_found' }
+  /** Network/auth/server problem — the payment's real state is unknown. */
+  | { kind: 'error'; detail: string };
+
+/** Like verifyTransaction, but tells "Paystack has no record" apart from an outage. */
+export async function verifyTransactionOutcome(env: Env, reference: string): Promise<VerifyOutcome> {
+  if (!env.PAYSTACK_SECRET_KEY) return { kind: 'error', detail: 'PAYSTACK_SECRET_KEY is not configured.' };
+  let res: Response;
+  try {
+    res = await fetch(`${PAYSTACK_BASE}/transaction/verify/${encodeURIComponent(reference)}`, {
+      headers: { Authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (err) {
+    return { kind: 'error', detail: err instanceof Error ? err.message : String(err) };
+  }
+  const text = await res.text().catch(() => '');
+  let body: PaystackVerifyResponse | null = null;
+  try {
+    body = text ? (JSON.parse(text) as PaystackVerifyResponse) : null;
+  } catch {
+    body = null;
+  }
+  if ((res.status === 400 || res.status === 404) && /not\s*found/i.test(body?.message ?? text)) {
+    return { kind: 'not_found' };
+  }
+  if (!res.ok || !body?.status || !body.data) {
+    return { kind: 'error', detail: `Paystack verify HTTP ${res.status}: ${(body?.message ?? text).slice(0, 160)}` };
+  }
+  return {
+    kind: 'found',
+    result: {
+      success: body.data.status === 'success',
+      amountPesewas: Number(body.data.amount ?? 0),
+      currency: String(body.data.currency ?? 'GHS'),
+      status: String(body.data.status ?? 'unknown'),
+      reference: String(body.data.reference ?? reference),
+      paidAt: body.data.paid_at ?? null,
+    },
+  };
+}
+
 export async function verifyTransaction(
   env: Env,
   reference: string,

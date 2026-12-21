@@ -1,5 +1,5 @@
 import { smtpSend } from '../lib/smtp';
-import { firestoreUpdateDoc } from '../lib/firestore';
+import { firestoreGetDoc, firestoreUpdateDoc, runTransaction } from '../lib/firestore';
 import type { Env } from '../types/env';
 
 /**
@@ -54,9 +54,57 @@ export function emailConfigSummary(env: Env): { transport: 'gmail' | 'resend' | 
 
 async function record(env: Env, r: EmailResult): Promise<void> {
   const now = new Date().toISOString();
-  await firestoreUpdateDoc(env, 'systemStatus', 'email', r.ok
-    ? { lastOkAt: now, lastVia: r.via }
-    : { lastErrorAt: now, lastError: r.error.slice(0, 300), lastVia: r.via }).catch(() => undefined);
+  try {
+    // Transaction so concurrent sends count failures correctly.
+    await runTransaction(env, async (txn) => {
+      const doc = await txn.get('systemStatus', 'email');
+      const prev = Number(doc?.data.consecutiveFailures ?? 0);
+      const fields: Record<string, unknown> = r.ok
+        ? { lastOkAt: now, lastVia: r.via, consecutiveFailures: 0 }
+        : { lastErrorAt: now, lastError: r.error.slice(0, 300), lastVia: r.via, consecutiveFailures: prev + 1 };
+      txn.write({
+        path: 'systemStatus/email',
+        fields,
+        updateFieldPaths: Object.keys(fields),
+        ...(doc?.updateTime ? { precondition: { updateTime: doc.updateTime } } : {}),
+      });
+    }, { maxAttempts: 3 });
+  } catch {
+    // Fall back to a plain write; the alert also fires on any failure in the last hour.
+    await firestoreUpdateDoc(env, 'systemStatus', 'email', r.ok
+      ? { lastOkAt: now, lastVia: r.via, consecutiveFailures: 0 }
+      : { lastErrorAt: now, lastError: r.error.slice(0, 300), lastVia: r.via }).catch(() => undefined);
+  }
+}
+
+export interface EmailHealth {
+  transport: 'gmail' | 'resend' | 'none';
+  problem: string | null;
+  lastOkAt: string | null;
+  lastErrorAt: string | null;
+  lastError: string | null;
+  consecutiveFailures: number;
+  /** True when admins must be told: 3+ failures in a row, any failure in the last hour, or a broken setup. */
+  failing: boolean;
+}
+
+export async function getEmailHealth(env: Env): Promise<EmailHealth> {
+  const cfg = emailConfigSummary(env);
+  const doc = await firestoreGetDoc(env, 'systemStatus', 'email').catch(() => null);
+  const d = doc?.data ?? {};
+  const lastErrorAt = (d.lastErrorAt as string | undefined) ?? null;
+  const lastOkAt = (d.lastOkAt as string | undefined) ?? null;
+  const consecutiveFailures = Number(d.consecutiveFailures ?? 0);
+  const recentError = lastErrorAt !== null && Date.now() - new Date(lastErrorAt).getTime() < 3600_000;
+  return {
+    transport: cfg.transport,
+    problem: cfg.problem,
+    lastOkAt,
+    lastErrorAt,
+    lastError: (d.lastError as string | undefined) ?? null,
+    consecutiveFailures,
+    failing: cfg.problem !== null || consecutiveFailures >= 3 || recentError,
+  };
 }
 
 export async function sendEmail(env: Env, msg: EmailMessage, opts: { fromName?: string } = {}): Promise<EmailResult> {

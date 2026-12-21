@@ -171,6 +171,9 @@ const RBAC: Array<[string, string, string[]]> = [
   ['POST', '/admin/pricing/bootstrap/sms', ['super_admin']],
   ['POST', '/admin/payments/initiate', ['super_admin', 'admin', 'finance']],
   ['POST', '/admin/payments/nope/verify', ['super_admin', 'admin', 'finance']],
+  ['POST', '/admin/payments/nope/recheck', ['super_admin', 'admin', 'finance']],
+  ['POST', '/admin/payments/nope/resolve', ['super_admin', 'admin', 'finance']],
+  ['POST', '/admin/payments/bulk', ['super_admin', 'admin', 'finance']],
   ['POST', '/admin/wallets/nope/credit', ['super_admin', 'finance']],
   ['POST', '/admin/wallets/nope/debit', ['super_admin', 'finance']],
   ['POST', '/admin/wallets/nope/reserve', ['super_admin']],
@@ -907,6 +910,169 @@ await step('team: invite creates a login + setup link; disable revokes Firebase 
   assert.equal(u.disabled, true);
   const t = await h.token(u.uid, 'new.op@ops.example');
   assert.equal((await call('GET', '/admin/me', { token: t })).status, 403);
+});
+
+// =====================================================================
+section('Stuck payments: re-check, close, expire');
+// =====================================================================
+
+const ageBy = (ref: string, ms: number) =>
+  cloud.put(`payments/${ref}`, { ...cloud.get(`payments/${ref}`)!, createdAt: new Date(Date.now() - ms).toISOString() });
+const payStatus = (ref: string) => String(cloud.get(`payments/${ref}`)!.status);
+const chargeOf = (ref: string) => Number(cloud.get(`payments/${ref}`)!.chargePesewas ?? cloud.get(`payments/${ref}`)!.amountPesewas);
+
+await step('admin re-check credits a paid top-up exactly once', async () => {
+  const ref = await pendingPayment(alice.token);
+  const before = walletOf(alice.pid);
+  cloud.gatewayStatus.set(ref, 'success');
+  cloud.gatewayAmounts.set(ref, chargeOf(ref));
+  const r1 = await call('POST', `/admin/payments/${ref}/recheck`, { token: FINANCE, body: {} });
+  assert.equal(r1.status, 200, JSON.stringify(r1.body));
+  assert.equal(r1.body.outcome, 'credited');
+  assert.equal(r1.body.payment.status, 'success');
+  const [r2, r3] = await Promise.all([
+    call('POST', `/admin/payments/${ref}/recheck`, { token: ADMIN, body: {} }),
+    call('POST', `/admin/payments/${ref}/recheck`, { token: SUPER, body: {} }),
+  ]);
+  assert.equal(r2.body.outcome, 'already_credited');
+  assert.equal(r3.body.outcome, 'already_credited');
+  assert.equal(walletOf(alice.pid), before + 500);
+  assertIntegrity();
+});
+
+await step('re-check: an open checkout stays pending; abandoned 30+ min is closed; outage changes nothing', async () => {
+  const ref = await pendingPayment(alice.token);
+  cloud.gatewayStatus.set(ref, 'abandoned');
+  const r1 = await call('POST', `/admin/payments/${ref}/recheck`, { token: ADMIN, body: {} });
+  assert.equal(r1.body.outcome, 'still_pending');
+  assert.equal(payStatus(ref), 'pending');
+  cloud.gatewayStatus.set(ref, 'outage');
+  ageBy(ref, 2 * 3600_000);
+  const r2 = await call('POST', `/admin/payments/${ref}/recheck`, { token: ADMIN, body: {} });
+  assert.equal(r2.status, 502);
+  assert.equal(payStatus(ref), 'pending');
+  cloud.gatewayStatus.set(ref, 'abandoned');
+  const r3 = await call('POST', `/admin/payments/${ref}/recheck`, { token: ADMIN, body: {} });
+  assert.equal(r3.body.outcome, 'abandoned');
+  assert.equal(payStatus(ref), 'abandoned');
+  const nf = await pendingPayment(alice.token);
+  cloud.gatewayStatus.set(nf, 'not_found');
+  const r4 = await call('POST', `/admin/payments/${nf}/recheck`, { token: ADMIN, body: {} });
+  assert.equal(r4.body.outcome, 'not_found');
+  assert.equal(payStatus(nf), 'pending');
+});
+
+await step('mark as expired needs a reason, never credits, is audit-logged and shows to the customer', async () => {
+  const ref = await pendingPayment(alice.token);
+  cloud.gatewayStatus.set(ref, 'abandoned');
+  const before = walletOf(alice.pid);
+  assert.equal((await call('POST', `/admin/payments/${ref}/resolve`, { token: FINANCE, body: { status: 'expired' } })).status, 400);
+  assert.equal((await call('POST', `/admin/payments/${ref}/resolve`, { token: FINANCE, body: { status: 'success', reason: 'nope' } })).status, 400);
+  assert.equal((await call('POST', `/admin/payments/${ref}/resolve`, { token: SUPPORT, body: { status: 'expired', reason: 'Customer gave up' } })).status, 403);
+  const auditBefore = cloud.list('auditLogs').length;
+  const r = await call('POST', `/admin/payments/${ref}/resolve`, { token: FINANCE, body: { status: 'expired', reason: 'Customer confirmed they did not pay' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.payment.status, 'expired');
+  assert.equal(r.body.payment.resolutionReason, 'Customer confirmed they did not pay');
+  assert.ok(r.body.payment.resolvedBy);
+  assert.equal(walletOf(alice.pid), before);
+  const logs = cloud.list('auditLogs').slice(auditBefore);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].data.actorUid, 'fin');
+  assert.equal(logs[0].data.targetId, ref);
+  assert.match(JSON.stringify(logs[0].data.details), /did not pay/);
+  const mine = await call('GET', '/customer/payments', { token: alice.token });
+  assert.equal(mine.body.payments.find((p: { reference: string }) => p.reference === ref).status, 'expired');
+});
+
+await step('closing is refused for a payment Paystack shows as paid, or one already credited', async () => {
+  const ref = await pendingPayment(alice.token);
+  cloud.gatewayStatus.set(ref, 'success');
+  cloud.gatewayAmounts.set(ref, chargeOf(ref));
+  const before = walletOf(alice.pid);
+  const r = await call('POST', `/admin/payments/${ref}/resolve`, { token: ADMIN, body: { status: 'failed', reason: 'Looks unpaid' } });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error.message, /PAID/);
+  assert.equal(payStatus(ref), 'pending');
+  await call('POST', `/admin/payments/${ref}/recheck`, { token: ADMIN, body: {} });
+  assert.equal(walletOf(alice.pid), before + 500);
+  const again = await call('POST', `/admin/payments/${ref}/resolve`, { token: ADMIN, body: { status: 'expired', reason: 'Oops' } });
+  assert.equal(again.status, 409);
+  assert.equal(payStatus(ref), 'success');
+  assertIntegrity();
+});
+
+await step('a payment closed as expired is still credited if the customer actually paid (late webhook)', async () => {
+  const ref = await pendingPayment(alice.token);
+  cloud.gatewayStatus.set(ref, 'abandoned');
+  await call('POST', `/admin/payments/${ref}/resolve`, { token: ADMIN, body: { status: 'expired', reason: 'Old checkout' } });
+  const before = walletOf(alice.pid);
+  cloud.gatewayStatus.set(ref, 'success');
+  cloud.gatewayAmounts.set(ref, chargeOf(ref));
+  const raw = JSON.stringify({ event: 'charge.success', data: { reference: ref, amount: chargeOf(ref), currency: 'GHS' } });
+  assert.equal((await webhook(raw)).status, 200);
+  assert.equal(walletOf(alice.pid), before + 500);
+  assert.equal(payStatus(ref), 'success');
+  assertIntegrity();
+});
+
+await step('bulk: re-check and close many at once, with per-payment results', async () => {
+  const refs = [await pendingPayment(alice.token), await pendingPayment(alice.token), await pendingPayment(alice.token)];
+  refs.forEach((r) => cloud.gatewayStatus.set(r, 'abandoned'));
+  cloud.gatewayStatus.set(refs[0], 'success');
+  cloud.gatewayAmounts.set(refs[0], chargeOf(refs[0]));
+  const before = walletOf(alice.pid);
+  assert.equal((await call('POST', '/admin/payments/bulk', { token: ADMIN, body: { action: 'expired', references: refs } })).status, 400);
+  assert.equal((await call('POST', '/admin/payments/bulk', { token: ADMIN, body: { action: 'recheck', references: Array.from({ length: 51 }, (_, i) => `r${i}`) } })).status, 400);
+  const re = await call('POST', '/admin/payments/bulk', { token: ADMIN, body: { action: 'recheck', references: refs } });
+  assert.equal(re.status, 200, JSON.stringify(re.body));
+  assert.deepEqual(re.body.results.map((x: { outcome: string }) => x.outcome), ['credited', 'still_pending', 'still_pending']);
+  const close = await call('POST', '/admin/payments/bulk', { token: FINANCE, body: { action: 'expired', references: [...refs, 'missing_ref'], reason: 'Bulk cleanup of October checkouts' } });
+  assert.equal(close.body.succeeded, 2);
+  assert.equal(close.body.failed, 2); // the credited one and the missing one
+  assert.equal(payStatus(refs[0]), 'success');
+  assert.equal(payStatus(refs[1]), 'expired');
+  assert.equal(payStatus(refs[2]), 'expired');
+  assert.equal(walletOf(alice.pid), before + 500);
+  assertIntegrity();
+});
+
+await step('expiry job: >24 h pending top-ups are credited if paid, otherwise expired; recent ones and outages are left alone', async () => {
+  const { expireStalePayments } = await import('../src/services/payments');
+  h.reset(); // fresh checkout rate-limit window
+  // Close any pending leftovers from earlier steps so counts are exact.
+  for (const d of cloud.list('payments').filter((x) => x.data.status === 'pending')) {
+    cloud.put(`payments/${d.id}`, { ...d.data, status: 'failed' });
+  }
+  const paid = await pendingPayment(alice.token);
+  const gone = await pendingPayment(alice.token);
+  const never = await pendingPayment(alice.token);
+  const down = await pendingPayment(alice.token);
+  const fresh = await pendingPayment(alice.token);
+  for (const r of [paid, gone, never, down]) ageBy(r, 25 * 3600_000);
+  ageBy(fresh, 3600_000);
+  cloud.gatewayStatus.set(paid, 'success');
+  cloud.gatewayAmounts.set(paid, chargeOf(paid));
+  cloud.gatewayStatus.set(gone, 'abandoned');
+  cloud.gatewayStatus.set(never, 'not_found');
+  cloud.gatewayStatus.set(down, 'outage');
+  cloud.gatewayStatus.set(fresh, 'abandoned');
+  const alerts = await call('GET', '/admin/alerts', { token: ADMIN });
+  const stale = alerts.body.alerts.find((a: { id: string }) => a.id === 'payments_pending');
+  assert.equal(stale?.count, 4);
+  const before = walletOf(alice.pid);
+  const r = await expireStalePayments(h.env);
+  assert.deepEqual(r, { checked: 4, credited: 1, expired: 2, failed: 0, errors: 1 });
+  assert.equal(payStatus(paid), 'success');
+  assert.equal(payStatus(gone), 'expired');
+  assert.equal(payStatus(never), 'expired');
+  assert.equal(String(cloud.get(`payments/${never}`)!.failureReason), 'Not paid: Paystack has no record of this checkout.');
+  assert.equal(payStatus(down), 'pending');
+  assert.equal(payStatus(fresh), 'pending');
+  assert.equal(walletOf(alice.pid), before + 500);
+  const again = await expireStalePayments(h.env);
+  assert.equal(again.credited, 0);
+  assertIntegrity();
 });
 
 await step('the whole run left every wallet consistent with its ledger', async () => {

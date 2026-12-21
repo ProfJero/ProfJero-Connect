@@ -235,6 +235,8 @@ export const AdminAlertSchema = z.object({
     'client_errors',
     'data_orders_review',
     'data_orders_held',
+    'email_failing',
+    'payments_pending',
   ]),
   severity: z.enum(['info', 'warning', 'error']),
   title: z.string(),

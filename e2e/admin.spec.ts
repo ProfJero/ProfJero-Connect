@@ -188,4 +188,51 @@ test.describe('admin dashboard', () => {
     await expect(page.getByRole('heading', { name: 'Wallet transactions' })).toBeVisible();
     await expect(page.getByText(/coming soon/i)).toHaveCount(0);
   });
+
+  test('payments: re-check and close a stuck top-up with a reason', async ({ page }) => {
+    const ref = await (await fetch(`${API}/__test/stale-payment`)).text();
+    await adminLogin(page);
+    await page.goto(`${ADMIN_URL}/payments?status=pending`);
+    await expect(page.getByText(/pending for over 24 hours/)).toBeVisible();
+    await page.getByRole('row', { name: new RegExp(ref.slice(0, 10)) }).click();
+    const inspector = page.locator('[data-purpose="payment-details-inspector"]');
+    await inspector.getByRole('button', { name: 'Re-check with Paystack' }).click();
+    await expect(inspector.getByRole('status')).toContainText('The customer never finished checkout');
+    await expect(inspector.getByText('Abandoned').first()).toBeVisible();
+    // A second stale one: close it as expired, with a reason, in bulk.
+    const ref2 = await (await fetch(`${API}/__test/stale-payment`)).text();
+    await page.reload();
+    await page.getByRole('checkbox', { name: `Select payment ${ref2}` }).check();
+    await page.getByRole('button', { name: 'Mark as…' }).first().click();
+    const dialog = page.getByRole('dialog');
+    const confirm = dialog.getByRole('button', { name: 'Mark as expired' });
+    await expect(confirm).toBeDisabled();
+    await dialog.getByLabel(/Reason/).fill('Customer confirmed they did not pay');
+    await confirm.click();
+    await expect(page.getByText('1 marked expired')).toBeVisible();
+    const p = (await adminApi('GET', `/admin/payments/${ref2}`)) as { payment: { status: string; resolutionReason: string } };
+    expect(p.payment.status).toBe('expired');
+    expect(p.payment.resolutionReason).toBe('Customer confirmed they did not pay');
+  });
+
+  test('failing outgoing email shows a red alert on the dashboard and keeps the bell flagged', async ({ page }) => {
+    await fetch(`${API}/__test/email?failures=3`);
+    try {
+      await adminLogin(page);
+      await page.goto(`${ADMIN_URL}/`);
+      const banner = page.getByRole('alert').filter({ hasText: 'Outgoing email is failing' });
+      await expect(banner).toBeVisible();
+      await expect(banner).toContainText('last 3 emails failed');
+      const bell = page.getByRole('button', { name: /^Alerts/ });
+      await bell.click();
+      await expect(page.getByRole('dialog', { name: 'Alerts' }).getByText('Outgoing email is failing')).toBeVisible();
+      await page.keyboard.press('Escape');
+      // Seen, but still flagged until fixed.
+      await expect(bell).toHaveAccessibleName(/critical/);
+      await banner.getByRole('link', { name: 'Fix email' }).click();
+      await expect(page).toHaveURL(/settings\?tab=system/);
+    } finally {
+      await fetch(`${API}/__test/email?failures=0`);
+    }
+  });
 });

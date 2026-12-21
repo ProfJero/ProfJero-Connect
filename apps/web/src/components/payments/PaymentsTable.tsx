@@ -2,23 +2,11 @@ import { useNavigate } from 'react-router-dom';
 import { TableScroll } from '../ui/TableScroll';
 import { cn } from '../../lib/utils';
 import { splitDateTime } from '../../lib/datetime';
-import type { Payment, PaymentStatus } from '@profjero/shared';
+import type { Payment } from '@profjero/shared';
+import { PAYMENT_STATUS_LABELS, PAYMENT_STATUS_STYLES, isResolvable } from './paymentStatus';
 
-const STATUS_STYLES: Record<PaymentStatus, string> = {
-  success: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  pending: 'bg-amber-50 text-amber-700 border-amber-200',
-  failed: 'bg-rose-50 text-rose-700 border-rose-200',
-  abandoned: 'bg-slate-100 text-slate-600 border-slate-200',
-  refunded: 'bg-purple-50 text-purple-700 border-purple-200',
-};
-
-const STATUS_LABELS: Record<PaymentStatus, string> = {
-  success: 'Successful',
-  pending: 'Pending',
-  failed: 'Failed',
-  abandoned: 'Abandoned',
-  refunded: 'Refunded',
-};
+const STATUS_STYLES = PAYMENT_STATUS_STYLES;
+const STATUS_LABELS = PAYMENT_STATUS_LABELS;
 
 const AVATAR_COLORS = [
   'bg-blue-600',
@@ -56,6 +44,10 @@ interface Props {
   pageSize: number;
   totalPages: number;
   onPageChange: (p: number) => void;
+  /** Row selection for bulk actions; omitted for read-only roles. */
+  selected?: Set<string>;
+  onToggle?: (reference: string) => void;
+  onToggleAll?: (references: string[], on: boolean) => void;
 }
 
 export function PaymentsTable({
@@ -68,7 +60,13 @@ export function PaymentsTable({
   pageSize,
   totalPages,
   onPageChange,
+  selected,
+  onToggle,
+  onToggleAll,
 }: Props) {
+  const selectable = selected !== undefined && onToggle !== undefined;
+  const pageSelectable = payments.filter(isResolvable).map((p) => p.reference);
+  const allOnPage = pageSelectable.length > 0 && pageSelectable.every((r) => selected?.has(r));
   const navigate = useNavigate();
   const rangeStart = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const rangeEnd = (page - 1) * pageSize + payments.length;
@@ -82,6 +80,17 @@ export function PaymentsTable({
         <table className="w-full text-left text-xs">
           <thead className="bg-slate-50/70 border-b border-slate-200/70 text-slate-500 font-semibold">
             <tr>
+              {selectable && (
+                <th className="py-3 pl-3 w-8">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all unpaid payments on this page"
+                    checked={allOnPage}
+                    disabled={pageSelectable.length === 0}
+                    onChange={(e) => onToggleAll?.(pageSelectable, e.target.checked)}
+                  />
+                </th>
+              )}
               <th className="py-3 px-3 w-8 text-center">#</th>
               <th className="py-3 px-3 whitespace-nowrap">Reference</th>
               <th className="py-3 px-3 whitespace-nowrap">Date</th>
@@ -96,7 +105,7 @@ export function PaymentsTable({
           <tbody className="divide-y divide-slate-100 text-slate-700">
             {payments.length === 0 && (
               <tr>
-                <td colSpan={9} className="py-12 text-center text-slate-500 text-sm">
+                <td colSpan={selectable ? 10 : 9} className="py-12 text-center text-slate-500 text-sm">
                   {total === 0 ? 'No payments yet.' : 'No payments match your filters.'}
                 </td>
               </tr>
@@ -116,6 +125,18 @@ export function PaymentsTable({
                     isSelected ? 'bg-blue-50/50' : 'hover:bg-slate-50/70',
                   )}
                 >
+                  {selectable && (
+                    <td className="py-3 pl-3" onClick={(e) => e.stopPropagation()}>
+                      {isResolvable(p) && (
+                        <input
+                          type="checkbox"
+                          aria-label={`Select payment ${p.reference}`}
+                          checked={selected!.has(p.reference)}
+                          onChange={() => onToggle!(p.reference)}
+                        />
+                      )}
+                    </td>
+                  )}
                   <td className="py-3 px-3 text-center text-slate-500 font-medium">
                     {rowNumber}
                   </td>
@@ -173,7 +194,7 @@ export function PaymentsTable({
                     {p.walletCreditedAt ? (
                       <span className="text-emerald-700 font-semibold">Yes</span>
                     ) : (
-                      <span className="text-slate-300">—</span>
+                      <span className="text-slate-500">—</span>
                     )}
                   </td>
                 </tr>
