@@ -38,6 +38,10 @@
       "types": "./src/lib/contentRules.ts",
       "default": "./src/lib/contentRules.ts"
     },
+    "./business": {
+      "types": "./src/lib/business.ts",
+      "default": "./src/lib/business.ts"
+    },
     "./sms-tiers": {
       "types": "./src/lib/smsTiers.ts",
       "default": "./src/lib/smsTiers.ts"

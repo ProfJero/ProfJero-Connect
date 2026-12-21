@@ -460,6 +460,38 @@ test.describe('customer app', () => {
     await expect(page.getByText('Link Users Ltd').first()).toBeVisible();
   });
 
+  test('terms and privacy are readable without JavaScript and show the registration number once set', async ({ browser, page }) => {
+    const noJs = await browser.newContext({ javaScriptEnabled: false });
+    const raw = await noJs.newPage();
+    for (const [path, title] of [['/terms', 'Terms of Service'], ['/privacy', 'Privacy Policy']] as const) {
+      await raw.goto(`${CUSTOMER_URL}${path}`);
+      await expect(raw.getByRole('heading', { level: 1 })).toHaveText(title);
+      await expect(raw.getByText(/Last updated:/)).toBeVisible();
+      await expect(raw.getByText('Cape Coast, Ghana').first()).toBeVisible();
+    }
+    await raw.goto(`${CUSTOMER_URL}/terms`);
+    await expect(raw.getByText('A service charge applies to payments.')).toBeVisible();
+    await expect(raw.locator('[data-biz-reg]').first()).toBeHidden();
+    await noJs.close();
+
+    const cur = (await adminApi('GET', '/admin/settings')).settings.general;
+    await adminApi('PUT', '/admin/settings/general', { ...cur, registrationNumber: 'CS000111222' });
+    try {
+      await page.goto(`${CUSTOMER_URL}/privacy`);
+      await expect(page.getByText('Business registration number: CS000111222').first()).toBeVisible();
+      await page.goto(`${CUSTOMER_URL}/data`);
+      const footer = page.getByRole('contentinfo').last();
+      await expect(footer).toContainText('Reg. no. CS000111222');
+      await expect(footer.getByRole('link', { name: 'Terms' })).toHaveAttribute('href', '/terms');
+      await expect(page.getByRole('link', { name: 'Terms', exact: false }).first()).toBeVisible();
+      await page.goto(`${CUSTOMER_URL}/signup`);
+      await expect(page.locator('a[href="/terms"]').first()).toBeVisible();
+      await expect(page.locator('a[href="/privacy"]').first()).toBeVisible();
+    } finally {
+      await adminApi('PUT', '/admin/settings/general', { ...cur, registrationNumber: null });
+    }
+  });
+
   test('finishing setup can be abandoned: sign out from the setup page', async ({ page }) => {
     // Signing in by link with an email that has no account yet lands on "Finish setting up".
     const email = `newbie${Date.now().toString(36)}@example.com`;

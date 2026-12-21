@@ -296,6 +296,12 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
               <p className="mt-2 text-[10px] text-center text-slate-500 dark:text-slate-400 inline-flex w-full items-center justify-center gap-1">
                 <ShieldCheck className="w-3 h-3" strokeWidth={2} /> Secure payment window opens right here.
               </p>
+              <p className="mt-1 text-[10px] text-center text-slate-500 dark:text-slate-400">
+                By paying you agree to our{' '}
+                <a href="/terms#data" target="_blank" rel="noopener" className="font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Terms</a>{' '}
+                and{' '}
+                <a href="/privacy" target="_blank" rel="noopener" className="font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Privacy Policy</a>.
+              </p>
             </div>
 
             <ul className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 space-y-3">

@@ -4,6 +4,9 @@ Allow: /$
 Allow: /signup
 Allow: /login
 Allow: /developers
+Allow: /data$
+Allow: /terms
+Allow: /privacy
 Disallow: /
 
 Sitemap: https://profjeroconnect.pages.dev/sitemap.xml

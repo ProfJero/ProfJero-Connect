@@ -1,6 +1,7 @@
 import react from '@vitejs/plugin-react'
 import { readFileSync } from 'node:fs'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { LEGAL_KINDS, renderLegalPage } from './legal/legalPages.ts'
 
 /**
  * Social crawlers need absolute URLs in the share tags, so index.html uses
@@ -43,11 +44,42 @@ function appVersion(): { plugin: Plugin; version: string } {
   }
 }
 
+/**
+ * /terms and /privacy as real HTML files (readable without JavaScript and
+ * by search engines). Cloudflare Pages serves terms.html at /terms. The dev
+ * server answers the same paths so links work locally.
+ */
+function legalPages(mode: string): Plugin {
+  const env = loadEnv(mode, process.cwd(), '')
+  const opts = {
+    apiUrl: env.VITE_API_URL ?? '',
+    siteUrl: (env.VITE_SITE_URL || 'https://profjeroconnect.pages.dev').replace(/\/+$/, ''),
+  }
+  return {
+    name: 'legal-pages',
+    generateBundle() {
+      if (this.meta.watchMode) return
+      for (const kind of LEGAL_KINDS) {
+        this.emitFile({ type: 'asset', fileName: `${kind}.html`, source: renderLegalPage(kind, opts) })
+      }
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const path = (req.url ?? '').split('?')[0].replace(/\.html$/, '').replace(/\/+$/, '')
+        const kind = LEGAL_KINDS.find((k: string) => path === `/${k}`)
+        if (!kind) return next()
+        res.setHeader('Content-Type', 'text/html; charset=utf-8')
+        res.end(renderLegalPage(kind, opts))
+      })
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const v = appVersion()
   return {
-  plugins: [react(), siteUrl(mode), v.plugin],
+  plugins: [react(), siteUrl(mode), v.plugin, legalPages(mode)],
   define: { __APP_VERSION__: JSON.stringify(mode === 'development' ? 'dev' : v.version) },
   // Discover every page's dependencies at start-up, so the dev server
   // doesn't reload the page the first time a new screen is opened.

@@ -139,7 +139,10 @@ export function CompleteSetupPage() {
               className="mt-0.5 rounded border-slate-300 dark:border-slate-600"
             />
             <span>
-              I agree to the Terms of Service and Privacy Policy.
+              I agree to the{' '}
+              <a href="/terms" target="_blank" rel="noopener" className="font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Terms of Service</a>{' '}
+              and{' '}
+              <a href="/privacy" target="_blank" rel="noopener" className="font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Privacy Policy</a>.
             </span>
           </label>
 

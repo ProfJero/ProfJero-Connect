@@ -1,3 +1,4 @@
+import { SiteFooter } from '../ui/SiteFooter';
 import { Link, NavLink, Outlet } from 'react-router-dom';
 import { LayoutDashboard, LogIn, Moon, Search, Sun, Wifi } from 'lucide-react';
 import { BrandMark } from '../brand/BrandMark';
@@ -62,6 +63,7 @@ export function GuestLayout() {
         <Link to="/signup" className="font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Create a free account</Link>
         {' '}for bulk SMS, saved contacts and order history.
       </footer>
+      <SiteFooter />
     </div>
   );
 }
