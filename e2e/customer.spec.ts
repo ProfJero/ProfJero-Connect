@@ -471,14 +471,26 @@ test.describe('customer app', () => {
     }
     await raw.goto(`${CUSTOMER_URL}/terms`);
     await expect(raw.getByText('A service charge applies to payments.')).toBeVisible();
-    await expect(raw.locator('[data-biz-reg]').first()).toBeHidden();
+    await expect(raw.getByText(/If your account is closed, unused units are not refunded/)).toBeVisible();
+    for (const path of ['/terms', '/privacy']) {
+      await raw.goto(`${CUSTOMER_URL}${path}`);
+      const text = await raw.locator('body').innerText();
+      expect(text, 'no registration wording until it is set').not.toContain('registration number:');
+      expect(text.match(/(?<!\.)\.\s*\.(?!\.)/g), `no double full stops on ${path}`).toBeNull();
+    }
     await noJs.close();
 
     const cur = (await adminApi('GET', '/admin/settings')).settings.general;
-    await adminApi('PUT', '/admin/settings/general', { ...cur, registrationNumber: 'CS000111222' });
+    await adminApi('PUT', '/admin/settings/general', { ...cur, registrationNumber: 'CS000111222', address: 'Cape Coast, Ghana.' });
     try {
       await page.goto(`${CUSTOMER_URL}/privacy`);
       await expect(page.getByText('Business registration number: CS000111222').first()).toBeVisible();
+      for (const path of ['/terms', '/privacy']) {
+        await page.goto(`${CUSTOMER_URL}${path}`);
+        await expect(page.getByText(/Reg\. no\. CS000111222/)).toBeVisible();
+        const text = await page.locator('body').innerText();
+        expect(text.match(/(?<!\.)\.\s*\.(?!\.)/g), `no double full stops on ${path} with details filled in`).toBeNull();
+      }
       await page.goto(`${CUSTOMER_URL}/data`);
       const footer = page.getByRole('contentinfo').last();
       await expect(footer).toContainText('Reg. no. CS000111222');
@@ -488,7 +500,7 @@ test.describe('customer app', () => {
       await expect(page.locator('a[href="/terms"]').first()).toBeVisible();
       await expect(page.locator('a[href="/privacy"]').first()).toBeVisible();
     } finally {
-      await adminApi('PUT', '/admin/settings/general', { ...cur, registrationNumber: null });
+      await adminApi('PUT', '/admin/settings/general', { ...cur, registrationNumber: null, address: cur.address ?? null });
     }
   });
 

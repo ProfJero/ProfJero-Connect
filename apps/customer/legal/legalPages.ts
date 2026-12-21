@@ -27,14 +27,22 @@ const biz = (key: 'legalName' | 'tradingName' | 'address' | 'phone' | 'email', f
 const who = `${biz('legalName', B.legalName)} (trading as ${biz('tradingName', B.tradingName)})`;
 const email = `<a data-biz-mail href="mailto:${B.email}">${biz('email', B.email)}</a>`;
 const phone = `<a data-biz-tel href="tel:${B.phone}">${biz('phone', B.phone)}</a>`;
-const regLine = `<span data-biz-reg hidden> Business registration number: <span data-biz="registrationNumber"></span>.</span>`;
+/**
+ * The registration number is left out of the HTML entirely until it is set
+ * (an empty placeholder), so no stray words or punctuation show in readers,
+ * translators or proxy browsers that ignore `hidden`. The script fills it
+ * in the style each spot needs.
+ */
+const regLine = `<span data-biz-reg="sentence"></span>`;
+const regAddressLine = `<span data-biz-reg="line"></span>`;
+const regShort = `<span data-biz-reg="short"></span>`;
 
 function contactBlock(): string {
   return `<address>
     <strong>${who}</strong><br />
     ${biz('address', B.address)}<br />
     Phone: ${phone}<br />
-    Email: ${email}${regLine.replace(' Business', '<br />Business')}
+    Email: ${email}${regAddressLine}
   </address>`;
 }
 
@@ -73,6 +81,7 @@ const TERMS: Section[] = [
       <li>Units are prepaid and <strong>do not expire</strong>.</li>
       <li>Units are charged when a message is accepted for delivery. Units for messages the network or our provider refuses are returned to your wallet automatically.</li>
       <li>Units cannot be exchanged for cash, transferred between accounts, or refunded, except where Ghanaian law requires a refund or we made an error (for example, charging you twice).</li>
+      <li>If your account is closed, unused units are not refunded, except where the law requires it or where we close your account without cause, in which case we refund the unused units you paid for (see <a href="#suspension">section 9</a>).</li>
       <li>Prices for packages and custom amounts are shown in the app before you pay and may change; a change never affects units you have already bought.</li>
     </ul>`,
   },
@@ -310,10 +319,16 @@ function liveScript(apiUrl: string): string {
   try{
     fetch(${JSON.stringify(apiUrl.replace(/\/+$/, '') + '/public/business')}).then(function(r){return r.ok?r.json():null}).then(function(d){
       var b=d&&d.business; if(!b) return;
-      document.querySelectorAll('[data-biz]').forEach(function(el){var v=b[el.getAttribute('data-biz')]; if(v) el.textContent=v;});
+      var clean=function(v){return String(v||'').trim().replace(/[.\s]+$/,'');};
+      document.querySelectorAll('[data-biz]').forEach(function(el){var v=clean(b[el.getAttribute('data-biz')]); if(v) el.textContent=v;});
       document.querySelectorAll('[data-biz-mail]').forEach(function(el){if(b.email) el.setAttribute('href','mailto:'+b.email);});
       document.querySelectorAll('[data-biz-tel]').forEach(function(el){if(b.phone) el.setAttribute('href','tel:'+b.phone.replace(/\\s+/g,''));});
-      if(b.registrationNumber) document.querySelectorAll('[data-biz-reg]').forEach(function(el){el.hidden=false;});
+      var reg=clean(b.registrationNumber);
+      if(reg) document.querySelectorAll('[data-biz-reg]').forEach(function(el){
+        var k=el.getAttribute('data-biz-reg');
+        if(k==='line'){el.appendChild(document.createElement('br'));el.appendChild(document.createTextNode('Business registration number: '+reg));}
+        else el.textContent=k==='short'?' · Reg. no. '+reg:' Business registration number: '+reg+'.';
+      });
     }).catch(function(){});
   }catch(e){}
 })();
@@ -384,7 +399,7 @@ export function renderLegalPage(kind: Kind, opts: { apiUrl: string; siteUrl: str
 </div>
 <footer class="site">
   <div class="bar">
-    <span>© ${new Date().getFullYear()} ${who}. ${biz('address', B.address)}.${regLine.replace(' Business registration number', ' Reg. no.')}</span>
+    <span>© ${new Date().getFullYear()} ${who} · ${biz('address', B.address)}${regShort}</span>
     <nav class="links" aria-label="Legal">
       <a href="/terms">Terms</a>
       <a href="/privacy">Privacy</a>
