@@ -15,6 +15,7 @@ import { usePlatformConfig, useWallet } from '../../lib/account';
 import { formatGhs } from '../../lib/format';
 import { cn } from '../../lib/utils';
 import type { CustomerPayment, PricingCatalog, PricingPackage } from '../../lib/types';
+import { buildSmsTiers, quoteSmsByAmount } from '@profjero/shared/sms-tiers';
 
 type Selection = { kind: 'package'; pkg: PricingPackage } | { kind: 'custom' };
 
@@ -33,7 +34,10 @@ export function AddFundsPage() {
     () => [...(sms?.packages ?? [])].sort((a, b) => a.displayOrder - b.displayOrder || a.priceGhs - b.priceGhs),
     [sms],
   );
-  const customAvailable = !!sms?.unitPriceGhs && sms.unitPriceGhs > 0;
+  // Same tier maths as the server (which re-prices every checkout).
+  // The public catalogue lists only packages on sale.
+  const tiers = useMemo(() => (sms ? buildSmsTiers(sms, sms.packages.map((p) => ({ ...p, active: true }))) : []), [sms]);
+  const customAvailable = tiers.length > 0;
 
   const [selection, setSelection] = useState<Selection | null>(null);
   const [customGhs, setCustomGhs] = useState('');
@@ -48,30 +52,24 @@ export function AddFundsPage() {
   const active: Selection | null = selection ?? (packages[0] ? { kind: 'package', pkg: packages[0] } : null);
 
   const custom = useMemo(() => {
-    const amount = parseFloat(customGhs);
-    if (!sms?.unitPriceGhs || !Number.isFinite(amount) || amount <= 0) return null;
-    const units = Math.floor(amount / sms.unitPriceGhs);
-    const price = Math.round(units * sms.unitPriceGhs * 100) / 100;
-    let problem: string | null = null;
-    if (units < 1) problem = 'Amount is too small for even one unit.';
-    else if (sms.minPurchaseUnits && units < sms.minPurchaseUnits)
-      problem = `Minimum purchase is ${sms.minPurchaseUnits.toLocaleString()} units (${formatGhs(sms.minPurchaseUnits * sms.unitPriceGhs)}).`;
-    else if (sms.maxPurchaseUnits && units > sms.maxPurchaseUnits)
-      problem = `Maximum purchase is ${sms.maxPurchaseUnits.toLocaleString()} units.`;
-    return { units, price, problem };
-  }, [customGhs, sms]);
+    if (!sms || customGhs.trim() === '') return null;
+    const q = quoteSmsByAmount(sms, tiers, Number(customGhs));
+    return q.ok
+      ? { units: q.units, price: q.amountGhs, rate: q.tier.rateGhs, tierLabel: q.tier.label, problem: null }
+      : { units: 0, price: 0, rate: 0, tierLabel: '', problem: q.error };
+  }, [customGhs, sms, tiers]);
 
   const summary =
     active?.kind === 'package'
       ? { name: active.pkg.name, units: active.pkg.units, price: active.pkg.priceGhs }
       : custom && !custom.problem
-        ? { name: 'Custom amount', units: custom.units, price: custom.price }
+        ? { name: `Custom amount (${custom.tierLabel})`, units: custom.units, price: custom.price }
         : null;
 
   const navigate = useNavigate();
   const handleContinue = async () => {
     if (!summary || !active) return;
-    const intent = JSON.stringify([active.kind === 'package' ? active.pkg.id : summary.units, method]);
+    const intent = JSON.stringify([active.kind === 'package' ? active.pkg.id : summary.price, method]);
     if (keyRef.current?.intent !== intent) {
       keyRef.current = { intent, key: newIdempotencyKey('topup') };
     }
@@ -82,7 +80,7 @@ export function AddFundsPage() {
         '/customer/payments',
         active.kind === 'package'
           ? { packageId: active.pkg.id, method }
-          : { units: summary.units, method },
+          : { amountGhs: summary.price, method },
         { idempotencyKey: keyRef.current.key },
       );
       const outcome = await openCheckout(res.accessCode, res.checkoutUrl);
@@ -184,14 +182,14 @@ export function AddFundsPage() {
                       <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Custom</div>
                       <div className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-1">Enter an amount</div>
                       <div className="text-[10px] text-slate-500 dark:text-slate-500 mt-1">
-                        GH₵{sms!.unitPriceGhs!.toFixed(4)} / unit
+                        From GH₵{tiers[tiers.length - 1].rateGhs.toFixed(4)} / unit
                       </div>
                     </button>
                   )}
                 </div>
               )}
 
-              {active?.kind === 'custom' && sms?.unitPriceGhs && (
+              {active?.kind === 'custom' && sms && customAvailable && (
                 <div className="mt-4">
                   <label htmlFor="custom-amount" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Amount (GH₵)
@@ -200,19 +198,42 @@ export function AddFundsPage() {
                     id="custom-amount"
                     type="number"
                     inputMode="decimal"
-                    min={0}
+                    min={sms.minCustomAmountGhs}
+                    {...(sms.maxCustomAmountGhs !== null ? { max: sms.maxCustomAmountGhs } : {})}
                     step="0.01"
                     value={customGhs}
                     onChange={(e) => setCustomGhs(e.target.value)}
                     placeholder="e.g. 30"
+                    aria-describedby="custom-quote custom-tiers"
                     className={cn(inputClass, 'text-sm py-2.5 max-w-xs')}
                   />
-                  {custom && (
-                    <p className={cn('text-[11px] mt-1.5', custom.problem ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400')}>
-                      {custom.problem ??
-                        `You'll get ${custom.units.toLocaleString()} units for ${formatGhs(custom.price)}.`}
-                    </p>
-                  )}
+                  <p
+                    id="custom-quote"
+                    aria-live="polite"
+                    className={cn('text-[11px] mt-1.5', custom?.problem ? 'text-rose-600 dark:text-rose-400' : 'text-slate-600 dark:text-slate-300')}
+                  >
+                    {!custom
+                      ? `Minimum ${formatGhs(sms.minCustomAmountGhs)}. Larger amounts get a lower rate.`
+                      : custom.problem ?? (
+                          <>
+                            You'll get <strong>{custom.units.toLocaleString()} units</strong> for {formatGhs(custom.price)} ·
+                            GH₵{custom.rate.toFixed(4)}/unit · {custom.tierLabel}
+                          </>
+                        )}
+                  </p>
+                  <details id="custom-tiers" className="mt-2 text-[11px] text-slate-600 dark:text-slate-400">
+                    <summary className="cursor-pointer font-semibold text-[#1764e0] dark:text-blue-400">How custom amounts are priced</summary>
+                    <ul className="mt-1.5 space-y-0.5">
+                      {tiers.map((t, i) => (
+                        <li key={t.minAmountPesewas}>
+                          {i + 1 < tiers.length
+                            ? `${formatGhs(t.minAmountGhs)} – ${formatGhs(tiers[i + 1].minAmountGhs - 0.01)}`
+                            : `${formatGhs(t.minAmountGhs)} and above`}
+                          : GH₵{t.rateGhs.toFixed(4)}/unit ({t.label})
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
                 </div>
               )}
             </section>

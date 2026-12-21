@@ -273,8 +273,9 @@ export function DevelopersPage() {
             <Endpoint id="create-payment" method="POST" path="/v1/payments" summary="Start a top-up and send the payer to checkoutUrl (mobile money or card). Units are added automatically when payment completes.">
               <Params
                 rows={[
-                  ['packageId', 'string', 'A package from GET /v1/pricing — or use units.'],
-                  ['units', 'integer', 'Custom amount, priced at the current unit price.'],
+                  ['packageId', 'string', 'A package from GET /v1/pricing. Send exactly one of packageId, amountGhs or units.'],
+                  ['amountGhs', 'number', 'Custom amount (min GH₵1, 2 decimals). Units = amount ÷ tier rate, rounded down.'],
+                  ['units', 'integer', 'Units wanted. Charged the lowest tiered amount that buys at least this many.'],
                   ['email', 'string', 'Receipt email. Defaults to your account contact email.'],
                   ['callbackUrl', 'https URL', 'Where the payer returns after checkout (optional).'],
                   ['method', '"mobile_money" | "card"', 'Optional: preselect a method.'],
@@ -312,7 +313,7 @@ export function DevelopersPage() {
           </Section>
 
           <Section id="public" title="Public endpoints (no key)">
-            <Endpoint method="GET" path="/v1/pricing" summary="Current unit price and packages — for showing prices on your own site." />
+            <Endpoint method="GET" path="/v1/pricing" summary="Packages and custom-amount tiers (effectiveTiers) — for showing prices on your own site." />
             <Endpoint method="GET" path="/v1/platform" summary="Platform name and support contacts." />
           </Section>
 

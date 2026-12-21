@@ -24,6 +24,35 @@ test.describe('customer app', () => {
     expect(wrongTitles, 'each page needs exactly one <h1> page title').toEqual([]);
   });
 
+  test('custom amount shows live units, rate and tier; the server charges the same', async ({ page }) => {
+    await customerSignup(page, 'Tier Shop');
+    await page.goto(`${CUSTOMER_URL}/wallet/add-funds`);
+    await page.getByRole('button', { name: /Enter an amount/ }).click();
+    const amount = page.getByLabel('Amount (GH₵)');
+    const quote = page.locator('#custom-quote');
+    await amount.fill('0.5');
+    await expect(quote).toContainText('minimum custom amount is GH₵1.00');
+    await amount.fill('5');
+    await expect(quote).toContainText('83 units');
+    await expect(quote).toContainText('0.0600/unit · Small top-up');
+    await amount.fill('15');
+    await expect(quote).toContainText('300 units');
+    await expect(quote).toContainText('Medium top-up');
+    await amount.fill('150');
+    await expect(quote).toContainText('4,125 units');
+    await expect(quote).toContainText('0.0364/unit · Growth rate');
+    await page.getByText('How custom amounts are priced').click();
+    await expect(page.getByText(/GH₵200\.00 and above/)).toBeVisible();
+    const [checkout] = await Promise.all([
+      page.waitForRequest((r) => r.url().includes('checkout.example')),
+      page.getByRole('button', { name: 'Pay GH₵150.00' }).click(),
+    ]);
+    const reference = checkout.url().split('/').pop()!;
+    const p = (await adminApi('GET', `/admin/payments/${reference}`)) as { payment: { units: number; amountPesewas: number } };
+    expect(p.payment.units).toBe(4125);
+    expect(p.payment.amountPesewas).toBe(15000);
+  });
+
   test('full journey: top up, get a Sender ID approved, send, see it in history', async ({ page }) => {
     await customerSignup(page, 'Journey Bakery');
 

@@ -17,6 +17,7 @@ import { importPKCS8, SignJWT } from 'jose';
 import worker from '../src/index';
 import { approveSenderIdValue } from '../src/services/senderIds';
 import { listProjects } from '../src/repositories/projects';
+import { resetMemoryLimits } from '../src/lib/rateLimit';
 import type { Env } from '../src/types/env';
 import { createFakeCloud } from './fakeCloud';
 
@@ -200,15 +201,31 @@ await step('package checkout is idempotent on Idempotency-Key', async () => {
   reference = a.body.payment.reference;
 });
 
-await step('custom amount respects min purchase and rejects missing key', async () => {
-  const low = await call('POST', '/customer/payments', { token, headers: { 'Idempotency-Key': 'topup-key-0002' }, body: { units: 10 } });
+await step('custom amount: tiered rates, minimum GH₵1, priced on the server; key required', async () => {
+  const low = await call('POST', '/customer/payments', { token, headers: { 'Idempotency-Key': 'topup-key-0002' }, body: { amountGhs: 0.5 } });
   assert.equal(low.status, 400);
-  assert.match(low.body.error.message, /minimum purchase/i);
-  const ok = await call('POST', '/customer/payments', { token, headers: { 'Idempotency-Key': 'topup-key-0003' }, body: { units: 200 } });
-  assert.equal(ok.status, 201);
-  assert.equal(ok.body.payment.amountGhs, 10);
+  assert.match(low.body.error.message, /minimum custom amount is GH₵1\.00/i);
+  const both = await call('POST', '/customer/payments', { token, headers: { 'Idempotency-Key': 'topup-key-0002b' }, body: { amountGhs: 5, units: 100 } });
+  assert.equal(both.status, 400);
+  const cents = await call('POST', '/customer/payments', { token, headers: { 'Idempotency-Key': 'topup-key-0002c' }, body: { amountGhs: 5.555 } });
+  assert.equal(cents.status, 400);
+  // Below GH₵10 → 0.06; GH₵10–19.99 → 0.05; GH₵20+ → package rate (Starter 0.04 here).
+  const cases: Array<[number, number]> = [[5, 83], [9.99, 166], [10, 200], [19.99, 399], [20, 500], [150, 3750]];
+  for (const [i, [amount, units]] of cases.entries()) {
+    const r = await call('POST', '/customer/payments', { token, headers: { 'Idempotency-Key': `topup-tier-${i}-xxxx` }, body: { amountGhs: amount } });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.payment.amountGhs, amount);
+    assert.equal(r.body.payment.units, units, `GH₵${amount}`);
+  }
+  // Units requested: the cheapest amount that buys them.
+  const byUnits = await call('POST', '/customer/payments', { token, headers: { 'Idempotency-Key': 'topup-key-0003' }, body: { units: 200 } });
+  assert.equal(byUnits.status, 201);
+  assert.equal(byUnits.body.payment.amountGhs, 10);
   const noKey = await call('POST', '/customer/payments', { token, body: { units: 200 } });
   assert.equal(noKey.status, 400);
+  // Fresh checkout rate-limit window for the steps after this one.
+  resetMemoryLimits();
+  for (const r of cloud.list('rateLimits')) cloud.docs.delete(`rateLimits/${r.id}`);
 });
 
 await step('verify leaves an unfinished checkout pending', async () => {

@@ -23,7 +23,12 @@ export interface PricingService {
   minPurchaseUnits: number | null;
   maxPurchaseUnits: number | null;
   active: boolean;
+  customTiers: Array<{ minAmountGhs: number; rateGhs: number; label: string }>;
+  usePackageRates: boolean;
+  minCustomAmountGhs: number;
+  maxCustomAmountGhs: number | null;
   packages: PricingPackage[];
+  effectiveTiers?: Array<{ label: string; minAmountGhs: number; rateGhs: number; packageId: string | null }>;
 }
 
 export interface PricingCatalog {

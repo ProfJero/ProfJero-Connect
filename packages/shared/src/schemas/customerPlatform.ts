@@ -19,11 +19,13 @@ export const CustomerInitiatePaymentRequestSchema = z
   .object({
     packageId: z.string().min(1).optional(),
     units: z.number().int().positive().max(10_000_000).optional(),
+    /** Custom amount in GHS; units are worked out on the server from the tiers. */
+    amountGhs: z.number().positive().max(10_000_000).optional(),
     /** Pre-selects the checkout channel. Omit to offer every channel. */
     method: z.enum(['mobile_money', 'card']).optional(),
   })
-  .refine((d) => (d.packageId ? 1 : 0) + (d.units !== undefined ? 1 : 0) === 1, {
-    message: 'Provide either packageId or units (not both).',
+  .refine((d) => (d.packageId ? 1 : 0) + (d.units !== undefined ? 1 : 0) + (d.amountGhs !== undefined ? 1 : 0) === 1, {
+    message: 'Provide exactly one of packageId, amountGhs or units.',
   });
 export type CustomerInitiatePaymentRequest = z.infer<
   typeof CustomerInitiatePaymentRequestSchema

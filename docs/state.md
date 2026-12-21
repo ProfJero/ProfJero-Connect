@@ -1417,3 +1417,19 @@ SMTP messages (`lib/smtp.ts`): quoted-printable parts, From
 `"ProfJero Connect" <GMAIL_USER>`, RFC 5322 Date, unique Message-ID,
 `Auto-Submitted: auto-generated`. Operator alerts go one email per admin
 ("Admin alert: …"), linking to `ADMIN_APP_URL` (wrangler var).
+
+**Task 2 — tiered custom amounts.** `packages/shared/src/lib/smsTiers.ts`
+is the only pricing maths (API, customer top-up, admin calculator, later
+the public pricing page). `pricingSettings/sms` gains `customTiers`
+(default: from GH₵0 → 0.06 "Small top-up", from GH₵10 → 0.05 "Medium
+top-up"), `usePackageRates` (default true: from each active package's
+price, its rate), `minCustomAmountGhs` (1) and `maxCustomAmountGhs`
+(50,000); missing fields read as these defaults. The tier for an amount
+is the highest starting amount ≤ it; units = floor(amount / rate), done
+with integer fractions so package rates are exact. `POST
+/customer/payments` and `POST /v1/payments` take exactly one of
+`packageId`, `amountGhs` or `units` (units → cheapest amount that buys at
+least that many); the price is always computed by
+`services/topups.ts priceCustomTopup`. `GET /v1/pricing` adds
+`effectiveTiers` for SMS. `unitPriceGhs` / `min|maxPurchaseUnits` are
+legacy (no longer used for checkout).

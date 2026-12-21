@@ -477,6 +477,38 @@ await step('payments: http callback URLs, unknown packages and other tenants are
   if (otherRef) assert.equal((await call('GET', `/v1/payments/${otherRef}`, { token: secretKey })).status, 404);
 });
 
+await step('POST /v1/payments prices custom top-ups on the server from units or an amount', async () => {
+  const byUnits = await call('POST', '/v1/payments', { token: secretKey, headers: { 'Idempotency-Key': ikey('pay') }, body: { units: 2000, email: 'a@b.co', amountPesewas: 1, priceGhs: 0.01 } });
+  assert.equal(byUnits.status, 201, JSON.stringify(byUnits.body));
+  assert.equal(byUnits.body.payment.amountGhs, 80); // 2000 × Starter 0.04
+  assert.equal(byUnits.body.payment.units, 2000);
+  const byAmount = await call('POST', '/v1/payments', { token: secretKey, headers: { 'Idempotency-Key': ikey('pay') }, body: { amountGhs: 9.5, email: 'a@b.co' } });
+  assert.equal(byAmount.status, 201, JSON.stringify(byAmount.body));
+  assert.equal(byAmount.body.payment.units, 158); // floor(9.50 / 0.06)
+  const tooSmall = await call('POST', '/v1/payments', { token: secretKey, headers: { 'Idempotency-Key': ikey('pay') }, body: { amountGhs: 0.99, email: 'a@b.co' } });
+  assert.equal(tooSmall.status, 400);
+  const pricing = await call('GET', '/v1/pricing');
+  const sms = pricing.body.services.find((x: { service: string }) => x.service === 'sms');
+  assert.deepEqual(sms.effectiveTiers.map((t: { minAmountGhs: number; rateGhs: number }) => [t.minAmountGhs, t.rateGhs]), [[0, 0.06], [10, 0.05], [20, 0.04]]);
+  assert.equal(sms.minCustomAmountGhs, 1);
+});
+
+await step('admin edits custom tiers; invalid tiers are refused; checkouts follow the new tiers', async () => {
+  const root = await h.token('root', 'root@ops.example');
+  const bad = await call('PUT', '/admin/pricing/sms', { token: root, body: { customTiers: [{ minAmountGhs: 0, rateGhs: 0.06, label: 'A' }, { minAmountGhs: 0, rateGhs: 0.05, label: 'B' }] } });
+  assert.equal(bad.status, 400);
+  assert.equal((await call('PUT', '/admin/pricing/sms', { token: root, body: { customTiers: [{ minAmountGhs: 0, rateGhs: 0, label: 'Free' }] } })).status, 400);
+  const ok = await call('PUT', '/admin/pricing/sms', { token: root, body: { customTiers: [{ minAmountGhs: 0, rateGhs: 0.055, label: 'Flat' }], usePackageRates: false, minCustomAmountGhs: 2, maxCustomAmountGhs: 100 } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  const r = await call('POST', '/v1/payments', { token: secretKey, headers: { 'Idempotency-Key': ikey('pay') }, body: { amountGhs: 50, email: 'a@b.co' } });
+  assert.equal(r.body.payment.units, 909); // floor(50 / 0.055), package rates off
+  assert.equal((await call('POST', '/v1/payments', { token: secretKey, headers: { 'Idempotency-Key': ikey('pay') }, body: { amountGhs: 101, email: 'a@b.co' } })).status, 400);
+  assert.equal((await call('POST', '/v1/payments', { token: secretKey, headers: { 'Idempotency-Key': ikey('pay') }, body: { amountGhs: 1.5, email: 'a@b.co' } })).status, 400);
+  // Back to the defaults for later steps.
+  await call('PUT', '/admin/pricing/sms', { token: root, body: { customTiers: [{ minAmountGhs: 0, rateGhs: 0.06, label: 'Small top-up' }, { minAmountGhs: 10, rateGhs: 0.05, label: 'Medium top-up' }], usePackageRates: true, minCustomAmountGhs: 1, maxCustomAmountGhs: 50000 } });
+  h.reset();
+});
+
 await step('publishable keys can’t create payments or schedules', async () => {
   const pub = cloud.list('apiKeys').find((k) => k.data.projectId === kojo.pid);
   void pub;

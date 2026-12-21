@@ -37,6 +37,10 @@
     "./content-rules": {
       "types": "./src/lib/contentRules.ts",
       "default": "./src/lib/contentRules.ts"
+    },
+    "./sms-tiers": {
+      "types": "./src/lib/smsTiers.ts",
+      "default": "./src/lib/smsTiers.ts"
     }
   },
   "scripts": {
