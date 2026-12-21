@@ -13,7 +13,7 @@ import { dispatchDueCampaigns, nextDailyRun, zonedParts } from '../src/services/
 import { parseDateOfBirth } from '../src/services/contacts';
 import { jobErrorSummary } from '../src/services/cron';
 import { MissingIndexError } from '../src/lib/firestore';
-import { renderTemplate, contactVariables, extractVariables } from '@profjero/shared';
+import { renderTemplate, contactVariables, extractVariables, matchContentRules, DEFAULT_CONTENT_RULES } from '@profjero/shared';
 import type { Env } from '../src/types/env';
 import {
   PAYSTACK_SECRET,
@@ -772,7 +772,7 @@ await step('a clean request is approved at once; our provider verification start
 
   // First delivery receipt → verified (and the batch flag clears).
   const rec = cloud.list('smsRecords').find((x) => x.data.batchId === sent.body.batch.id)!;
-  assert.equal((await call('POST', `/webhooks/arkesel?sms_id=${rec.data.providerMessageId}&status=DELIVERED`)).status, 200);
+  assert.equal((await call('GET', `/webhooks/arkesel/r/whsec-test?sms_id=${rec.data.providerMessageId}&status=DELIVERED`)).status, 200);
   list = await call('GET', '/customer/sender-ids', { token: kofi });
   assert.equal(list.body.senderIds[0].providerStatus, 'verified');
   assert.ok(list.body.senderIds[0].providerVerifiedAt);
@@ -852,9 +852,9 @@ await step('a message blocked by the content filter says why (likely words) and 
   const b = await call('GET', `/customer/sms/batches/${sent.body.batch.id}`, { token: kojo.token });
   assert.equal(b.body.batch.failedCount, 1);
   const err = b.body.records[0].error as string;
-  assert.match(err, /content filter/);
-  assert.match(err, /"refund"/);
-  assert.ok(!/provider:|arkesel|prohibited content/i.test(err), err);
+  assert.match(err, /^Refused by SMS provider — its content filter/);
+  assert.match(err, /ProfJero's own content rules allowed this message/);
+  assert.ok(!/arkesel/i.test(err), err);
   assert.equal(Number(walletOf(kojo.pid).availableUnits), before, 'nothing charged');
   // Admins still see the provider's own words.
   const rec = cloud.list('smsRecords').find((x) => x.data.batchId === sent.body.batch.id)!;
@@ -862,6 +862,67 @@ await step('a message blocked by the content filter says why (likely words) and 
   // Not mistaken for a Sender ID problem.
   const a = cloud.get(`senderIdAssignments/${kojo.pid}__KOJOSTORE`)!;
   assert.notEqual(a.providerStatus, 'rejected');
+});
+
+await step('ProfJero content rules: ordinary business wording (the owner\'s example) passes; risky wording is blocked or flagged', async () => {
+  const EXAMPLE = 'Dear customer, we sincerely apologise for the inconvenience caused by the refund of your data bundle order. Our services are now fully operational, with fast delivery. Kindly place your order again at https://profjeroconnect.pages.dev/data Thank you for your patience and for choosing ProfJero Connect.';
+  assert.deepEqual(matchContentRules(EXAMPLE, DEFAULT_CONTENT_RULES), [], 'no default rule matches the example');
+  cloud.provider.mode = 'ok';
+  cloud.provider.delayMs = 0;
+  // The fake provider refuses "refund" like the real API does, so send the
+  // example through the mock provider: this checks OUR rules only.
+  const ok = await call('POST', '/customer/sms/send', { token: kojo.token, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'KOJOSTORE', message: EXAMPLE, recipients: ['0241112291'] } });
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+
+  // A phishing message is refused up front, naming the rule; no units move.
+  const before = Number(walletOf(kojo.pid).availableUnits);
+  const bad = await call('POST', '/customer/sms/send', { token: kojo.token, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'KOJOSTORE', message: 'Your account will be suspended. Send your MoMo PIN to 0240000000 now.', recipients: ['0241112292'] } });
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error.message, /^Blocked by ProfJero content rules: Asks for a PIN, password or code \(matched "(your momo pin|account will be suspended)"\)/);
+  assert.equal(Number(walletOf(kojo.pid).availableUnits), before);
+  // Also through the public API and for campaigns.
+  const api = await call('POST', '/v1/sms/send', { token: secretKey, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'KOJOSTORE', message: 'Congratulations, you have won GHS 5,000! Claim your prize today.', recipients: ['0241112293'] } });
+  assert.equal(api.status, 400, JSON.stringify(api.body));
+  assert.match(api.body.error.message, /Blocked by ProfJero content rules: Prize, lottery/);
+  const camp = await call('POST', '/customer/campaigns', { token: kojo.token, body: { name: 'Bad', kind: 'once', senderId: 'KOJOSTORE', message: 'This is MTN MoMo team, your account has been blocked.', recipients: ['0241112294'], scheduledAt: new Date(Date.now() + 3600_000).toISOString() } });
+  assert.equal(camp.status, 400);
+
+  // Warn-only rules don't block.
+  const warn = await call('POST', '/customer/sms/send', { token: kojo.token, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'KOJOSTORE', message: 'See our new menu: bit.ly/menu', recipients: ['0241112295'] } });
+  assert.equal(warn.status, 201);
+
+  // Customers get the enabled rules so the composer can warn as they type.
+  const cfg = await call('GET', '/customer/config', { token: kojo.token });
+  assert.ok(cfg.body.contentRules.some((r: { id: string }) => r.id === 'phishing'));
+
+  // Admins edit the rules: switch phishing to warn-only → the message goes through.
+  const cur = await call('GET', '/admin/settings', { token: rootTok });
+  const sms = cur.body.settings.sms;
+  const edited = sms.contentRules.map((r: { id: string }) => (r.id === 'phishing' ? { ...r, action: 'warn' } : r));
+  const put = await call('PUT', '/admin/settings/sms', { token: rootTok, body: { ...sms, contentRules: edited } });
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  const again = await call('POST', '/customer/sms/send', { token: kojo.token, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'KOJOSTORE', message: 'Your account will be suspended unless you renew.', recipients: ['0241112296'] } });
+  assert.equal(again.status, 201, JSON.stringify(again.body));
+  // A bad rule is refused by validation.
+  const invalid = await call('PUT', '/admin/settings/sms', { token: rootTok, body: { ...sms, contentRules: [{ id: 'x y', label: '', terms: [], action: 'block', enabled: true }] } });
+  assert.equal(invalid.status, 400);
+  await call('PUT', '/admin/settings/sms', { token: rootTok, body: { ...sms, contentRules: DEFAULT_CONTENT_RULES } });
+});
+
+await step('provider test: super admins only; the temporary diagnostics route is closed unless its token is set', async () => {
+  await h.seedAdmin('fin2', 'finance');
+  assert.equal((await call('POST', '/admin/sms/provider-test', { token: await h.token('fin2', 'fin2@ops.example'), body: { senderId: 'X', recipient: '0241', message: 'x' } })).status, 403);
+  const r = await call('POST', '/admin/sms/provider-test', { token: rootTok, body: { senderId: 'KOJOSTORE', recipient: '0531207256', message: 'Hello from the provider test.' }, env: { ARKESEL_API_KEY: 'k' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.provider.httpStatus, 200);
+  assert.equal(r.body.request.recipient, '233531207256');
+  assert.equal((await call('POST', '/webhooks/diag/provider-test', { headers: { 'X-Diag-Token': 'anything' }, body: { senderId: 'A', recipient: 'b', message: 'c' } })).status, 404);
+  const tok = 'd'.repeat(40);
+  assert.equal((await call('POST', '/webhooks/diag/provider-test', { headers: { 'X-Diag-Token': 'wrong' }, body: {}, env: { DIAG_TOKEN: tok } })).status, 404);
+  const ok = await call('POST', '/webhooks/diag/provider-test', { headers: { 'X-Diag-Token': tok }, body: { senderId: 'KOJOSTORE', recipient: '0531207256', message: 'Your refund is ready.' }, env: { DIAG_TOKEN: tok, ARKESEL_API_KEY: 'k' } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ok.body.provider.httpStatus, 422, 'fake provider refuses "refund"');
+  assert.equal(ok.body.profjeroRules, 'no ProfJero rule matched');
 });
 
 // The SMS provider's cost per unit, as set on Providers.

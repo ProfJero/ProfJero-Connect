@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import {
   applyDeliveryStatusByProviderId,
   mapArkeselStatus,
@@ -9,6 +9,7 @@ import {
 } from '../services/payments';
 import { verifyPaystackSignature } from '../providers/paystackClient';
 import { syncProviderRegistration } from '../services/senderIds';
+import { runProviderSendTest } from '../services/providerTest';
 import { getPaymentByReference } from '../repositories/payments';
 import { notifyProject } from '../services/notifications';
 import { timingSafeEqual } from '../services/apiKeys';
@@ -22,16 +23,33 @@ export const webhooksRouter = new Hono<{ Bindings: Env }>();
 // Arkesel — delivery status
 // =================================================================
 
-webhooksRouter.post('/arkesel', async (c) => {
-  // The provider doesn't sign callbacks; a shared token in the callback
-  // URL stops anyone else from marking messages delivered/failed (which
-  // would charge or refund units).
+/**
+ * Delivery receipts. The provider calls the callback URL we give it with
+ * GET (…?sms_id=…&status=…) — and replaces any query string of ours — so
+ * the shared secret travels in the PATH: /webhooks/arkesel/r/<secret>.
+ * A receipt without a valid secret is refused and logged: it could
+ * otherwise mark messages delivered or failed (charging or refunding units).
+ */
+webhooksRouter.on(['GET', 'POST'], '/arkesel/r/:token', async (c) => {
   const secret = c.env.ARKESEL_WEBHOOK_SECRET;
-  if (secret && !timingSafeEqual(c.req.query('token') ?? '', secret)) {
-    console.warn('[arkesel webhook] rejected: bad or missing token');
+  if (!secret || !timingSafeEqual(c.req.param('token') ?? '', secret)) {
+    console.warn(`[arkesel webhook] rejected ${c.req.method}: ${secret ? 'bad token' : 'ARKESEL_WEBHOOK_SECRET not set'}`);
     return c.json({ ok: false, reason: 'unauthorized' }, 401);
   }
+  return handleArkeselReceipt(c);
+});
 
+/** Older callback form: the secret as ?token=. Refused (and logged) without it. */
+webhooksRouter.on(['GET', 'POST'], '/arkesel', async (c) => {
+  const secret = c.env.ARKESEL_WEBHOOK_SECRET;
+  if (!secret || !timingSafeEqual(c.req.query('token') ?? '', secret)) {
+    console.warn(`[arkesel webhook] rejected ${c.req.method} without a valid token (sms_id=${c.req.query('sms_id') ? 'present' : 'absent'})`);
+    return c.json({ ok: false, reason: 'unauthorized' }, 401);
+  }
+  return handleArkeselReceipt(c);
+});
+
+async function handleArkeselReceipt(c: Context<{ Bindings: Env }>) {
   const smsId = c.req.query('sms_id');
   const rawStatus = c.req.query('status');
 
@@ -82,7 +100,7 @@ webhooksRouter.post('/arkesel', async (c) => {
     console.error('[arkesel webhook] handler error:', err);
     return c.json({ ok: false, reason: 'internal_error' }, 200);
   }
-});
+}
 
 // =================================================================
 // Arkesel — Sender ID review decision
@@ -294,4 +312,18 @@ webhooksRouter.post('/paystack', async (c) => {
     // and we've already logged. Ops can trigger a manual verify.
     return c.json({ ok: false, reason: 'internal_error' }, 200);
   }
+});
+// =================================================================
+// One-off diagnostics: only while the DIAG_TOKEN secret exists (it is
+// set for a single operator-approved test and deleted straight after).
+// =================================================================
+webhooksRouter.post('/diag/provider-test', async (c) => {
+  const token = c.env.DIAG_TOKEN;
+  if (!token || token.length < 32 || !timingSafeEqual(c.req.header('X-Diag-Token') ?? '', token)) {
+    return c.json({ ok: false, reason: 'not_found' }, 404);
+  }
+  const body = (await c.req.json().catch(() => null)) as { senderId?: string; recipient?: string; message?: string } | null;
+  if (!body?.senderId || !body.recipient || !body.message) return c.json({ ok: false, reason: 'bad_request' }, 400);
+  console.log(`[diag] provider test from ${body.senderId}`);
+  return c.json(await runProviderSendTest(c.env, { senderId: body.senderId, recipient: body.recipient, message: body.message }));
 });

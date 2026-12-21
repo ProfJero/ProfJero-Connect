@@ -18,6 +18,8 @@ router.get('/config', async (c) => {
     maxRecipientsPerSend: s.sms.maxRecipientsPerSend,
     topupsEnabled: s.payments.customerTopupsEnabled,
     topupsDisabledMessage: s.payments.topupsDisabledMessage,
+    /** Enabled content rules, so the composer can warn before sending. */
+    contentRules: s.sms.contentRules.filter((r) => r.enabled).map((r) => ({ id: r.id, label: r.label, action: r.action, terms: r.terms, enabled: true })),
   });
 });
 

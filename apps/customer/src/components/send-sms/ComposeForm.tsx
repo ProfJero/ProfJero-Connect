@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Package, Users, MessageSquare, Info, Clock } from 'lucide-react';
 import type { SegmentInfo } from '@profjero/shared/sms-segments';
-import { findContentRisks } from '@profjero/shared/sms-content-check';
+import { matchContentRules } from '@profjero/shared/content-rules';
 import { RecipientPicker } from './RecipientPicker';
 import { inputClass } from '../ui/buttons';
 import { cn } from '../../lib/utils';
@@ -34,7 +34,7 @@ export function ComposeForm({
   onMessageChange: (v: string) => void;
   segments: SegmentInfo;
 }) {
-  const { senderIdReviewSla } = usePlatformConfig();
+  const { senderIdReviewSla, contentRules } = usePlatformConfig();
   const approved = senderIds.filter((s) => s.status === 'approved');
   const pending = senderIds.filter((s) => s.status === 'pending');
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -175,18 +175,30 @@ export function ComposeForm({
           )}
 
           {(() => {
-            const risks = findContentRisks(message);
-            if (risks.length === 0) return null;
+            const matches = matchContentRules(message, contentRules);
+            if (matches.length === 0) return null;
+            const blocked = matches.filter((m) => m.action === 'block');
             return (
-              <div role="status" className="mt-2 rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-2.5 text-[11px] text-amber-900 dark:text-amber-100">
+              <div
+                role={blocked.length ? 'alert' : 'status'}
+                className={cn(
+                  'mt-2 rounded-lg border p-2.5 text-[11px]',
+                  blocked.length
+                    ? 'border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 text-rose-900 dark:text-rose-100'
+                    : 'border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 text-amber-900 dark:text-amber-100',
+                )}
+              >
                 <p className="font-semibold flex items-start gap-1.5">
                   <Info className="w-3.5 h-3.5 shrink-0 mt-px" strokeWidth={2} />
-                  The networks' content filter often blocks messages with {risks.map((r) => `"${r.word}"`).join(', ')}.
+                  {blocked.length ? 'This message breaks ProfJero content rules and will not be sent:' : 'Check this message before sending:'}
                 </p>
                 <ul className="mt-1 ml-5 list-disc space-y-0.5">
-                  {risks.map((r) => <li key={r.word}>{r.word}: {r.tip}</li>)}
+                  {matches.map((m) => (
+                    <li key={m.ruleId}>
+                      {m.label} — matched "{m.term}"{m.action === 'warn' ? ' (warning only)' : ''}
+                    </li>
+                  ))}
                 </ul>
-                <p className="mt-1 ml-5 text-amber-800 dark:text-amber-200">If it's blocked, nothing is charged — reword and send again.</p>
               </div>
             );
           })()}

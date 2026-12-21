@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { runProviderSendTest } from '../services/providerTest';
 import { HTTPException } from 'hono/http-exception';
 import { requireRole } from '../middleware/roles';
 import {
@@ -360,3 +361,15 @@ adminSmsLogsRouter.post(
     );
   },
 );
+// --- POST /admin/sms/provider-test (super admin) ---
+// Send one message straight to the SMS provider and show its exact answer.
+adminSmsLogsRouter.post('/provider-test', requireRole('super_admin'), async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { senderId?: unknown; recipient?: unknown; message?: unknown } | null;
+  const senderId = typeof body?.senderId === 'string' ? body.senderId.trim() : '';
+  const recipient = typeof body?.recipient === 'string' ? body.recipient.trim() : '';
+  const message = typeof body?.message === 'string' ? body.message : '';
+  if (!senderId || senderId.length > 11 || !recipient || !message.trim() || message.length > 1000) {
+    throw new HTTPException(400, { message: 'senderId (≤11 chars), recipient and message (≤1000 chars) are required.' });
+  }
+  return c.json(await runProviderSendTest(c.env, { senderId, recipient, message }));
+});

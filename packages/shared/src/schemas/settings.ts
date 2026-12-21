@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AdminRoleSchema, AdminStatusSchema } from './admin';
+import { ContentRulesSchema, DEFAULT_CONTENT_RULES } from '../lib/contentRules';
 
 /**
  * Platform settings, stored as fixed-ID docs in the `settings` collection
@@ -36,6 +37,8 @@ export const SmsSettingsSchema = z.object({
    * Off = every request waits for an admin.
    */
   senderIdAutoApproval: z.boolean().default(true),
+  /** ProfJero's own content rules (block or warn), checked before sending. */
+  contentRules: ContentRulesSchema.default(DEFAULT_CONTENT_RULES),
 });
 export type SmsSettings = z.infer<typeof SmsSettingsSchema>;
 
@@ -114,6 +117,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
     maxRecipientsPerSend: 1000,
     senderIdReviewSla: 'up to 1 business day',
     senderIdAutoApproval: true,
+    contentRules: DEFAULT_CONTENT_RULES,
   },
   payments: {
     customerTopupsEnabled: true,
