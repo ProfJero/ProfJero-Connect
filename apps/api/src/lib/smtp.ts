@@ -6,8 +6,8 @@
  *
  *   220 → EHLO → AUTH PLAIN → MAIL FROM → RCPT TO… → DATA → message → QUIT
  *
- * The message is multipart/alternative (plain text + HTML), base64-encoded
- * so any characters and long lines are safe.
+ * The message is multipart/alternative (plain text + HTML), quoted-printable
+ * encoded so any characters and long lines are safe.
  */
 
 export interface SmtpStreams {
@@ -44,26 +44,73 @@ function b64(s: string): string {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 }
-const wrap76 = (s: string) => s.replace(/(.{76})/g, '$1\r\n');
 const encodeHeader = (s: string) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s)}?=`);
 const ADDRESS = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/;
 
+/**
+ * Quoted-printable (RFC 2045): readable ASCII stays as is, everything else
+ * is =XX, lines are soft-wrapped at 76. Spam filters score base64-encoded
+ * text parts slightly worse, so text and HTML both use this.
+ */
+export function quotedPrintable(input: string): string {
+  const lines = input.replace(/\r\n?/g, '\n').split('\n');
+  return lines
+    .map((line) => {
+      const bytes = enc.encode(line);
+      let out = '';
+      let col = 0;
+      for (let i = 0; i < bytes.length; i++) {
+        const b = bytes[i];
+        const last = i === bytes.length - 1;
+        let chunk: string;
+        if ((b === 0x20 || b === 0x09) && last) chunk = `=${b.toString(16).toUpperCase().padStart(2, '0')}`;
+        else if ((b >= 33 && b <= 126 && b !== 61) || b === 0x20 || b === 0x09) chunk = String.fromCharCode(b);
+        else chunk = `=${b.toString(16).toUpperCase().padStart(2, '0')}`;
+        // Keep a line at most 76 chars including the soft-break "=".
+        if (col + chunk.length > 75) {
+          out += '=\r\n';
+          col = 0;
+        }
+        out += chunk;
+        col += chunk.length;
+      }
+      return out;
+    })
+    .join('\r\n');
+}
+
+/** "Name" <addr> with the name quoted (or RFC 2047-encoded when not ASCII). */
+function mailbox(name: string, address: string): string {
+  const n = /^[\x20-\x7e]*$/.test(name) ? `"${name.replace(/["\\]/g, '\\$&')}"` : encodeHeader(name);
+  return `${n} <${address}>`;
+}
+
+/** RFC 5322 date, e.g. "Mon, 21 Dec 2026 12:41:17 +0000". */
+function rfcDate(d: Date): string {
+  return d.toUTCString().replace(/GMT$/, '+0000');
+}
+
 /** Build the RFC 5322 message (exported for tests). */
 export function buildMessage(m: SmtpMessage, now = new Date(), id = crypto.randomUUID()): string {
-  const boundary = `pj-${id}`;
+  const boundary = `pj-alt-${id.replace(/-/g, '')}`;
   const domain = m.user.split('@')[1] ?? 'localhost';
   const headers = [
-    `From: ${encodeHeader(m.fromName)} <${m.user}>`,
+    `Date: ${rfcDate(now)}`,
+    `From: ${mailbox(m.fromName, m.user)}`,
     `To: ${m.to.join(', ')}`,
     ...(m.replyTo ? [`Reply-To: ${m.replyTo}`] : []),
     `Subject: ${encodeHeader(m.subject)}`,
-    `Date: ${now.toUTCString().replace('GMT', '+0000')}`,
-    `Message-ID: <${id}@${domain}>`,
+    `Message-ID: <${id.replace(/-/g, '')}.${now.getTime()}@${domain}>`,
     'MIME-Version: 1.0',
+    // Automated, one-to-one transactional mail: no auto-replies.
+    'Auto-Submitted: auto-generated',
+    'X-Auto-Response-Suppress: All',
     `Content-Type: multipart/alternative; boundary="${boundary}"`,
   ];
-  const parts = [`--${boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${wrap76(b64(m.text))}`];
-  if (m.html) parts.push(`--${boundary}\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${wrap76(b64(m.html))}`);
+  const part = (type: string, body: string) =>
+    `--${boundary}\r\nContent-Type: ${type}; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n${quotedPrintable(body)}`;
+  const parts = [part('text/plain', m.text)];
+  if (m.html) parts.push(part('text/html', m.html));
   return `${headers.join('\r\n')}\r\n\r\n${parts.join('\r\n')}\r\n--${boundary}--\r\n`;
 }
 

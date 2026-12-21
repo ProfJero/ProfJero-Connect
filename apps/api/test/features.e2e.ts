@@ -969,10 +969,15 @@ await step('email: the Gmail sender speaks SMTP correctly; a bad sender address 
   });
   await server;
   assert.deepEqual(seen, ['EHLO profjeroconnect', 'AUTH PLAIN <hidden>', 'MAIL FROM:<profjero.org@gmail.com>', 'RCPT TO:<customer@example.com>', 'DATA', 'QUIT']);
-  assert.match(data, /^From: ProfJero Connect <profjero\.org@gmail\.com>$/m);
+  assert.match(data, /^From: "ProfJero Connect" <profjero\.org@gmail\.com>$/m);
+  assert.match(data, /^Date: \w{3}, \d{2} \w{3} \d{4} \d{2}:\d{2}:\d{2} \+0000$/m);
+  assert.match(data, /^Message-ID: <[0-9a-f]+\.\d+@gmail\.com>$/m);
+  assert.match(data, /^Auto-Submitted: auto-generated$/m);
   assert.match(data, /^Subject: =\?UTF-8\?B\?/m, 'non-ASCII subject encoded');
   assert.match(data, /Content-Type: multipart\/alternative/);
-  assert.match(data, /Content-Transfer-Encoding: base64/);
+  assert.match(data, /Content-Type: text\/plain; charset=UTF-8\nContent-Transfer-Encoding: quoted-printable/);
+  assert.match(data, /Content-Type: text\/html; charset=UTF-8\nContent-Transfer-Encoding: quoted-printable/);
+  assert.doesNotMatch(data, /base64\n/);
 
   // A wrong app password surfaces Gmail's refusal.
   const c2 = new TransformStream<Uint8Array, Uint8Array>();
@@ -994,6 +999,59 @@ await step('email: the Gmail sender speaks SMTP correctly; a bad sender address 
   assert.match(String(emailConfigSummary({ ...h.env, EMAIL_FROM: 'ProfJero <profjero.org@gmail.com>' } as Env).problem), /free-mail/);
   assert.equal(emailConfigSummary({ ...h.env, GMAIL_USER: 'profjero.org@gmail.com', GMAIL_APP_PASSWORD: 'x' } as Env).transport, 'gmail');
   assert.equal(emailConfigSummary(h.env).problem, null);
+});
+
+await step('email deliverability: plain text + HTML for every email, clean subjects, no images or shorteners', async () => {
+  const { quotedPrintable, buildMessage } = await import('../src/lib/smtp');
+  const { composeEmail, cleanSubject } = await import('../src/services/emailTemplate');
+  // Quoted-printable: short lines, accents and "=" encoded, reversible.
+  const qp = quotedPrintable(`${'x'.repeat(200)} GH₵20 = paid `);
+  assert.ok(qp.split('\r\n').every((l) => l.length <= 76), 'lines ≤ 76');
+  assert.match(qp, /=E2=82=B5/);
+  assert.match(qp, /=3D/);
+  assert.match(qp, /=20$/, 'trailing space encoded');
+  const decoded = new TextDecoder().decode(Uint8Array.from(
+    qp.replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})|[\s\S]/g, (m, hex) => (hex ? String.fromCharCode(parseInt(hex, 16)) : m)),
+    (ch) => ch.charCodeAt(0),
+  ));
+  assert.equal(decoded, `${'x'.repeat(200)} GH₵20 = paid `);
+
+  assert.equal(cleanSubject('Payment received!!! 🎉'), 'Payment received');
+  assert.ok(cleanSubject('a'.repeat(120)).length <= 78);
+
+  const e = composeEmail({ name: 'Ama', heading: 'Payment received', paragraphs: ['GH₵20.00 received.'], action: { label: 'Open', href: 'https://profjeroconnect.pages.dev/wallet' }, footer: 'Why you got this.' });
+  assert.match(e.text, /^Hi Ama,/);
+  assert.match(e.text, /Open: https:\/\/profjeroconnect\.pages\.dev\/wallet/);
+  assert.match(e.html, /Or open: <a href="https:\/\/profjeroconnect\.pages\.dev\/wallet"/);
+  assert.doesNotMatch(e.html, /<img|bit\.ly|tinyurl/i);
+  const raw = buildMessage({ user: 'profjero.org@gmail.com', pass: '', fromName: 'ProfJero Connect', to: ['a@example.com'], subject: 'Hi', ...e, replyTo: 'help@example.com' });
+  assert.match(raw, /^Reply-To: help@example\.com$/m);
+
+  // Every real email the platform sent in this run had both parts and a plain subject.
+  const sent: Array<{ to: string[]; subject: string; text: string; html?: string }> = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url === 'https://api.resend.com/emails') sent.push(JSON.parse(String(init!.body)));
+    return realFetch(input, init);
+  }) as typeof fetch;
+  try {
+    const root = await h.token('root', 'root@ops.example');
+    await call('PUT', '/admin/settings/notifications', { token: root, body: { ...(await call('GET', '/admin/settings', { token: root })).body.settings.notifications, adminAlertEmails: ['ops1@example.com', 'ops2@example.com'], emailOnNewCustomer: true } });
+    await h.signUp('mailcheck', 'mailcheck@example.com', 'Mail Check Org');
+    await call('POST', '/admin/system/test-email', { token: root });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.ok(sent.length >= 2, `emails sent: ${sent.length}`);
+  for (const m of sent) {
+    assert.ok(m.text && m.html, `both parts: ${m.subject}`);
+    assert.equal(m.subject, cleanSubject(m.subject));
+    assert.doesNotMatch(m.html!, /<img/i);
+  }
+  // Operator alerts go one per admin, never a shared To: line.
+  const adminMails = sent.filter((m) => m.subject.startsWith('Admin alert:'));
+  assert.ok(adminMails.every((m) => m.to.length === 1));
 });
 
 await step('messages with no receipt are settled by the 30-minute check with the provider', async () => {

@@ -4,6 +4,7 @@ import {
   firestoreUpdateDoc,
   type FirestoreDoc,
 } from '../lib/firestore';
+import { composeEmail } from './emailTemplate';
 import { emailTransport, sendEmail } from './mailer';
 import type { Env } from '../types/env';
 import type {
@@ -149,41 +150,14 @@ async function emailProjectOwner(env: Env, args: NotifyArgs): Promise<void> {
   await sendEmail(env, {
     to: [to],
     subject: args.title,
-    html: renderEmail({ name, title: args.title, body: args.body, href }),
-    text: `${args.title}\n\n${args.body}${href ? `\n\n${href}` : ''}`,
+    ...composeEmail({
+      name,
+      heading: args.title,
+      paragraphs: [args.body],
+      action: href ? { label: 'Open ProfJero Connect', href } : null,
+      footer: 'You received this because you have a ProfJero Connect account. You can turn off email notifications in Settings → Notifications.',
+    }),
   });
-}
-
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function renderEmail(p: {
-  name: string;
-  title: string;
-  body: string;
-  href: string | null;
-}): string {
-  const greeting = p.name ? `Hi ${escapeHtml(p.name)},` : 'Hi,';
-  const button = p.href
-    ? `<p style="margin:24px 0 0"><a href="${escapeHtml(p.href)}" style="background:#1a6cf0;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:600;display:inline-block">Open ProfJero Connect</a></p>`
-    : '';
-  return `<!doctype html><html><body style="margin:0;background:#f5f7fb;font-family:Inter,Segoe UI,Arial,sans-serif;color:#1e293b">
-<table width="100%" cellpadding="0" cellspacing="0" style="padding:32px 16px"><tr><td align="center">
-<table width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:28px">
-<tr><td>
-<p style="margin:0 0 20px;font-weight:700;color:#0c192c">ProfJero Connect</p>
-<p style="margin:0 0 8px">${greeting}</p>
-<h1 style="margin:0 0 12px;font-size:18px;color:#0f172a">${escapeHtml(p.title)}</h1>
-<p style="margin:0;line-height:1.6;color:#475569">${escapeHtml(p.body)}</p>
-${button}
-</td></tr></table>
-<p style="font-size:12px;color:#94a3b8;margin-top:16px">You can turn off email notifications in Settings → Notifications.</p>
-</td></tr></table></body></html>`;
 }
 
 /**
@@ -200,7 +174,11 @@ export async function emailAddress(
   await sendEmail(env, {
     to: [args.to],
     subject: args.title,
-    html: renderEmail({ name: '', title: args.title, body: args.body, href }),
-    text: `${args.title}\n\n${args.body}${href ? `\n\n${href}` : ''}`,
+    ...composeEmail({
+      heading: args.title,
+      paragraphs: [args.body],
+      action: href ? { label: 'View your order', href } : null,
+      footer: 'You received this because this email address was given when buying a data bundle on ProfJero Connect.',
+    }),
   });
 }
