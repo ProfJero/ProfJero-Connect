@@ -39,13 +39,15 @@ router.use('*', async (c, next) => {
  */
 router.get('/business', async (c) => {
   const g = (await getSettings(c.env)).general;
+  // Saved values are placed mid-sentence; a trailing full stop would double up.
+  const t = (v: string | null | undefined) => (v ?? '').trim().replace(/[.\s]+$/, '') || null;
   const b: BusinessDetails = {
-    legalName: g.legalName || BUSINESS_DEFAULTS.legalName,
-    tradingName: g.platformName || BUSINESS_DEFAULTS.tradingName,
-    address: g.address || BUSINESS_DEFAULTS.address,
-    phone: g.supportPhone || BUSINESS_DEFAULTS.phone,
-    email: g.supportEmail || BUSINESS_DEFAULTS.email,
-    registrationNumber: g.registrationNumber || null,
+    legalName: t(g.legalName) || BUSINESS_DEFAULTS.legalName,
+    tradingName: t(g.platformName) || BUSINESS_DEFAULTS.tradingName,
+    address: t(g.address) || BUSINESS_DEFAULTS.address,
+    phone: t(g.supportPhone) || BUSINESS_DEFAULTS.phone,
+    email: t(g.supportEmail) || BUSINESS_DEFAULTS.email,
+    registrationNumber: t(g.registrationNumber),
   };
   c.header('Cache-Control', 'public, max-age=300');
   return c.json({ business: b });

@@ -1414,12 +1414,13 @@ await step('GET /public/business serves the business details, and the registrati
   assert.equal(d.body.business.registrationNumber, null, 'left out until the admin fills it in');
   const root = await h.token('root', 'root@ops.example');
   const cur = (await call('GET', '/admin/settings', { token: root })).body.settings.general;
-  const put = await call('PUT', '/admin/settings/general', { token: root, body: { ...cur, registrationNumber: 'CS123456789' } });
+  const put = await call('PUT', '/admin/settings/general', { token: root, body: { ...cur, registrationNumber: 'CS123456789', address: 'Cape Coast, Ghana.' } });
   assert.equal(put.status, 200, JSON.stringify(put.body));
   assert.equal((await call('GET', '/public/business')).body.business.registrationNumber, 'CS123456789');
+  assert.equal((await call('GET', '/public/business')).body.business.address, 'Cape Coast, Ghana', 'a trailing full stop is dropped so it never doubles up');
   const viewer = await call('PUT', '/admin/settings/general', { token: await h.token('viewer1', 'viewer1@ops.example'), body: { ...cur, registrationNumber: 'HACK' } });
   assert.ok(viewer.status === 403 || viewer.status === 401, 'only admins change business details');
-  await call('PUT', '/admin/settings/general', { token: root, body: { ...cur, registrationNumber: null } });
+  await call('PUT', '/admin/settings/general', { token: root, body: { ...cur, registrationNumber: null, address: cur.address ?? null } });
   assert.equal((await call('GET', '/public/business')).body.business.registrationNumber, null);
 });
 
