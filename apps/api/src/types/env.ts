@@ -57,6 +57,14 @@ export interface Env {
    */
   RESEND_API_KEY?: string;
 
+  /**
+   * Send email from a Gmail account (preferred until there is a custom
+   * domain): the address, and a Google "app password" for it (Google
+   * Account → Security → 2-Step Verification → App passwords).
+   */
+  GMAIL_USER?: string;
+  GMAIL_APP_PASSWORD?: string;
+
   /** From header for customer email, e.g. "ProfJero Connect <hello@profjeroconnect.com>". */
   EMAIL_FROM?: string;
 

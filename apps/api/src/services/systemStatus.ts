@@ -14,7 +14,8 @@ export type JobName =
   | 'dispatcher'
   | 'dataBundleSync'
   | 'dataOrders'
-  | 'senderIdRegistrations';
+  | 'senderIdRegistrations'
+  | 'deliveryPoll';
 
 export interface JobRun {
   lastRunAt: string;

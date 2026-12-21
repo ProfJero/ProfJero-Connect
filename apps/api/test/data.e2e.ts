@@ -225,20 +225,58 @@ await step('a failed charge marks the order unpaid with a clear message', async 
 section('Failures and refunds');
 // =====================================================================
 
-await step('provider rejects the order → full automatic refund, customer told', async () => {
+await step('provider refuses the order → ON HOLD, not refunded; operator alerted; buyer told it is delayed', async () => {
+  // Admin alert emails go to this address.
+  const n = await call('GET', '/admin/settings', { token: root });
+  await call('PUT', '/admin/settings/notifications', { token: root, body: { ...n.body.settings.notifications, adminAlertEmails: ['ops@profjero.example'] } });
   cloud.dataProvider.mode = 'reject';
   const { order } = await buy(esi);
   const refundsBefore = cloud.refunds.length;
+  const emailsBefore = cloud.emails.length;
   await paidWebhook(order.id);
   const got = await call('GET', `/customer/data/orders/${order.id}`, { token: esi });
-  assert.equal(got.body.order.orderStatus, 'refunded');
-  assert.ok(got.body.order.refundedAt);
-  assert.match(got.body.order.message, /refunded in full/);
+  assert.equal(got.body.order.orderStatus, 'on_hold');
+  assert.match(got.body.order.message, /Delivery delayed. We'll deliver your bundle or refund you automatically by /);
+  assert.ok(got.body.order.holdUntil);
   assert.ok(!/insufficient|wallet balance|elitedata/i.test(JSON.stringify(got.body)), 'provider wording stays internal');
-  assert.deepEqual(cloud.refunds.slice(refundsBefore), [order.id]);
+  assert.equal(cloud.refunds.length, refundsBefore, 'no instant refund');
+  const stored = cloud.get(`dataOrders/${order.id}`)!;
+  assert.equal(stored.holdReason, 'provider_refused');
+  const paidAt = new Date(String(stored.paymentConfirmedAt)).getTime();
+  assert.equal(new Date(String(stored.holdUntil)).getTime(), paidAt + 24 * 3600_000, 'refund deadline = payment + 24 h');
+  // Operator emailed with the details; the bell shows it; the buyer is told.
+  const alert = cloud.emails.slice(emailsBefore).find((e) => /Data order on hold/.test(e.subject));
+  assert.ok(alert, 'admin alert email');
+  assert.match(alert!.text, new RegExp(order.id));
+  assert.match(alert!.text, /MTN 1GB/);
+  const bell = await call('GET', '/admin/alerts', { token: root });
+  assert.ok(bell.body.alerts.some((a: { type: string }) => a.type === 'data_orders_held'));
+  assert.ok(cloud.list('notifications').some((x) => x.id.endsWith(`data_held__${order.id}`)));
+  // Logged.
+  assert.ok(cloud.list('dataOrderEvents').some((e) => e.data.orderId === order.id && e.data.event === 'on_hold'));
+  // Reports: neither profit nor refunded.
+  const { resetProfitReportCache } = await import('../src/services/profitReport');
+  resetProfitReportCache();
+  const rep = await call('GET', '/admin/reports/profit?days=30', { token: root });
+  assert.ok(rep.body.data.held >= 1);
 });
 
-// New buyers: each account may start 10 checkouts a minute.
+await step('retry after the provider is fixed: delivered on a new attempt, bought exactly once more', async () => {
+  const held = cloud.list('dataOrders').find((d) => d.data.orderStatus === 'on_hold' && d.data.holdReason === 'provider_refused')!;
+  cloud.dataProvider.mode = 'delivered';
+  const before = cloud.dataProvider.purchases.length;
+  const r = await call('POST', `/admin/providers/data/orders/${held.id}/retry`, { token: root, body: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.order.orderStatus, 'delivered');
+  assert.equal(cloud.dataProvider.purchases.length, before + 1);
+  assert.equal(cloud.dataProvider.purchases.at(-1)!.clientReference, `${held.id}-r2`, 'each attempt has its own reference');
+  assert.equal(cloud.get(`dataOrders/${held.id}`)!.attempts, 2);
+  // Delivered is final: it can't be refunded or retried again.
+  assert.equal((await call('POST', `/admin/providers/data/orders/${held.id}/refund`, { token: root, body: {} })).status, 409);
+  assert.equal((await call('POST', `/admin/providers/data/orders/${held.id}/retry`, { token: root, body: {} })).status, 409);
+});
+
+// New buyers: each account may start 10 checkouts a minute.// New buyers: each account may start 10 checkouts a minute.
 const ama = await h.signUp('ama', 'ama@example.com', 'Ama Foods');
 const yaw = await h.signUp('yaw', 'yaw@example.com', 'Yaw Electricals');
 
@@ -287,9 +325,11 @@ await step('admins see orders needing review in the bell and can retry, mark del
 
 await step('a refund the gateway refuses stays visible for review', async () => {
   cloud.dataProvider.mode = 'reject';
-  cloud.refundMode = 'error';
   const { order } = await buy(yaw);
   await paidWebhook(order.id);
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'on_hold');
+  cloud.refundMode = 'error';
+  await call('POST', `/admin/providers/data/orders/${order.id}/refund`, { token: root, body: {} });
   const o = cloud.get(`dataOrders/${order.id}`)!;
   assert.equal(o.orderStatus, 'failed');
   assert.equal(o.needsReview, true);
@@ -345,11 +385,12 @@ await step('provider webhook: forged or unconfirmed failures never trigger a ref
   assert.equal(w.status, 200);
   assert.equal(cloud.refunds.length, refundsBefore, 'not refunded on the webhook alone');
   assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'processing');
-  // When the provider confirms, it is refunded automatically.
+  // When the provider confirms the failure, the order goes on hold (no refund yet).
   cloud.dataProvider.orders.get(pid)!.status = 'REJECTED';
   await providerWebhook({ orderId: Number(pid), status: 'REJECTED' });
-  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'refunded');
-  assert.equal(cloud.refunds.length, refundsBefore + 1);
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'on_hold');
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.holdReason, 'delivery_failed');
+  assert.equal(cloud.refunds.length, refundsBefore);
   const unknown = await providerWebhook({ orderId: 1, status: 'DELIVERED' });
   assert.equal(unknown.status, 200);
   assert.equal(unknown.body.matched, false);
@@ -379,15 +420,95 @@ await step('a lost reply is found on the provider by our reference and cleared a
   assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'delivered');
 });
 
-await step('provider wallet empty (402) → refunded in full and the order says so to admins in plain words', async () => {
+await step('provider wallet empty (402) → on hold; auto-retried once the balance covers it', async () => {
   cloud.dataProvider.mode = 'noFunds';
   const { order } = await buy(efua, 'mtn_1gb', '0241116666');
   await paidWebhook(order.id);
-  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'refunded');
-  const list = await call('GET', '/admin/providers/data/orders?status=refunded', { token: root });
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'on_hold');
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.holdReason, 'provider_balance');
+  const list = await call('GET', '/admin/providers/data/orders?status=on_hold', { token: root });
   const row = list.body.orders.find((x: { id: string }) => x.id === order.id);
-  assert.match(row.issue, /wallet too low/i);
-  assert.ok(row.issue.length < 100, 'short, readable status');
+  assert.match(row.issue, /Provider wallet too low\. Auto-refund in \d+h \d+m/);
+  // Provider topped up (the fake balance is GH₵500): the job retries it.
+  cloud.dataProvider.mode = 'live';
+  const { processHeldOrders } = await import('../src/services/dataOrders');
+  const r = await processHeldOrders(h.env);
+  assert.ok(r.retried >= 1, JSON.stringify(r));
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'processing', 'with the provider again');
+  cloud.dataProvider.mode = 'processing';
+});
+
+await step('a failed delivery is retried only after the provider confirms the last attempt failed', async () => {
+  cloud.dataProvider.mode = 'live';
+  const { order } = await buy(efua, 'mtn_1gb', '0241117777');
+  await paidWebhook(order.id);
+  const pid = String(cloud.get(`dataOrders/${order.id}`)!.providerOrderId);
+  // The webhook says rejected; the provider's API agrees → on hold.
+  cloud.dataProvider.orders.get(pid)!.status = 'REJECTED';
+  await providerWebhook({ orderId: Number(pid), status: 'REJECTED' });
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'on_hold');
+  // ...but by retry time the provider actually delivered it: no second purchase.
+  cloud.dataProvider.orders.get(pid)!.status = 'DELIVERED';
+  const before = cloud.dataProvider.purchases.length;
+  const r = await call('POST', `/admin/providers/data/orders/${order.id}/retry`, { token: root, body: {} });
+  assert.equal(r.body.order.orderStatus, 'delivered');
+  assert.equal(cloud.dataProvider.purchases.length, before, 'not bought twice');
+  cloud.dataProvider.mode = 'processing';
+});
+
+await step('held orders are refunded automatically when the hold time runs out (and the buyer is told)', async () => {
+  cloud.dataProvider.mode = 'reject';
+  const { order } = await buy(efua, 'mtn_1gb', '0241118888');
+  await paidWebhook(order.id);
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'on_hold');
+  const { processHeldOrders } = await import('../src/services/dataOrders');
+  // Not yet due: nothing happens (provider_refused isn't auto-retried).
+  const refundsBefore = cloud.refunds.length;
+  await processHeldOrders(h.env);
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'on_hold');
+  // 24 h later.
+  cloud.put(`dataOrders/${order.id}`, { ...cloud.get(`dataOrders/${order.id}`)!, holdUntil: new Date(Date.now() - 60_000).toISOString() });
+  const r = await processHeldOrders(h.env);
+  assert.ok(r.refunded >= 1, JSON.stringify(r));
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'refunded');
+  assert.deepEqual(cloud.refunds.slice(refundsBefore), [order.id]);
+  const got = await call('GET', `/customer/data/orders/${order.id}`, { token: efua });
+  assert.match(got.body.order.message, /refunded in full/);
+  // The hold window is a setting.
+  const st = await call('GET', '/admin/settings', { token: root });
+  assert.equal(st.body.settings.payments.dataHoldHours, 24);
+  cloud.dataProvider.mode = 'processing';
+});
+
+await step('bulk retry / refund on the held queue; a refund and a retry racing never both win', async () => {
+  cloud.dataProvider.mode = 'reject';
+  const a = await buy(efua, 'mtn_1gb', '0241119901');
+  const b = await buy(efua, 'mtn_1gb', '0241119902');
+  const c2 = await buy(efua, 'mtn_1gb', '0241119903');
+  for (const x of [a, b, c2]) await paidWebhook(x.order.id);
+  cloud.dataProvider.mode = 'delivered';
+  const bulkRetry = await call('POST', '/admin/providers/data/orders/bulk', { token: root, body: { action: 'retry', ids: [a.order.id] } });
+  assert.equal(bulkRetry.body.done, 1, JSON.stringify(bulkRetry.body));
+  assert.equal(cloud.get(`dataOrders/${a.order.id}`)!.orderStatus, 'delivered');
+  const bulkRefund = await call('POST', '/admin/providers/data/orders/bulk', { token: root, body: { action: 'refund', ids: [b.order.id, a.order.id] } });
+  assert.equal(bulkRefund.body.done, 1, 'the delivered one is refused');
+  assert.equal(cloud.get(`dataOrders/${b.order.id}`)!.orderStatus, 'refunded');
+  assert.equal(cloud.get(`dataOrders/${a.order.id}`)!.orderStatus, 'delivered');
+  // Race on the third: retry and refund at the same moment.
+  const refundsBefore = cloud.refunds.length;
+  const purchasesBefore = cloud.dataProvider.purchases.length;
+  await Promise.all([
+    call('POST', `/admin/providers/data/orders/${c2.order.id}/retry`, { token: root, body: {} }),
+    call('POST', `/admin/providers/data/orders/${c2.order.id}/refund`, { token: root, body: {} }),
+  ]);
+  const fin = cloud.get(`dataOrders/${c2.order.id}`)!;
+  const refunded = cloud.refunds.length - refundsBefore;
+  const bought = cloud.dataProvider.purchases.length - purchasesBefore;
+  assert.ok(!(fin.orderStatus === 'delivered' && refunded > 0), 'never both delivered and refunded');
+  assert.ok(refunded + bought <= 1 || (fin.needsReview === true), `refunded=${refunded} bought=${bought} status=${fin.orderStatus}`);
+  // Viewers/support can't act; bad input refused.
+  assert.equal((await call('POST', '/admin/providers/data/orders/bulk', { token: viewer, body: { action: 'refund', ids: [c2.order.id] } })).status, 403);
+  assert.equal((await call('POST', '/admin/providers/data/orders/bulk', { token: root, body: { action: 'nuke', ids: [c2.order.id] } })).status, 400);
   cloud.dataProvider.mode = 'processing';
 });
 

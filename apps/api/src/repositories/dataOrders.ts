@@ -43,6 +43,12 @@ function parse(id: string, d: Record<string, unknown>): DataOrder {
     accessCode: (d.accessCode as string | null) ?? null,
     guest: d.guest === true,
     providerCheckedAt: (d.providerCheckedAt as string | null) ?? null,
+    holdReason: (d.holdReason as DataOrder['holdReason']) ?? null,
+    holdDetail: (d.holdDetail as string | null) ?? null,
+    heldAt: (d.heldAt as string | null) ?? null,
+    holdUntil: (d.holdUntil as string | null) ?? null,
+    attempts: d.attempts !== undefined && d.attempts !== null ? Number(d.attempts) : undefined,
+    refundClaimedAt: (d.refundClaimedAt as string | null) ?? null,
     checkoutUrl: (d.checkoutUrl as string | null) ?? null,
     customerEmail: (d.customerEmail as string | null) ?? null,
     needsReview: d.needsReview === true,
@@ -217,4 +223,10 @@ export async function listOrdersForRecipient(env: Env, recipientNumber: string, 
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, limit);
   }
+}
+
+/** Orders on hold, oldest first (single-field query, sorted here). */
+export async function listHeldOrders(env: Env, limit = 100): Promise<DataOrder[]> {
+  const docs = await firestoreQuery(env, COLLECTION, [{ field: 'orderStatus', op: 'EQUAL', value: 'on_hold' }], { limit });
+  return docs.map((d) => parse(d.id, d.data)).sort((a, b) => (a.heldAt ?? a.createdAt).localeCompare(b.heldAt ?? b.createdAt));
 }

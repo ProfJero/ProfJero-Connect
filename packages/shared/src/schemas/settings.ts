@@ -37,6 +37,11 @@ export const SmsSettingsSchema = z.object({
    * Off = every request waits for an admin.
    */
   senderIdAutoApproval: z.boolean().default(true),
+  /**
+   * Ask the SMS provider about a message after this many minutes without a
+   * delivery receipt (background job, every 30 minutes).
+   */
+  receiptPollAfterMinutes: z.number().int().min(5).max(1440).default(30),
   /** ProfJero's own content rules (block or warn), checked before sending. */
   contentRules: ContentRulesSchema.default(DEFAULT_CONTENT_RULES),
 });
@@ -57,6 +62,14 @@ export const PaymentSettingsSchema = z.object({
   gatewayFeePercent: z.number().min(0).max(10).default(1.98),
   /** Fee for topping up the data provider wallet — used for profit reports only. */
   providerDepositFeePercent: z.number().min(0).max(20).default(3),
+  /**
+   * A paid data order that can't be delivered (provider balance low, or
+   * delivery failed) is held this long for a retry before it is refunded
+   * automatically.
+   */
+  dataHoldHours: z.number().int().min(1).max(168).default(24),
+  /** Retry held orders by themselves once the provider balance covers them (oldest first). */
+  dataAutoRetryOnBalance: z.boolean().default(true),
 });
 export type PaymentSettings = z.infer<typeof PaymentSettingsSchema>;
 
@@ -69,6 +82,14 @@ export const NotificationSettingsSchema = z.object({
   emailOnProviderLowBalance: z.boolean(),
   /** Error spikes, abuse spikes, crashing screens (Monitoring). */
   emailOnIncidents: z.boolean().default(true),
+  /** A paid data order was put on hold (not delivered yet). */
+  emailOnDataOrderHeld: z.boolean().default(true),
+  /**
+   * Optional SMS alerts to an operator phone (held data orders), sent
+   * through our SMS provider from this Sender ID. Both needed.
+   */
+  adminAlertPhone: z.string().trim().max(20).nullable().default(null),
+  adminAlertSenderId: z.string().trim().max(11).nullable().default(null),
   /** Provider credit level that raises an alert. null = no balance alert. */
   providerLowBalanceCredits: z.number().int().min(0).max(100_000_000).nullable(),
 });
@@ -117,6 +138,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
     maxRecipientsPerSend: 1000,
     senderIdReviewSla: 'up to 1 business day',
     senderIdAutoApproval: true,
+    receiptPollAfterMinutes: 30,
     contentRules: DEFAULT_CONTENT_RULES,
   },
   payments: {
@@ -125,6 +147,8 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
     serviceChargePercent: 2,
     gatewayFeePercent: 1.98,
     providerDepositFeePercent: 3,
+    dataHoldHours: 24,
+    dataAutoRetryOnBalance: true,
   },
   notifications: {
     adminAlertEmails: [],
@@ -133,6 +157,9 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
     emailOnPaymentReceived: false,
     emailOnProviderLowBalance: true,
     emailOnIncidents: true,
+    emailOnDataOrderHeld: true,
+    adminAlertPhone: null,
+    adminAlertSenderId: null,
     providerLowBalanceCredits: null,
   },
   security: {
@@ -207,6 +234,7 @@ export const AdminAlertSchema = z.object({
     'security_spike',
     'client_errors',
     'data_orders_review',
+    'data_orders_held',
   ]),
   severity: z.enum(['info', 'warning', 'error']),
   title: z.string(),

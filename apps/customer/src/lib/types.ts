@@ -238,7 +238,7 @@ export interface DataCatalog {
   checkoutMessage: string | null;
 }
 
-export type DataOrderStatus = 'pending_payment' | 'payment_confirmed' | 'processing' | 'delivered' | 'failed' | 'refunded';
+export type DataOrderStatus = 'pending_payment' | 'payment_confirmed' | 'processing' | 'on_hold' | 'delivered' | 'failed' | 'refunded';
 
 export interface DataOrder {
   id: string;
@@ -252,6 +252,8 @@ export interface DataOrder {
   orderStatus: DataOrderStatus;
   message: string | null;
   refundedAt: string | null;
+  /** On hold: refunded automatically at this time if still not delivered. */
+  holdUntil?: string | null;
   paidAt: string | null;
   completedAt: string | null;
   createdAt: string;

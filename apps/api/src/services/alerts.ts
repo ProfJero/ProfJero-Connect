@@ -41,7 +41,7 @@ export async function computeAlerts(env: Env, seenAt: string | null): Promise<Ad
 
 async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>> {
   const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
-  const [settings, pendingAssign, pendingValues, wallets, projects, providers, failedPayments, unknownRecords, newCustomers, jobs, reviewOrders] =
+  const [settings, pendingAssign, pendingValues, wallets, projects, providers, failedPayments, unknownRecords, newCustomers, jobs, reviewOrders, heldOrders] =
     await Promise.all([
       getSettings(env),
       listPendingAssignments(env),
@@ -54,6 +54,7 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       firestoreQuery(env, 'customers', [{ field: 'createdAt', op: 'GREATER_THAN_OR_EQUAL', value: weekAgo }]),
       getJobRuns(env),
       firestoreQuery(env, 'dataOrders', [{ field: 'needsReview', op: 'EQUAL', value: true }], { limit: 50 }),
+      firestoreQuery(env, 'dataOrders', [{ field: 'orderStatus', op: 'EQUAL', value: 'on_hold' }], { limit: 50 }),
     ]);
 
   const names = new Map(projects.map((p) => [p.id, p.name]));
@@ -137,6 +138,20 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       link: '/payments',
       count: recentFailed.length,
       latestAt: newest(recentFailed.map((d) => String(d.data.createdAt))),
+    });
+  }
+
+  if (heldOrders.length > 0) {
+    const soonest = heldOrders.map((d) => String(d.data.holdUntil ?? '')).filter(Boolean).sort()[0];
+    alerts.push({
+      id: 'data_orders_held',
+      type: 'data_orders_held',
+      severity: 'error',
+      title: `${plural(heldOrders.length, 'paid data order')} on hold — not delivered yet`,
+      body: `Top up the data provider if needed, then retry them; unrefunded orders are refunded automatically${soonest ? ` (next at ${new Date(soonest).toUTCString()})` : ''}.`,
+      link: '/providers/data/orders?filter=on_hold',
+      count: heldOrders.length,
+      latestAt: newest(heldOrders.map((d) => String(d.data.heldAt ?? d.data.updatedAt))),
     });
   }
 

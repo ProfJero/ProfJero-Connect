@@ -1,0 +1,103 @@
+import { smtpSend } from '../lib/smtp';
+import { firestoreUpdateDoc } from '../lib/firestore';
+import type { Env } from '../types/env';
+
+/**
+ * Every email the platform sends goes through here.
+ *
+ *  1. Gmail (preferred while there is no custom domain): set GMAIL_USER
+ *     (e.g. profjero.org@gmail.com) and GMAIL_APP_PASSWORD (a Google
+ *     "app password"). Mail goes out from that Gmail account over
+ *     smtp.gmail.com:465 and shows in its Sent folder. Gmail allows about
+ *     500 messages a day.
+ *  2. Resend: RESEND_API_KEY + EMAIL_FROM ("Name <you@your-domain>").
+ *     Needs a domain verified in Resend — a Gmail address can't be used.
+ *
+ * Never throws: an email that can't be sent must not break a payment,
+ * order or send. The latest outcome is kept in systemStatus/email so
+ * admin → Settings → System shows whether email is working.
+ */
+
+export interface EmailMessage {
+  to: string[];
+  subject: string;
+  text: string;
+  html?: string;
+}
+
+export type EmailResult = { ok: true; via: 'gmail' | 'resend' } | { ok: false; via: 'gmail' | 'resend' | 'none'; error: string };
+
+const FROM_FORMAT = /^(?:[^<>]+<[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+>|[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+)$/;
+
+export function emailTransport(env: Env): 'gmail' | 'resend' | 'none' {
+  if (env.GMAIL_USER && env.GMAIL_APP_PASSWORD) return 'gmail';
+  if (env.RESEND_API_KEY && env.EMAIL_FROM) return 'resend';
+  return 'none';
+}
+
+/** Plain-language status for admin → System (no secrets). */
+export function emailConfigSummary(env: Env): { transport: 'gmail' | 'resend' | 'none'; from: string | null; problem: string | null } {
+  const t = emailTransport(env);
+  if (t === 'gmail') return { transport: t, from: env.GMAIL_USER!, problem: null };
+  if (t === 'resend') {
+    const from = env.EMAIL_FROM!.trim();
+    return {
+      transport: t,
+      from,
+      problem: FROM_FORMAT.test(from)
+        ? /@(gmail|yahoo|outlook|hotmail)\./i.test(from) ? 'Resend cannot send from a free-mail address; use Gmail sending or a domain you own.' : null
+        : 'EMAIL_FROM is not a valid address (use "Name <you@your-domain>").',
+    };
+  }
+  return { transport: 'none', from: null, problem: 'No email service is configured.' };
+}
+
+async function record(env: Env, r: EmailResult): Promise<void> {
+  const now = new Date().toISOString();
+  await firestoreUpdateDoc(env, 'systemStatus', 'email', r.ok
+    ? { lastOkAt: now, lastVia: r.via }
+    : { lastErrorAt: now, lastError: r.error.slice(0, 300), lastVia: r.via }).catch(() => undefined);
+}
+
+export async function sendEmail(env: Env, msg: EmailMessage, opts: { fromName?: string } = {}): Promise<EmailResult> {
+  const to = [...new Set(msg.to.map((t) => t.trim()).filter(Boolean))];
+  if (to.length === 0) return { ok: false, via: 'none', error: 'No recipients.' };
+  const transport = emailTransport(env);
+  let result: EmailResult;
+  try {
+    if (transport === 'gmail') {
+      const { connect } = await import('cloudflare:sockets');
+      const socket = connect({ hostname: 'smtp.gmail.com', port: 465 }, { secureTransport: 'on', allowHalfOpen: false });
+      try {
+        await Promise.race([
+          (async () => {
+            await socket.opened;
+            await smtpSend(socket, { user: env.GMAIL_USER!, pass: env.GMAIL_APP_PASSWORD!.replace(/\s+/g, ''), fromName: opts.fromName ?? 'ProfJero Connect', to, subject: msg.subject, text: msg.text, html: msg.html });
+          })(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Gmail did not answer within 20 s')), 20_000)),
+        ]);
+      } finally {
+        await socket.close().catch(() => undefined);
+      }
+      result = { ok: true, via: 'gmail' };
+    } else if (transport === 'resend') {
+      const cfg = emailConfigSummary(env);
+      if (cfg.problem) throw new Error(cfg.problem);
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: env.EMAIL_FROM!.trim(), to, subject: msg.subject, text: msg.text, ...(msg.html ? { html: msg.html } : {}) }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) throw new Error(`Resend ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      result = { ok: true, via: 'resend' };
+    } else {
+      result = { ok: false, via: 'none', error: 'No email service is configured.' };
+    }
+  } catch (err) {
+    result = { ok: false, via: transport, error: err instanceof Error ? err.message : String(err) };
+  }
+  if (!result.ok) console.error(`[email] not sent via ${result.via}: ${result.error}`);
+  await record(env, result);
+  return result;
+}

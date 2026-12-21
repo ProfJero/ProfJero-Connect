@@ -25,9 +25,10 @@ interface SystemResponse {
     paymentsConfigured: boolean;
     paymentsMode: 'live' | 'test' | 'off';
     emailConfigured: boolean;
+    email?: { transport: 'gmail' | 'resend' | 'none'; from: string | null; problem: string | null; lastOkAt?: string; lastErrorAt?: string; lastError?: string };
     customerAppUrl: string | null;
   };
-  jobs: Partial<Record<'reconciliation' | 'providerCleanup' | 'balanceRefresh' | 'dispatcher' | 'dataBundleSync' | 'dataOrders' | 'senderIdRegistrations', JobRun>>;
+  jobs: Partial<Record<'reconciliation' | 'providerCleanup' | 'balanceRefresh' | 'dispatcher' | 'dataBundleSync' | 'dataOrders' | 'senderIdRegistrations' | 'deliveryPoll', JobRun>>;
   queues: {
     unknownRecords: number;
     unknownOlderThanHour: number;
@@ -102,7 +103,7 @@ export function SystemSection() {
             <Row label="Webhook token" value={data.config.deliveryWebhookAuthenticated ? 'Required' : 'Not set'} health={data.config.deliveryWebhookAuthenticated ? 'ok' : 'warn'} hint="Set ARKESEL_WEBHOOK_SECRET so forged delivery callbacks are rejected." />
           )}
           <Row label="Payments" value={data.config.paymentsMode === 'live' ? 'Live' : data.config.paymentsMode === 'test' ? 'Test mode' : 'Not configured'} health={data.config.paymentsMode === 'live' ? 'ok' : isProd ? 'bad' : 'warn'} />
-          <Row label="Email (Resend)" value={data.config.emailConfigured ? 'Configured' : 'Not configured'} health={data.config.emailConfigured ? 'ok' : 'warn'} hint="Needed for customer receipts and admin alert emails." />
+          <EmailRow email={data.config.email} configured={data.config.emailConfigured} />
           <Row label="Database latency" value={`${data.firestoreMs} ms`} health={data.firestoreMs < 1500 ? 'ok' : 'warn'} hint="Time to run this page's four status queries." />
         </div>
       </Card>
@@ -132,6 +133,12 @@ export function SystemSection() {
             value={data.jobs.dataOrders ? timeAgo(data.jobs.dataOrders.lastRunAt) : 'Never run'}
             health={data.jobs.dataOrders ? (data.jobs.dataOrders.ok ? 'ok' : 'bad') : 'warn'}
             hint={data.jobs.dataOrders?.summary}
+          />
+          <Row
+            label="SMS: delivery checks for messages with no receipt (every 30 min)"
+            value={data.jobs.deliveryPoll ? timeAgo(data.jobs.deliveryPoll.lastRunAt) : 'Never run'}
+            health={data.jobs.deliveryPoll ? (data.jobs.deliveryPoll.ok ? 'ok' : 'bad') : 'warn'}
+            hint={data.jobs.deliveryPoll?.summary ?? 'Asks the SMS provider about messages still waiting for a receipt.'}
           />
           <Row
             label="Sender IDs: network approval checks (every 15 min)"
@@ -197,6 +204,41 @@ export function SystemSection() {
           External uptime monitors can poll <code className="font-mono">GET /health/ready</code> (checks the database; returns 503 when unhealthy).
         </p>
       </Card>
+    </div>
+  );
+}
+
+function EmailRow({ email, configured }: { email?: { transport: 'gmail' | 'resend' | 'none'; from: string | null; problem: string | null; lastOkAt?: string; lastErrorAt?: string; lastError?: string }; configured: boolean }) {
+  const [testing, setTesting] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+  const failingNow = !!email?.lastErrorAt && (!email.lastOkAt || email.lastErrorAt > email.lastOkAt);
+  const via = email?.transport === 'gmail' ? 'Gmail' : email?.transport === 'resend' ? 'Resend' : 'Not configured';
+  const hint = [
+    email?.from ? `From ${email.from}.` : null,
+    email?.problem ?? null,
+    failingNow ? `Last attempt failed ${timeAgo(email!.lastErrorAt!)}: ${email!.lastError}` : email?.lastOkAt ? `Last email sent ${timeAgo(email.lastOkAt)}.` : null,
+  ].filter(Boolean).join(' ');
+  const test = async () => {
+    setTesting(true);
+    setResult(null);
+    try {
+      const r = await apiFetch<{ ok: boolean; error?: string }>('/admin/system/test-email', { method: 'POST', body: '{}' });
+      setResult(r.ok ? 'Test email sent — check your inbox (and spam folder).' : `Not sent: ${r.error}`);
+    } catch (err) {
+      setResult(err instanceof Error ? err.message : 'Test failed.');
+    } finally {
+      setTesting(false);
+    }
+  };
+  return (
+    <div>
+      <Row label={`Email (${via})`} value={!configured ? 'Not working' : failingNow ? 'Failing' : 'Configured'} health={!configured || failingNow ? 'bad' : 'ok'} hint={hint || 'Needed for customer receipts and admin alert emails.'} />
+      <div className="flex items-center gap-3 mt-1 ml-1">
+        <button type="button" onClick={test} disabled={testing} className="px-2.5 py-1 rounded-md border border-slate-300 bg-white text-[11px] font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60">
+          {testing ? 'Sending…' : 'Send me a test email'}
+        </button>
+        {result && <span role="status" className="text-[11px] text-slate-700">{result}</span>}
+      </div>
     </div>
   );
 }

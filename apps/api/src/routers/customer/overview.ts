@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { getSettings } from '../../services/settings';
 import { listBatchesSince } from '../../repositories/sms';
 import { listOrdersSince } from '../../repositories/dataOrders';
 import { listAssignmentsForProject } from '../../repositories/senderIds';
@@ -77,6 +78,7 @@ router.get('/overview', async (c) => {
   }
   const dataDelivered = orders.filter((o) => o.orderStatus === 'delivered');
   const inProgress = orders.filter((o) => o.paymentStatus === 'paid' && (o.orderStatus === 'payment_confirmed' || o.orderStatus === 'processing'));
+  const delayed = orders.filter((o) => o.orderStatus === 'on_hold');
   const dataGb = dataDelivered.reduce((sum, o) => {
     const m = o.size.replace(/\s/g, '').match(/^([\d.]+)(GB|MB)$/i);
     return sum + (m ? (m[2].toUpperCase() === 'MB' ? parseFloat(m[1]) / 1000 : parseFloat(m[1])) : 0);
@@ -101,7 +103,7 @@ router.get('/overview', async (c) => {
       title: `${o.network} ${o.size} data`,
       detail: `to 0${o.recipientNumber.slice(3)}`,
       amountGhs: (o.amountPesewas ?? Math.round(o.sellPriceGhs * 100)) / 100,
-      status: o.orderStatus === 'delivered' ? 'success' : o.orderStatus === 'refunded' || o.orderStatus === 'failed' ? 'error' : 'info',
+      status: o.orderStatus === 'delivered' ? 'success' : o.orderStatus === 'refunded' || o.orderStatus === 'failed' ? 'error' : o.orderStatus === 'on_hold' ? 'warning' : 'info',
       at: o.paymentConfirmedAt ?? o.createdAt,
       link: `/services/data/orders/${o.id}`,
     })),
@@ -136,6 +138,9 @@ router.get('/overview', async (c) => {
   const notSent = approved.filter((a) => (a.providerStatus ?? 'not_sent') === 'not_sent');
   if (notSent.length > 0) {
     attention.push({ id: 'sender_first_send', tone: 'info', text: `Send a first message from ${notSent.map((a) => `"${a.senderId}"`).slice(0, 2).join(', ')} so our provider can verify it.`, link: '/messaging/sms', action: 'Send' });
+  }
+  if (delayed.length > 0) {
+    attention.push({ id: 'data_delayed', tone: 'warning', text: `${delayed.length} data order${delayed.length === 1 ? ' is' : 's are'} delayed. We'll deliver or refund you automatically within ${(await getSettings(c.env)).payments.dataHoldHours} hours of payment.`, link: delayed.length === 1 ? `/services/data/orders/${delayed[0].id}` : '/services/data/orders', action: 'View' });
   }
   if (inProgress.length > 0) {
     attention.push({ id: 'data_sending', tone: 'info', text: `${inProgress.length} data order${inProgress.length === 1 ? ' is' : 's are'} on the way.`, link: '/services/data/orders', action: 'Track' });

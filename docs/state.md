@@ -1343,3 +1343,46 @@ What the platform does now (`providers/arkeselSenderIds.ts`,
   units sent × provider cost per unit (set on Providers). Data profit =
   per delivered order after gateway and provider top-up fees, minus the
   gateway fee kept on refunded orders. Overview = the two added up.
+
+---
+
+## 23. Change request round 2 (2026-12-21): Task 1, receipts, email, Task 7
+
+**Task 1 — content rules.** `packages/shared/src/lib/contentRules.ts`;
+admin → Settings → SMS → Content rules (block / warn, tester). Checked in
+`sendSmsBatch` (all surfaces) and at campaign creation. Errors read
+"Blocked by ProfJero content rules: …" vs "Refused by SMS provider — …".
+Live test 2026-12-21: the owner's example was refused by the provider's
+API (422 "prohibited content") with no ProfJero rule matching; PROFJERO
+is approved at the provider (registered as "ProfJero", via its dashboard,
+no category/organisation recorded).
+
+**Delivery receipts.** The provider calls back with GET and replaces our
+query string, so the secret is in the path: `/webhooks/arkesel/r/<ARKESEL_WEBHOOK_SECRET>`.
+Without it: 401 + log. `services/deliveryPoll.ts` (every 30 min) asks the
+provider about messages with no receipt after
+`sms.receiptPollAfterMinutes` (default 30).
+
+**Email.** `services/mailer.ts` is the only sender. Gmail first
+(`GMAIL_USER` + `GMAIL_APP_PASSWORD`, SMTP over TLS to smtp.gmail.com:465
+via `cloudflare:sockets`, `lib/smtp.ts`), else Resend (`RESEND_API_KEY` +
+`EMAIL_FROM`, needs a verified domain). Last result in
+`systemStatus/email`; admin → Settings → System shows it and can send a
+test email. Before this change every email failed: `EMAIL_FROM` was not a
+valid address.
+
+**Task 7 — hold instead of instant refund.** New `on_hold` order status
+(`holdReason`: provider_balance / provider_refused / delivery_failed,
+`heldAt`, `holdUntil` = payment + `payments.dataHoldHours` (24)). Operator
+alerted (email `emailOnDataOrderHeld`, bell `data_orders_held`, optional
+SMS via `notifications.adminAlertPhone` + `adminAlertSenderId`); buyer
+told "Delivery delayed…". Admin → Data Orders → On hold: retry / refund,
+single or bulk (`POST /admin/providers/data/orders/bulk`). Every 15 min
+`processHeldOrders` refunds expired holds (after checking the provider)
+and, if `payments.dataAutoRetryOnBalance`, retries the rest oldest first
+while the provider balance covers them. Each retry has its own provider
+reference (`<order>-r<n>`) and runs only after the provider confirms the
+last attempt failed. Refund, delivery and retry are claimed in
+transactions (`refundClaimedAt`); history in `dataOrderEvents`. Lost
+replies (timeouts) are still "needs review", never auto-refunded.
+Reports count held orders separately (not profit, not refunded).

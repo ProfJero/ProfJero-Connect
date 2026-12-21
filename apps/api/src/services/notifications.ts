@@ -4,6 +4,7 @@ import {
   firestoreUpdateDoc,
   type FirestoreDoc,
 } from '../lib/firestore';
+import { emailTransport, sendEmail } from './mailer';
 import type { Env } from '../types/env';
 import type {
   CustomerNotification,
@@ -129,7 +130,7 @@ export async function markNotificationRead(
 // ─────────────────────────────────────────────────────────────────────
 
 async function emailProjectOwner(env: Env, args: NotifyArgs): Promise<void> {
-  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return;
+  if (emailTransport(env) === 'none') return;
 
   const owners = await firestoreQuery(env, 'customers', [
     { field: 'projectId', op: 'EQUAL', value: args.projectId },
@@ -145,26 +146,12 @@ async function emailProjectOwner(env: Env, args: NotifyArgs): Promise<void> {
   const name =
     typeof owner.data.displayName === 'string' ? owner.data.displayName : '';
 
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${env.RESEND_API_KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from: env.EMAIL_FROM,
-      to: [to],
-      subject: args.title,
-      html: renderEmail({ name, title: args.title, body: args.body, href }),
-      text: `${args.title}\n\n${args.body}${href ? `\n\n${href}` : ''}`,
-    }),
-    signal: AbortSignal.timeout(8000),
+  await sendEmail(env, {
+    to: [to],
+    subject: args.title,
+    html: renderEmail({ name, title: args.title, body: args.body, href }),
+    text: `${args.title}\n\n${args.body}${href ? `\n\n${href}` : ''}`,
   });
-
-  if (!res.ok) {
-    const body = await res.text();
-    console.error(`[notifications] Resend failed (${res.status}): ${body}`);
-  }
 }
 
 function escapeHtml(s: string): string {
@@ -207,25 +194,13 @@ export async function emailAddress(
   env: Env,
   args: { to: string; title: string; body: string; link?: string | null },
 ): Promise<void> {
-  try {
-    if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return;
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.to)) return;
-    const appUrl = env.CUSTOMER_APP_URL?.replace(/\/+$/, '') ?? null;
-    const href = appUrl && args.link ? `${appUrl}${args.link}` : appUrl;
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: env.EMAIL_FROM,
-        to: [args.to],
-        subject: args.title,
-        html: renderEmail({ name: '', title: args.title, body: args.body, href }),
-        text: `${args.title}\n\n${args.body}${href ? `\n\n${href}` : ''}`,
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) console.error(`[notifications] Resend failed (${res.status}): ${await res.text()}`);
-  } catch (err) {
-    console.error('[notifications] emailAddress failed:', err);
-  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.to)) return;
+  const appUrl = env.CUSTOMER_APP_URL?.replace(/\/+$/, '') ?? null;
+  const href = appUrl && args.link ? `${appUrl}${args.link}` : appUrl;
+  await sendEmail(env, {
+    to: [args.to],
+    subject: args.title,
+    html: renderEmail({ name: '', title: args.title, body: args.body, href }),
+    text: `${args.title}\n\n${args.body}${href ? `\n\n${href}` : ''}`,
+  });
 }

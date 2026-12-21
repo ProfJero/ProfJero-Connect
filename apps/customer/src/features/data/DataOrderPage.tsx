@@ -125,6 +125,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
   const status = dataOrderStatus(order);
   const paid = order.paymentStatus === 'paid';
   const sending = paid && (order.orderStatus === 'payment_confirmed' || order.orderStatus === 'processing');
+  const delayed = order.orderStatus === 'on_hold';
   const delivered = order.orderStatus === 'delivered';
   const failedOrRefunded = order.orderStatus === 'failed' || order.orderStatus === 'refunded';
   const unpaidFinal = order.orderStatus === 'pending_payment' && (order.paymentStatus === 'failed' || order.paymentStatus === 'abandoned');
@@ -137,13 +138,15 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
         ? 'Not delivered'
         : unpaidFinal
           ? 'Payment not completed'
-          : sending
-            ? 'Order received — pending'
-            : 'Confirming your payment…';
+          : delayed
+            ? 'Delivery delayed'
+            : sending
+              ? 'Order received — pending'
+              : 'Confirming your payment…';
 
   const steps: Array<{ label: string; icon: typeof CreditCard; state: 'done' | 'active' | 'todo' | 'bad' }> = [
     { label: 'Paid', icon: CreditCard, state: paid ? 'done' : unpaidFinal ? 'bad' : 'active' },
-    { label: 'Pending', icon: Hourglass, state: delivered || failedOrRefunded ? (delivered ? 'done' : 'bad') : sending ? 'active' : 'todo' },
+    { label: delayed ? 'Delayed' : 'Pending', icon: Hourglass, state: delivered || failedOrRefunded ? (delivered ? 'done' : 'bad') : sending || delayed ? 'active' : 'todo' },
     { label: order.orderStatus === 'refunded' ? 'Refunded' : 'Delivered', icon: order.orderStatus === 'refunded' ? RotateCcw : Wifi, state: delivered || order.orderStatus === 'refunded' ? 'done' : 'todo' },
   ];
 
@@ -155,13 +158,13 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
             'w-16 h-16 rounded-full mx-auto flex items-center justify-center',
             delivered ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
               : failedOrRefunded || unpaidFinal ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-              : sending ? 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
+              : sending || delayed ? 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
               : 'bg-blue-50 text-[#1764e0] dark:bg-blue-500/15 dark:text-blue-300',
           )}
         >
           {delivered ? <CheckCircle2 className="w-8 h-8" strokeWidth={2} />
             : failedOrRefunded || unpaidFinal ? <XCircle className="w-8 h-8" strokeWidth={2} />
-            : sending ? <Hourglass className="w-8 h-8" strokeWidth={2} />
+            : sending || delayed ? <Hourglass className="w-8 h-8" strokeWidth={2} />
             : <Loader2 className="w-8 h-8 animate-spin" strokeWidth={2} />}
         </span>
         <h1 className="mt-4 text-xl font-bold text-slate-900 dark:text-slate-100">{heading}</h1>
@@ -176,7 +179,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
             {guest ? ' — keep your order ID to track it.' : ' — we’ll notify you when it’s delivered.'}
           </p>
         )}
-        {sending && (
+        {(sending || delayed) && (
           <button
             type="button"
             onClick={() => setManual((n) => n + 1)}

@@ -12,7 +12,7 @@ import { useAuth } from '../../lib/auth';
 import { formatDateTime, timeAgo } from '../../lib/datetime';
 import { cn } from '../../lib/utils';
 
-type OrderStatus = 'pending_payment' | 'payment_confirmed' | 'processing' | 'delivered' | 'failed' | 'refunded';
+type OrderStatus = 'pending_payment' | 'payment_confirmed' | 'processing' | 'on_hold' | 'delivered' | 'failed' | 'refunded';
 
 interface AdminDataOrder {
   id: string;
@@ -42,12 +42,17 @@ interface AdminDataOrder {
   refundError: string | null;
   refundedAt: string | null;
   providerCheckedAt?: string | null;
+  holdReason?: 'provider_balance' | 'provider_refused' | 'delivery_failed' | null;
+  holdUntil?: string | null;
+  heldAt?: string | null;
+  attempts?: number;
   createdAt: string;
   updatedAt: string;
 }
 
 const FILTERS: Array<{ id: string; label: string; query: string }> = [
   { id: 'all', label: 'All', query: '' },
+  { id: 'on_hold', label: 'On hold', query: 'status=on_hold' },
   { id: 'review', label: 'Needs attention', query: 'review=1' },
   { id: 'processing', label: 'Pending', query: 'status=processing' },
   { id: 'delivered', label: 'Delivered', query: 'status=delivered' },
@@ -61,6 +66,7 @@ const STATUS: Record<OrderStatus, { label: string; cls: string; dot: string }> =
   pending_payment: { label: 'Awaiting payment', cls: 'bg-slate-100 text-slate-700 ring-slate-300', dot: 'bg-slate-400' },
   payment_confirmed: { label: 'Paid', cls: 'bg-blue-50 text-blue-800 ring-blue-200', dot: 'bg-blue-500' },
   processing: { label: 'Pending', cls: 'bg-amber-50 text-amber-800 ring-amber-200', dot: 'bg-amber-500' },
+  on_hold: { label: 'On hold', cls: 'bg-orange-50 text-orange-900 ring-orange-300', dot: 'bg-orange-500' },
   delivered: { label: 'Delivered', cls: 'bg-emerald-50 text-emerald-800 ring-emerald-200', dot: 'bg-emerald-500' },
   failed: { label: 'Failed', cls: 'bg-rose-50 text-rose-800 ring-rose-200', dot: 'bg-rose-500' },
   refunded: { label: 'Refunded', cls: 'bg-violet-50 text-violet-800 ring-violet-200', dot: 'bg-violet-500' },
@@ -100,6 +106,29 @@ export function DataOrdersPage() {
   const [note, setNote] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const toggleSel = (id: string) => setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+
+  const bulk = async (action: 'retry' | 'refund', ids: string[]) => {
+    if (ids.length === 0) return;
+    const msg = action === 'retry'
+      ? `Retry delivery of ${ids.length} held order${ids.length === 1 ? '' : 's'} now (oldest first)?\n\nEach one is checked with the provider first, so nothing is delivered twice. Top up the provider wallet first if its balance was the problem.`
+      : `Refund ${ids.length} order${ids.length === 1 ? '' : 's'} in full now?\n\nEach one is checked with the provider first; a delivered bundle is never refunded.`;
+    if (!window.confirm(msg)) return;
+    setBusy(`bulk:${action}`);
+    setNote(null);
+    try {
+      const res = await apiFetch<{ done: number; failed: number; results: Array<{ id: string; ok: boolean; status?: string; error?: string }> }>('/admin/providers/data/orders/bulk', { method: 'POST', body: JSON.stringify({ action, ids }) });
+      const firstErr = res.results.find((r) => !r.ok)?.error;
+      setNote({ tone: res.failed ? 'error' : 'ok', text: `${action === 'retry' ? 'Retried' : 'Refunded'} ${res.done} of ${ids.length}.${firstErr ? ` First problem: ${firstErr}` : ''}` });
+      setSelected(new Set());
+      reload();
+    } catch (err) {
+      setNote({ tone: 'error', text: err instanceof Error ? err.message : 'Bulk action failed.' });
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const role = user?.role ?? 'viewer';
   const can = {
@@ -146,6 +175,9 @@ export function DataOrdersPage() {
   const revenue = delivered.reduce((s, o) => s + o.amountGhs, 0);
   const profit = delivered.reduce((s, o) => s + profitOf(o), 0);
   const attention = all.filter((o) => o.needsReview).length;
+  const heldShown = orders.filter((o) => o.orderStatus === 'on_hold');
+  const heldIds = heldShown.map((o) => o.id);
+  const selectedHeld = heldIds.filter((id) => selected.has(id));
 
   const btn = 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border text-[11px] font-semibold disabled:opacity-50 transition whitespace-nowrap';
 
@@ -220,6 +252,27 @@ export function DataOrdersPage() {
         </div>
       )}
 
+      {heldShown.length > 0 && (can.retry || can.refund) && (
+        <Card className="p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-orange-200">
+          <div className="text-xs text-slate-800">
+            <strong>{heldShown.length} order{heldShown.length === 1 ? '' : 's'} on hold.</strong>{' '}
+            {selectedHeld.length > 0 ? `${selectedHeld.length} selected.` : 'Select orders, or act on all of them.'} Held orders are refunded automatically when their time runs out.
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {can.retry && (
+              <button type="button" disabled={busy !== null} onClick={() => bulk('retry', selectedHeld.length ? selectedHeld : heldIds)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#1976d2] text-white text-xs font-semibold hover:bg-[#155cd0] disabled:opacity-60">
+                {busy === 'bulk:retry' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />} Retry {selectedHeld.length ? 'selected' : 'all'}
+              </button>
+            )}
+            {can.refund && (
+              <button type="button" disabled={busy !== null} onClick={() => bulk('refund', selectedHeld.length ? selectedHeld : heldIds)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-300 bg-white text-rose-800 text-xs font-semibold hover:bg-rose-50 disabled:opacity-60">
+                {busy === 'bulk:refund' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />} Refund {selectedHeld.length ? 'selected' : 'all'}
+              </button>
+            )}
+          </div>
+        </Card>
+      )}
+
       {error && !data ? (
         <Card className="p-6 text-sm text-rose-800">{error.message}</Card>
       ) : loading && !data ? (
@@ -236,6 +289,7 @@ export function DataOrdersPage() {
             <table className="w-full text-xs">
               <thead className="bg-slate-50 text-slate-700 text-left border-b border-slate-200">
                 <tr>
+                  {heldShown.length > 0 && <th scope="col" className="pl-4 py-3 w-8"><span className="sr-only">Select</span></th>}
                   <th scope="col" className="px-4 py-3 font-semibold">Bundle</th>
                   <th scope="col" className="px-4 py-3 font-semibold">Customer</th>
                   <th scope="col" className="px-4 py-3 font-semibold">Number</th>
@@ -256,7 +310,14 @@ export function DataOrdersPage() {
                   const unpaidNote = o.orderStatus === 'pending_payment' && o.paymentStatus !== 'pending' ? (o.paymentStatus === 'abandoned' ? 'Checkout abandoned' : 'Payment failed') : null;
                   return (
                     <Fragment key={o.id}>
-                      <tr className={cn('align-top hover:bg-slate-50/70', o.needsReview && 'bg-rose-50/50')}>
+                      <tr className={cn('align-top hover:bg-slate-50/70', o.needsReview && 'bg-rose-50/50', o.orderStatus === 'on_hold' && 'bg-orange-50/40')}>
+                        {heldShown.length > 0 && (
+                          <td className="pl-4 py-3">
+                            {o.orderStatus === 'on_hold' && (
+                              <input type="checkbox" aria-label={`Select ${o.bundleLabel} to ${phone(o.recipientNumber)}`} checked={selected.has(o.id)} onChange={() => toggleSel(o.id)} />
+                            )}
+                          </td>
+                        )}
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2">
                             <span className={cn('px-1.5 py-px rounded text-[10px] font-bold shrink-0', networkChip(o.network))}>{o.network}</span>
@@ -304,9 +365,9 @@ export function DataOrdersPage() {
                                 {isBusy('refresh') ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />} Check
                               </button>
                             )}
-                            {can.retry && paid && o.needsReview && !o.providerOrderId && !closed && (
+                            {can.retry && paid && ((o.needsReview && !o.providerOrderId) || o.orderStatus === 'on_hold') && !closed && (
                               <button type="button" disabled={busy !== null} onClick={() => act(o, 'retry')} className={cn(btn, 'border-blue-300 bg-white text-blue-800 hover:bg-blue-50')}>
-                                {isBusy('retry') ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />} Resend
+                                {isBusy('retry') ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />} {o.orderStatus === 'on_hold' ? 'Retry' : 'Resend'}
                               </button>
                             )}
                             {can.deliver && paid && (o.orderStatus === 'processing' || o.orderStatus === 'payment_confirmed' || (o.needsReview && o.orderStatus === 'pending_payment')) && (
@@ -324,7 +385,7 @@ export function DataOrdersPage() {
                       </tr>
                       {expanded && (
                         <tr className="bg-slate-50">
-                          <td colSpan={7} className="px-4 py-3">
+                          <td colSpan={heldShown.length > 0 ? 8 : 7} className="px-4 py-3">
                             <dl className="grid grid-cols-2 md:grid-cols-4 gap-x-6 gap-y-2 text-[11px]">
                               <Detail label="Order ID" value={o.id} mono />
                               <Detail label="Bundle" value={o.bundleLabel} />
@@ -337,6 +398,9 @@ export function DataOrdersPage() {
                               <Detail label="Provider order" value={o.providerOrderId ?? '—'} mono />
                               <Detail label="Provider status" value={o.providerStatus ?? '—'} />
                               <Detail label="Last checked" value={o.providerCheckedAt ? timeAgo(o.providerCheckedAt) : '—'} />
+                              {o.heldAt && <Detail label="On hold since" value={formatDateTime(o.heldAt)} />}
+                              {o.holdUntil && o.orderStatus === 'on_hold' && <Detail label="Auto-refund at" value={formatDateTime(o.holdUntil)} />}
+                              {o.attempts && o.attempts > 1 && <Detail label="Delivery attempts" value={String(o.attempts)} />}
                               {o.refundedAt && <Detail label="Refunded" value={formatDateTime(o.refundedAt)} />}
                               {(o.providerError || o.refundError) && (
                                 <div className="col-span-2 md:col-span-4">

@@ -925,6 +925,105 @@ await step('provider test: super admins only; the temporary diagnostics route is
   assert.equal(ok.body.profjeroRules, 'no ProfJero rule matched');
 });
 
+await step('email: the Gmail sender speaks SMTP correctly; a bad sender address is reported, not hidden', async () => {
+  const { smtpSend, SmtpError } = await import('../src/lib/smtp');
+  const { emailConfigSummary } = await import('../src/services/mailer');
+  // Scripted fake mail server on a pair of in-memory streams.
+  const toClient = new TransformStream<Uint8Array, Uint8Array>();
+  const toServer = new TransformStream<Uint8Array, Uint8Array>();
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const seen: string[] = [];
+  let data = '';
+  const server = (async (authOk: boolean) => {
+    const w = toClient.writable.getWriter();
+    const r = toServer.readable.getReader();
+    const say = (l: string) => w.write(enc.encode(`${l}\r\n`));
+    await say('220 smtp.gmail.com ESMTP ready');
+    let buf = '';
+    let inData = false;
+    for (;;) {
+      const { value, done } = await r.read();
+      if (done) break;
+      buf += dec.decode(value);
+      let nl: number;
+      while ((nl = buf.indexOf('\r\n')) >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 2);
+        if (inData) {
+          if (line === '.') { inData = false; await say('250 2.0.0 OK queued'); } else data += `${line}\n`;
+          continue;
+        }
+        seen.push(line.startsWith('AUTH PLAIN') ? 'AUTH PLAIN <hidden>' : line);
+        if (line.startsWith('EHLO')) { await say('250-smtp.gmail.com at your service'); await say('250 AUTH LOGIN PLAIN'); }
+        else if (line.startsWith('AUTH PLAIN')) await say(authOk ? '235 2.7.0 Accepted' : '535-5.7.8 Username and Password not accepted.');
+        else if (line.startsWith('MAIL FROM') || line.startsWith('RCPT TO')) await say('250 2.1.0 OK');
+        else if (line === 'DATA') { inData = true; await say('354 Go ahead'); }
+        else if (line === 'QUIT') { await say('221 2.0.0 closing'); await w.close(); return; }
+      }
+    }
+  })(true);
+  await smtpSend({ readable: toClient.readable, writable: toServer.writable }, {
+    user: 'profjero.org@gmail.com', pass: 'abcd efgh ijkl mnop', fromName: 'ProfJero Connect', to: ['customer@example.com'],
+    subject: 'Délivery update ✓', text: 'Your bundle is on hold.', html: '<p>Your bundle is on hold.</p>',
+  });
+  await server;
+  assert.deepEqual(seen, ['EHLO profjeroconnect', 'AUTH PLAIN <hidden>', 'MAIL FROM:<profjero.org@gmail.com>', 'RCPT TO:<customer@example.com>', 'DATA', 'QUIT']);
+  assert.match(data, /^From: ProfJero Connect <profjero\.org@gmail\.com>$/m);
+  assert.match(data, /^Subject: =\?UTF-8\?B\?/m, 'non-ASCII subject encoded');
+  assert.match(data, /Content-Type: multipart\/alternative/);
+  assert.match(data, /Content-Transfer-Encoding: base64/);
+
+  // A wrong app password surfaces Gmail's refusal.
+  const c2 = new TransformStream<Uint8Array, Uint8Array>();
+  const s2 = new TransformStream<Uint8Array, Uint8Array>();
+  const w2 = c2.writable.getWriter();
+  (async () => {
+    const r = s2.readable.getReader();
+    await w2.write(enc.encode('220 ready\r\n'));
+    await r.read(); await w2.write(enc.encode('250 hi\r\n'));
+    await r.read(); await w2.write(enc.encode('535 5.7.8 Username and Password not accepted\r\n'));
+  })();
+  await assert.rejects(
+    smtpSend({ readable: c2.readable, writable: s2.writable }, { user: 'profjero.org@gmail.com', pass: 'wrong', fromName: 'X', to: ['a@example.com'], subject: 's', text: 't' }),
+    (e: unknown) => e instanceof SmtpError && e.code === 535 && /Sign-in refused/.test(e.message),
+  );
+
+  // Config checks: the broken live setting would be flagged; Gmail is preferred when set.
+  assert.match(String(emailConfigSummary({ ...h.env, EMAIL_FROM: 'ProfJero Connect' } as Env).problem), /not a valid address/);
+  assert.match(String(emailConfigSummary({ ...h.env, EMAIL_FROM: 'ProfJero <profjero.org@gmail.com>' } as Env).problem), /free-mail/);
+  assert.equal(emailConfigSummary({ ...h.env, GMAIL_USER: 'profjero.org@gmail.com', GMAIL_APP_PASSWORD: 'x' } as Env).transport, 'gmail');
+  assert.equal(emailConfigSummary(h.env).problem, null);
+});
+
+await step('messages with no receipt are settled by the 30-minute check with the provider', async () => {
+  const LIVE2: Partial<Env> = { SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' };
+  cloud.provider.mode = 'ok';
+  const before = Number(walletOf(kojo.pid).availableUnits);
+  const sent = await call('POST', '/customer/sms/send', { token: kojo.token, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'KOJOSTORE', message: 'Your parcel is ready.', recipients: ['0241112297', '0241112298'] }, env: LIVE2 });
+  assert.equal(sent.status, 201, JSON.stringify(sent.body));
+  await drainBackground();
+  const recs = cloud.list('smsRecords').filter((x) => x.data.batchId === sent.body.batch.id);
+  assert.equal(recs.length, 2);
+  // No receipt arrives; an hour passes; the provider knows one delivered, one still pending.
+  const old = new Date(Date.now() - 60 * 60_000).toISOString();
+  for (const r of recs) cloud.put(`smsRecords/${r.id}`, { ...cloud.get(`smsRecords/${r.id}`)!, updatedAt: old });
+  cloud.provider.reports.set(String(recs[0].data.providerMessageId), 'DELIVERED');
+  cloud.provider.reports.set(String(recs[1].data.providerMessageId), 'SUBMITTED');
+  const { pollPendingDeliveries } = await import('../src/services/deliveryPoll');
+  const r = await pollPendingDeliveries({ ...h.env, ...LIVE2 } as Env);
+  assert.ok(r.polled >= 2 && r.updated >= 1, JSON.stringify(r));
+  assert.equal(cloud.get(`smsRecords/${recs[0].id}`)!.status, 'delivered');
+  assert.equal(cloud.get(`smsRecords/${recs[1].id}`)!.status, 'submitted');
+  assert.ok(String(cloud.get(`smsRecords/${recs[1].id}`)!.updatedAt) > old, 'touched so the next run moves on');
+  // Running again changes nothing and charges nothing twice.
+  await pollPendingDeliveries({ ...h.env, ...LIVE2 } as Env);
+  assert.equal(before - Number(walletOf(kojo.pid).availableUnits), 2);
+  assertIntegrity();
+  // The mock provider has nothing to ask.
+  assert.equal((await pollPendingDeliveries(h.env)).polled, 0);
+});
+
 // The SMS provider's cost per unit, as set on Providers.
 cloud.put('providers/sms_gw_01', { service: 'sms', label: 'SMS gateway', status: 'active', costPerUnitGhs: 0.025, driver: 'arkesel', updatedAt: new Date().toISOString(), updatedBy: 'root' });
 
