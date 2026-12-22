@@ -23,6 +23,7 @@ import {
 } from '../services/dataRouting';
 import { resetAlertsCache } from '../services/alerts';
 import { adminNumberCheck } from '../services/numberCheck';
+import { getProviderPerformance, refreshProviderPerformance, shadowReport } from '../services/routingPerformance';
 import type { AuthVariables, Env } from '../types/env';
 
 /**
@@ -187,6 +188,32 @@ adminDataProvidersRouter.post('/check-number', requireRole('super_admin', 'admin
   const phone = typeof body?.phone === 'string' ? body.phone.slice(0, 20) : '';
   if (!phone) throw new HTTPException(400, { message: 'Enter a phone number.' });
   return c.json(await adminNumberCheck(c.env, phone));
+});
+
+/** GET /performance?days= — delivery record per provider and network, and the smart-routing shadow comparison. */
+adminDataProvidersRouter.get('/performance', READERS, async (c) => {
+  const days = Math.min(Math.max(Number(c.req.query('days')) || 7, 1), 60);
+  const [perf, shadow, { dataRouting }] = await Promise.all([getProviderPerformance(c.env), shadowReport(c.env, days), getSettings(c.env)]);
+  return c.json({
+    performance: perf.rows,
+    computedAt: perf.computedAt,
+    windowDays: perf.windowDays,
+    shadow: { days, ...shadow },
+    mode: dataRouting.mode,
+    smartShadow: dataRouting.smartShadow,
+    weights: {
+      failurePenaltyGhs: dataRouting.smartFailurePenaltyGhs,
+      minutePenaltyGhs: dataRouting.smartMinutePenaltyGhs,
+      minSamples: dataRouting.smartMinSamples,
+      windowDays: dataRouting.smartWindowDays,
+    },
+  });
+});
+
+/** POST /performance/refresh — recompute now instead of waiting for the 15-minute job. */
+adminDataProvidersRouter.post('/performance/refresh', OPERATORS, async (c) => {
+  const rows = await refreshProviderPerformance(c.env);
+  return c.json({ performance: rows });
 });
 
 adminDataProvidersRouter.get('/refunds-due', requireRole('super_admin', 'admin', 'finance', 'support', 'viewer'), async (c) => {

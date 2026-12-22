@@ -612,6 +612,90 @@ await step('admin "Check an MTN number": fresh answer, reason when it can\'t run
 });
 
 // =====================================================================
+section('Smart routing (shadow and smart modes)');
+// =====================================================================
+
+const { clearPerformanceMemo } = await import('../src/services/routingPerformance');
+const { smartScore, smoothedSuccessRate } = await import('@profjero/shared');
+function seedPerformance(rows: Array<{ provider: string; network: string; delivered: number; failed: number; medianMinutes: number | null }>) {
+  cloud.put('providerStats/current', {
+    computedAt: new Date().toISOString(),
+    windowDays: 7,
+    rows: rows.map((r) => ({ ...r, attempts: r.delivered + r.failed, notAccepted: 0, rawSuccessRate: r.delivered / Math.max(1, r.delivered + r.failed), successRate: smoothedSuccessRate(r.delivered, r.failed, 20) })),
+  });
+  clearPerformanceMemo();
+}
+
+await step('score maths: price plus failure and slowness penalties; a new provider starts at 90%', async () => {
+  const w = { smartFailurePenaltyGhs: 3, smartMinutePenaltyGhs: 0.02 };
+  assert.equal(smartScore(4, 1, null, w), 4);
+  assert.equal(smartScore(3.9, 0.5, 10, w), 5.6);
+  assert.equal(smoothedSuccessRate(0, 0, 20), 0.9);
+  assert.ok(Math.abs(smoothedSuccessRate(10, 10, 20) - (10 + 18) / 40) < 1e-9);
+});
+
+await step('priority mode + shadow: the order goes by priority, and the smart pick is recorded beside it', async () => {
+  await routing({ mode: 'priority', priority: ['ordermart', 'dataplug', 'elitedata'], providers: providersCfg(true, true), smartShadow: true });
+  cloud.ordermart.mode = 'processing';
+  cloud.dataplug.mode = 'processing';
+  // OrderMart is cheaper (3.90 vs 4.00) but has been failing half its MTN orders.
+  seedPerformance([
+    { provider: 'ordermart', network: 'MTN', delivered: 50, failed: 50, medianMinutes: 2 },
+    { provider: 'dataplug', network: 'MTN', delivered: 98, failed: 2, medianMinutes: 3 },
+  ]);
+  const id = await buyAndPay('mtn_1gb', '0241234601');
+  const r = order(id).routing as { chosen: string; shadowChosen: string; scores: Array<{ provider: string; score: number }> };
+  assert.deepEqual([order(id).provider, r.chosen, r.shadowChosen], ['ordermart', 'ordermart', 'dataplug']);
+  assert.deepEqual(r.scores.map((x) => x.provider), ['dataplug', 'ordermart']);
+  const rep = await call('GET', '/admin/providers/data/routing/performance', { token: viewer });
+  assert.equal(rep.status, 200, JSON.stringify(rep.body));
+  assert.ok(rep.body.shadow.compared >= 1);
+  assert.ok(rep.body.shadow.disagreed.some((d: { orderId: string; smart: string }) => d.orderId === id && d.smart === 'dataplug'));
+});
+
+await step('smart mode: the best score wins; with equal records the cheaper provider wins', async () => {
+  await routing({ mode: 'smart' });
+  const a = await buyAndPay('mtn_1gb', '0241234602');
+  assert.equal(order(a).provider, 'dataplug');
+  assert.equal((order(a).routing as { chosen: string }).chosen, 'dataplug');
+  seedPerformance([
+    { provider: 'ordermart', network: 'MTN', delivered: 95, failed: 5, medianMinutes: 2 },
+    { provider: 'dataplug', network: 'MTN', delivered: 95, failed: 5, medianMinutes: 2 },
+  ]);
+  const b = await buyAndPay('mtn_1gb', '0241234603');
+  assert.equal(order(b).provider, 'ordermart');
+});
+
+await step('smart mode keeps the safety rules: a switched-off or failed provider is never picked, handover still works', async () => {
+  seedPerformance([
+    { provider: 'ordermart', network: 'MTN', delivered: 99, failed: 1, medianMinutes: 1 },
+    { provider: 'dataplug', network: 'MTN', delivered: 50, failed: 50, medianMinutes: 9 },
+  ]);
+  await routing({ providers: providersCfg(false, true) });
+  const a = await buyAndPay('mtn_1gb', '0241234604');
+  assert.equal(order(a).provider, 'dataplug', 'only DataPlug is switched on');
+  await routing({ providers: providersCfg(true, true) });
+  cloud.ordermart.mode = 'noFunds';
+  const b = await buyAndPay('mtn_1gb', '0241234605');
+  assert.equal(order(b).provider, 'dataplug', 'OrderMart did not take it: handed to the next best');
+  cloud.ordermart.mode = 'processing';
+});
+
+await step('performance is worked out from real attempts; number problems are not held against a provider', async () => {
+  const { refreshProviderPerformance } = await import('../src/services/routingPerformance');
+  const rows = await refreshProviderPerformance(h.env);
+  const om = rows.find((r) => r.provider === 'ordermart' && r.network === 'MTN')!;
+  assert.ok(om.attempts > 0);
+  const docs = [...cloud.list('dataOrderAttempts')].filter((d) => d.data.provider === 'ordermart' && d.data.network === 'MTN');
+  assert.equal(om.delivered, docs.filter((d) => d.data.status === 'delivered').length);
+  assert.equal(om.failed, docs.filter((d) => d.data.status === 'failed').length);
+  assert.ok(docs.some((d) => d.data.status === 'rejected'), 'fixture has a number rejection');
+  assert.equal((await call('POST', '/admin/providers/data/routing/performance/refresh', { token: viewer, body: {} })).status, 403);
+  assert.equal((await call('POST', '/admin/providers/data/routing/performance/refresh', { token: root, body: {} })).status, 200);
+  await routing({ mode: 'priority' });
+});
+
+// =====================================================================
 section('Admin');
 // =====================================================================
 

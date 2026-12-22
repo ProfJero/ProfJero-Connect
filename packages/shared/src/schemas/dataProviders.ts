@@ -35,9 +35,22 @@ export type DataProviderConfig = z.infer<typeof ProviderConfigSchema>;
  * - priority: orders go to the first eligible provider in `priority`;
  *   another provider is tried only when the current one definitely did
  *   not take the order.
+ * - smart: eligible providers are ranked by expected cost: price, plus a
+ *   penalty for each one's recent failure rate and delivery time.
+ *   Same eligibility and safety rules as priority.
  */
 export const DataRoutingSettingsSchema = z.object({
-  mode: z.enum(['legacy', 'priority']).default('legacy'),
+  mode: z.enum(['legacy', 'priority', 'smart']).default('legacy'),
+  /** In priority mode, also work out what smart routing would pick (recorded only; nothing changes). */
+  smartShadow: z.boolean().default(true),
+  /** What a failed delivery costs us (delay, handover, a worried customer), in GH₵. */
+  smartFailurePenaltyGhs: z.number().min(0).max(50).default(3),
+  /** What each minute of typical delivery time costs, in GH₵. */
+  smartMinutePenaltyGhs: z.number().min(0).max(1).default(0.02),
+  /** Attempts before a provider's own record outweighs the starting assumption (90% success). */
+  smartMinSamples: z.number().int().min(1).max(500).default(20),
+  /** How far back delivery performance is measured. */
+  smartWindowDays: z.number().int().min(1).max(60).default(7),
   priority: z.array(DataProviderIdSchema).min(1).max(3)
     .refine((a) => new Set(a).size === a.length, { message: 'Each provider once.' })
     .default(['ordermart', 'dataplug', 'elitedata']),
@@ -148,12 +161,59 @@ export const RoutingCandidateSchema = z.object({
 });
 export type RoutingCandidate = z.infer<typeof RoutingCandidateSchema>;
 
+/** A provider's expected cost for one order under smart routing (lower is better). */
+export const RoutingScoreSchema = z.object({
+  provider: DataProviderIdSchema,
+  score: z.number(),
+  costGhs: z.number(),
+  successRate: z.number(),
+  medianMinutes: z.number().nullable(),
+  samples: z.number(),
+});
+export type RoutingScore = z.infer<typeof RoutingScoreSchema>;
+
 export const RoutingDecisionSchema = z.object({
   mode: z.string(),
   at: z.string(),
   chosen: DataProviderIdSchema.nullable(),
   candidates: z.array(RoutingCandidateSchema),
+  /** Smart-routing scores of the eligible providers (smart mode, or priority with shadow on). */
+  scores: z.array(RoutingScoreSchema).optional(),
+  /** Priority mode with shadow on: what smart routing would have picked. */
+  shadowChosen: DataProviderIdSchema.nullable().optional(),
 });
+
+/** Recent delivery performance of one provider on one network. */
+export const ProviderPerformanceSchema = z.object({
+  provider: DataProviderIdSchema,
+  network: z.string(),
+  attempts: z.number(),
+  delivered: z.number(),
+  failed: z.number(),
+  notAccepted: z.number(),
+  /** Delivered ÷ (delivered + failed), before smoothing. Null with no finished attempts. */
+  rawSuccessRate: z.number().nullable(),
+  /** Smoothed towards 90% until there are enough attempts. */
+  successRate: z.number(),
+  medianMinutes: z.number().nullable(),
+});
+export type ProviderPerformance = z.infer<typeof ProviderPerformanceSchema>;
+
+/**
+ * Expected cost of sending an order to a provider: its price plus the
+ * penalty for failing (weighted by its failure rate) and for slowness.
+ * Pure and shared so admin screens show the same maths.
+ */
+export function smartScore(costGhs: number, successRate: number, medianMinutes: number | null, s: Pick<DataRoutingSettings, 'smartFailurePenaltyGhs' | 'smartMinutePenaltyGhs'>): number {
+  const score = costGhs + (1 - successRate) * s.smartFailurePenaltyGhs + (medianMinutes ?? 0) * s.smartMinutePenaltyGhs;
+  return Math.round(score * 10000) / 10000;
+}
+
+/** Success rate smoothed towards a 90% starting assumption until `minSamples` finished attempts. */
+export function smoothedSuccessRate(delivered: number, failed: number, minSamples: number): number {
+  const prior = 0.9;
+  return (delivered + prior * minSamples) / (delivered + failed + minSamples);
+}
 export type RoutingDecision = z.infer<typeof RoutingDecisionSchema>;
 
 /** One package from a provider's live price list. */
