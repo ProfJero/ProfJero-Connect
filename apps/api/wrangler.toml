@@ -39,3 +39,13 @@ crons = [
   "0 4 * * *",
   "0 */6 * * *",
 ]
+# Branch previews (`npx wrangler preview --env production`, run by Workers
+# Builds for every branch other than main). Previews never copy production's
+# settings or secrets, and cron triggers never run on them, so a preview
+# cannot touch live data or double-run the dispatcher. Without secrets the
+# preview answers /health and validation errors only; give it a separate
+# test Firebase project with `npx wrangler preview base-config secret put`
+# to exercise full flows.
+[env.production.previews.vars]
+ENVIRONMENT = "staging"
+ADMIN_APP_URL = "https://manage-profjeroconnect.pages.dev"

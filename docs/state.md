@@ -1460,3 +1460,8 @@ legacy (no longer used for checkout).
   - Adds the security headers to site responses.
 - Base URL shown to developers: one setting, `VITE_PUBLIC_API_URL` (Pages env var) = `https://profjeroconnect.pages.dev/api`. The app itself still calls `VITE_API_URL` (workers.dev), which keeps working for every client.
 - Tests: `npm run test:worker --workspace=customer`; checked end-to-end with `wrangler pages dev dist --binding API_ORIGIN=http://localhost:8787` against the fake API.
+
+## Same-origin customer app + API branch previews (2026-12-22)
+- The customer app calls its own origin: Pages env `VITE_API_URL=/api` (production and preview). The Pages worker forwards `/api/{v1,customer,public,monitor}/*`; `/api` (page), admin and webhook routes are not reachable through the site. The admin app and existing API clients still use workers.dev.
+- Pages preview deployments get the same public env vars as production (they talk to the live API through the binding; Firebase sign-in on preview hosts needs the host in Firebase's authorized domains).
+- API Worker branch previews: Workers Builds previews base config = root `/apps/api`, deploy `npx wrangler preview --env production`. `[env.production.previews.vars]` in wrangler.toml. Previews get no secrets and no crons, so they can't touch live data.

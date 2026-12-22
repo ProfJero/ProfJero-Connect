@@ -5,6 +5,10 @@
  *                 (https://profjeroconnect.pages.dev/api/v1/sms/send is the
  *                 same as …workers.dev/v1/sms/send). The workers.dev address
  *                 keeps working; this is only a second front door.
+ *  - /api/customer/*, /api/public/*, /api/monitor/* → the same, so the
+ *                 customer app talks to its own origin (VITE_API_URL=/api)
+ *                 and no cross-site requests are needed. Admin and webhook
+ *                 routes are deliberately not reachable here.
  *  - /terms, /privacy → static page with the live business details
  *                 (Settings → General) written in on the server, so readers
  *                 without JavaScript also see the registration number.
@@ -19,7 +23,16 @@
  * limits key on the caller's IP, which only the binding preserves.
  */
 
-const API_PREFIX = '/api/v1';
+/** API areas reachable through the site. Anything else under /api stays with the site. */
+const API_AREAS = ['v1', 'customer', 'public', 'monitor'];
+
+function isApiPath(path) {
+  for (const area of API_AREAS) {
+    const prefix = '/api/' + area;
+    if (path === prefix || path.startsWith(prefix + '/')) return true;
+  }
+  return false;
+}
 
 const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
@@ -33,7 +46,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    if (url.pathname === API_PREFIX || url.pathname.startsWith(API_PREFIX + '/')) {
+    if (isApiPath(url.pathname)) {
       return proxyToApi(request, url, env);
     }
 
