@@ -35,9 +35,16 @@ await step('/api/v1/* goes to the API with /api removed; method, headers, body, 
   assert.equal(s.body, '{"a":1}');
 });
 
-await step('/api (the API-keys page) and other paths stay with the site', async () => {
+await step('the customer app\'s own API areas pass through: /api/customer, /api/public, /api/monitor', async () => {
+  for (const [p, want] of [['/api/customer/me', '/customer/me'], ['/api/public/data/bundles', '/public/data/bundles'], ['/api/monitor/client-error', '/monitor/client-error']]) {
+    await run(p, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } });
+    assert.equal(new URL(seen.at(-1).url).pathname, want);
+  }
+});
+
+await step('/api (the API-keys page), admin and webhook routes stay off the proxy', async () => {
   const before = seen.length;
-  for (const p of ['/api', '/api/', '/api/keys', '/apiv1', '/dashboard', '/v1/balance']) {
+  for (const p of ['/api', '/api/', '/api/keys', '/apiv1', '/dashboard', '/v1/balance', '/api/admin/settings', '/api/webhooks/paystack', '/api/customers', '/api/v1x', '/api/publicity']) {
     const r = await run(p);
     assert.equal(await r.text(), `asset ${p}`, p);
   }
@@ -45,11 +52,11 @@ await step('/api (the API-keys page) and other paths stay with the site', async 
 });
 
 await step('no path tricks reach other API routes', async () => {
-  for (const p of ['/api/v1/../admin/settings', '/api/v1/%2e%2e/admin/settings', '/api/v1x/admin']) {
+  for (const p of ['/api/v1/../admin/settings', '/api/v1/%2e%2e/admin/settings', '/api/v1x/admin', '/api/customer/../admin/settings', '/api/public/%2e%2e/webhooks/paystack']) {
     const before = seen.length;
     await run(p);
     const s = seen.length > before ? new URL(seen.at(-1).url).pathname : null;
-    assert.ok(s === null || s.startsWith('/v1/') || s === '/v1', `${p} → ${s}`);
+    assert.ok(s === null || /^\/(v1|customer|public|monitor)(\/|$)/.test(s), `${p} → ${s}`);
   }
 });
 
