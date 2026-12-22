@@ -1,3 +1,4 @@
+import { markOwnerEmailVerified } from '../services/emailSync';
 import {
   AdminCreateSenderIdInputSchema,
   ProjectSenderIdListResponseSchema,
@@ -89,6 +90,18 @@ adminProjectsRouter.get('/:id', async (c) => {
   const project = await getProject(c.env, c.req.param('id'));
   if (!project) throw new HTTPException(404, { message: 'Project not found.' });
   return c.json(ProjectResponseSchema.parse({ project }));
+});
+
+// --- POST /admin/projects/:id/owner/verify-email ---
+// Confirms the owner's current Firebase sign-in email and copies it into
+// our records. Super admin only; audited.
+adminProjectsRouter.post('/:id/owner/verify-email', requireRole('super_admin'), async (c) => {
+  try {
+    return c.json(await markOwnerEmailVerified(c.env, c.req.param('id')));
+  } catch (err) {
+    if (err instanceof DomainError) throw new HTTPException(err.status as 404, { message: err.message });
+    throw err;
+  }
 });
 
 // --- GET /admin/projects/:id/overview?days=7|30|90 ---

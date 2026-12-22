@@ -8,6 +8,7 @@ import {
   BillingCard,
   ApiSettingsCard,
 } from '../../components/settings/SettingsCards';
+import { ConfirmEmailCard } from '../../components/settings/ConfirmEmailCard';
 import { OrgIdentityBanner } from '../../components/settings/OrgIdentityBanner';
 import { OrgInfoCard } from '../../components/settings/OrgInfoCard';
 import { AccountTypeCard, OrgStatCards } from '../../components/settings/OrgSideCards';
@@ -85,7 +86,7 @@ export function SettingsPage() {
         <section id="settings-panel" aria-label={active.label} className="flex-1 w-full min-w-0 space-y-4 scroll-mt-20">
           {/* key: each visit to a tab starts fresh */}
           <div key={tab} className="max-w-3xl">
-            {tab === 'profile' && <ProfileCard />}
+            {tab === 'profile' && <><ConfirmEmailCard /><div className="h-4" /><ProfileCard /></>}
             {tab === 'organisation' && <OrganisationPanel />}
             {tab === 'security' && <SecurityCard />}
             {tab === 'notifications' && <NotificationsCard />}

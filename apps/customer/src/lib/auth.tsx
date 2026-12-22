@@ -57,6 +57,8 @@ interface AuthContextValue {
   needsVerification: boolean;
   /** Email of the signed-in Firebase user (also while unverified / in setup). */
   firebaseEmail: string | null;
+  /** Firebase Auth says the sign-in email is confirmed. */
+  firebaseEmailVerified: boolean;
   /** Name from Google (prefills Complete setup). */
   firebaseDisplayName: string | null;
   /** Password sign-up: creates the login and emails a confirmation link. */
@@ -222,7 +224,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<CustomerUser | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [needsVerification, setNeedsVerification] = useState(false);
-  const [fbInfo, setFbInfo] = useState<{ email: string | null; name: string | null }>({ email: null, name: null });
+  const [fbInfo, setFbInfo] = useState<{ email: string | null; name: string | null; verified?: boolean }>({ email: null, name: null });
   const [isReady, setIsReady] = useState(false);
   const mountedRef = useRef(true);
 
@@ -261,7 +263,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         return { kind: 'signed_out' };
       }
-      if (mountedRef.current) setFbInfo({ email: fbUser.email, name: fbUser.displayName });
+      if (mountedRef.current) setFbInfo({ email: fbUser.email, name: fbUser.displayName, verified: fbUser.emailVerified });
 
       try {
         const me = await api.get<MeResponse>('/customer/me');
@@ -450,6 +452,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await reload(fbUser);
     if (!fbUser.emailVerified) return false;
     await fbUser.getIdToken(true);
+    if (mountedRef.current) setFbInfo({ email: fbUser.email, name: fbUser.displayName, verified: true });
     await loadCustomer(fbUser);
     return true;
   };
@@ -547,6 +550,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         needsSetup,
         needsVerification,
         firebaseEmail: fbInfo.email,
+        firebaseEmailVerified: fbInfo.verified !== false,
         firebaseDisplayName: fbInfo.name,
         sendEmailLink,
         completeEmailLink,

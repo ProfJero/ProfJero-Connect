@@ -1463,4 +1463,22 @@ await step('a changed sign-in email is copied into our records at the next reque
   assert.equal(cloud.get('admins/root')!.email, 'root@ops.example');
 });
 
+await step("a super admin can mark an owner's sign-in email verified; it is audited and copied into our records", async () => {
+  const root = await h.token('root', 'root@ops.example');
+  const t = await h.signUp('switcher', 'switcher.old@example.com', 'Switcher Ltd');
+  const projectId = (await call('GET', '/customer/me', { token: t })).body.customer.projectId;
+  cloud.authUsers.set('switcher.new@example.com', { uid: 'switcher', disabled: false });
+  const viewer = await h.token('viewer', 'viewer@ops.example');
+  assert.equal((await call('POST', `/admin/projects/${projectId}/owner/verify-email`, { token: viewer, body: {} })).status, 403);
+  const r = await call('POST', `/admin/projects/${projectId}/owner/verify-email`, { token: root, body: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.email, 'switcher.new@example.com');
+  assert.equal(r.body.previousEmail, 'switcher.old@example.com');
+  assert.equal((cloud.authUsers.get('switcher.new@example.com') as { emailVerified?: boolean }).emailVerified, true);
+  assert.equal(cloud.get('customers/switcher')!.email, 'switcher.new@example.com');
+  assert.equal(cloud.get(`projects/${projectId}`)!.contactEmail, 'switcher.new@example.com');
+  assert.ok(cloud.list('auditLogs').some((d) => d.data.action === "Marked owner's email verified" && d.data.targetId === projectId));
+  assert.equal((await call('POST', '/admin/projects/nope/owner/verify-email', { token: root, body: {} })).status, 404);
+});
+
 finish('Features suite');

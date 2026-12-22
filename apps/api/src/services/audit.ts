@@ -32,6 +32,7 @@ const RULES: ActionRule[] = [
   { method: 'POST', pattern: /^\/admin\/admins$/, action: 'Invited admin user', category: 'team' },
   { method: 'PATCH', pattern: /^\/admin\/admins\/([^/]+)$/, action: 'Updated admin user', category: 'team' },
   { method: 'PATCH', pattern: /^\/admin\/me$/, action: 'Updated own profile', category: 'team' },
+  { method: 'POST', pattern: /^\/admin\/projects\/([^/]+)\/owner\/verify-email$/, action: "Marked owner's email verified", category: 'projects' },
   { method: 'POST', pattern: /^\/admin\/projects$/, action: 'Created project', category: 'projects' },
   { method: 'PATCH', pattern: /^\/admin\/projects\/([^/]+)$/, action: 'Updated project', category: 'projects' },
   { method: 'DELETE', pattern: /^\/admin\/projects\/([^/]+)$/, action: 'Archived project', category: 'projects' },
