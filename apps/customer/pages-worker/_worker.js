@@ -76,8 +76,8 @@ export default {
     const page = publicPageKind(url.pathname);
     if (page && res.ok && (res.headers.get('content-type') || '').includes('text/html')) {
       let out = page === 'data' ? res : await fillBusiness(res, env, ctx);
-      if (page === 'home') out = await fillHome(out, env);
-      else if (page === 'pricing' || page === 'data') out = await fillPricing(out, env);
+      if (page === 'home') out = await fillHome(out, env, ctx);
+      else if (page === 'pricing' || page === 'data') out = await fillPricing(out, env, ctx);
       return withSecurityHeaders(out);
     }
     return withSecurityHeaders(res);
@@ -122,27 +122,16 @@ function apiUnavailable() {
 
 /* ---------- business details on the legal pages ---------- */
 
-let bizCache = null; // { value, expires }
-
-async function businessDetails(env) {
-  if (bizCache && bizCache.expires > Date.now()) return bizCache.value;
-  try {
-    const req = new Request('https://api.internal/public/business');
-    const res = env.API ? await env.API.fetch(req) : env.API_ORIGIN ? await fetch(new URL('/public/business', env.API_ORIGIN)) : null;
-    if (!res || !res.ok) return bizCache ? bizCache.value : null;
-    const value = (await res.json()).business || null;
-    bizCache = { value, expires: Date.now() + 5 * 60_000 };
-    return value;
-  } catch {
-    return bizCache ? bizCache.value : null;
-  }
+async function businessDetails(env, ctx) {
+  const v = await cachedApi(env, ctx, '/public/business', 5 * 60_000);
+  return v ? v.business || null : null;
 }
 
 const clean = (v) => String(v ?? '').trim().replace(/[.\s]+$/, '');
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-async function fillBusiness(res, env) {
-  const b = await businessDetails(env);
+async function fillBusiness(res, env, ctx) {
+  const b = await businessDetails(env, ctx);
   if (!b) return res;
   const reg = clean(b.registrationNumber);
   const out = new HTMLRewriter()
@@ -174,26 +163,66 @@ async function fillBusiness(res, env) {
 
 /* ---------- live prices on /pricing ---------- */
 
-const priceCache = new Map(); // path → { value, expires }
+/*
+ * API answers used to fill pages, kept fresh without ever making a visitor
+ * wait on a cold API:
+ *  - fresh copy in memory or Cloudflare's cache → used as is;
+ *  - stale copy → served at once, refreshed in the background;
+ *  - no copy → wait at most FILL_BUDGET_MS, then send the page without it
+ *    (the page's own script fills it in the browser) and finish the
+ *    fetch in the background so the next visitor gets it.
+ */
+const memo = new Map(); // path → { value, at }
+const inflight = new Map(); // path → Promise
+const FILL_BUDGET_MS = 1500;
+const cacheKey = (path) => new Request('https://pj-page-cache.internal' + path);
+const edgeCache = () => (typeof caches !== 'undefined' && caches.default ? caches.default : null);
 
-async function apiJson(env, path) {
-  const hit = priceCache.get(path);
-  if (hit && hit.expires > Date.now()) return hit.value;
-  try {
-    const req = new Request('https://api.internal' + path);
-    const res = env.API ? await env.API.fetch(req) : env.API_ORIGIN ? await fetch(new URL(path, env.API_ORIGIN)) : null;
-    if (!res || !res.ok) return hit ? hit.value : null;
-    const value = await res.json();
-    // Short cache: an admin price change shows within a minute.
-    priceCache.set(path, { value, expires: Date.now() + 60_000 });
-    return value;
-  } catch {
-    return hit ? hit.value : null;
-  }
+function refresh(env, path) {
+  if (inflight.has(path)) return inflight.get(path);
+  const p = (async () => {
+    try {
+      const req = new Request('https://api.internal' + path);
+      const res = env.API ? await env.API.fetch(req) : env.API_ORIGIN ? await fetch(new URL(path, env.API_ORIGIN)) : null;
+      if (!res || !res.ok) return null;
+      const value = await res.json();
+      const entry = { value, at: Date.now() };
+      memo.set(path, entry);
+      try {
+        await edgeCache()?.put(cacheKey(path), new Response(JSON.stringify(entry), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=86400' } }));
+      } catch { /* cache is best-effort */ }
+      return value;
+    } catch {
+      return null;
+    } finally {
+      inflight.delete(path);
+    }
+  })();
+  inflight.set(path, p);
+  return p;
 }
 
-async function fillPricing(res, env) {
-  const [sms, data] = await Promise.all([apiJson(env, '/v1/pricing'), apiJson(env, '/public/data/bundles')]);
+export async function cachedApi(env, ctx, path, ttl = 60_000) {
+  let entry = memo.get(path);
+  if (!entry) {
+    try {
+      const hit = await edgeCache()?.match(cacheKey(path));
+      if (hit) { entry = await hit.json(); memo.set(path, entry); }
+    } catch { /* ignore */ }
+  }
+  if (entry && Date.now() - entry.at < ttl) return entry.value;
+  const job = refresh(env, path);
+  ctx?.waitUntil?.(job);
+  if (entry) return entry.value; // stale but instant
+  let timer;
+  const late = new Promise((r) => { timer = setTimeout(() => r(null), FILL_BUDGET_MS); });
+  const value = await Promise.race([job, late]);
+  clearTimeout(timer);
+  return value;
+}
+
+async function fillPricing(res, env, ctx) {
+  const [sms, data] = await Promise.all([cachedApi(env, ctx, '/v1/pricing'), cachedApi(env, ctx, '/public/data/bundles')]);
   const fill = (render, value) => ({
     element(el) {
       if (!value) return; // the page's own script tries again in the browser
@@ -219,8 +248,8 @@ async function fillPricing(res, env) {
 
 /* ---------- the home page ---------- */
 
-async function fillHome(res, env) {
-  const [sms, data, home] = await Promise.all([apiJson(env, '/v1/pricing'), apiJson(env, '/public/data/bundles'), apiJson(env, '/public/home')]);
+async function fillHome(res, env, ctx) {
+  const [sms, data, home] = await Promise.all([cachedApi(env, ctx, '/v1/pricing'), cachedApi(env, ctx, '/public/data/bundles'), cachedApi(env, ctx, '/public/home', 5 * 60_000)]);
   // Fills a slot and marks it done; with no value the page's script fetches it instead.
   const slot = (value, render) => ({
     element(el) {
