@@ -27,6 +27,12 @@ interface ActionRule {
 
 // Most specific first. `target` is the first capture group, if any.
 const RULES: ActionRule[] = [
+  { method: 'POST', pattern: /^\/admin\/providers\/data\/routing\/providers\/(\w+)\/resume$/, action: 'Resumed data provider', category: 'providers' },
+  { method: 'POST', pattern: /^\/admin\/providers\/data\/routing\/providers\/(\w+)\/pause$/, action: 'Paused data provider', category: 'providers' },
+  { method: 'POST', pattern: /^\/admin\/providers\/data\/routing\/providers\/(\w+)\/balance$/, action: 'Refreshed data provider balance', category: 'providers' },
+  { method: 'POST', pattern: /^\/admin\/providers\/data\/routing\/providers\/(\w+)\/sync$/, action: 'Synced data provider prices', category: 'providers' },
+  { method: 'PUT', pattern: /^\/admin\/providers\/data\/routing\/mapping$/, action: 'Changed data package mapping', category: 'providers' },
+  { method: 'POST', pattern: /^\/admin\/providers\/data\/routing\/refunds-due\/([\w-]+)\/settle$/, action: 'Marked provider refund settled', category: 'providers' },
   { method: 'PUT', pattern: /^\/admin\/settings\/(\w+)$/, action: 'Updated settings', category: 'settings' },
   { method: 'POST', pattern: /^\/admin\/admins\/([^/]+)\/reset-link$/, action: 'Issued password reset link', category: 'team' },
   { method: 'POST', pattern: /^\/admin\/admins$/, action: 'Invited admin user', category: 'team' },

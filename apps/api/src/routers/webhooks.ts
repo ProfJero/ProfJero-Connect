@@ -14,7 +14,8 @@ import { getPaymentByReference } from '../repositories/payments';
 import { notifyProject } from '../services/notifications';
 import { timingSafeEqual } from '../services/apiKeys';
 import { EliteDataWebhookSchema } from '@profjero/shared';
-import { confirmDataPayment, handleProviderWebhook, isDataOrderReference, markDataPaymentUnsuccessful } from '../services/dataOrders';
+import { confirmDataPayment, handleDataProviderWebhook, handleProviderWebhook, isDataOrderReference, markDataPaymentUnsuccessful } from '../services/dataOrders';
+import { DATA_PROVIDERS } from '../providers/data';
 import type { Env } from '../types/env';
 
 export const webhooksRouter = new Hono<{ Bindings: Env }>();
@@ -140,6 +141,34 @@ webhooksRouter.post('/arkesel/sender-id', async (c) => {
  * Always answers 200 once authenticated so the provider doesn't retry
  * forever over an order we don't know.
  */
+/**
+ * OrderMart and DataPlug order status events. Two locks: a secret in the
+ * path (as with the SMS receipts) and the provider's HMAC signature over
+ * the raw body, with replays older than 5 minutes refused. We answer at
+ * once and apply the event in the background (providers want a reply
+ * within 10 s); status polling is the fallback if anything is missed.
+ */
+webhooksRouter.post('/data/:provider/:token', async (c) => {
+  const provider = c.req.param('provider');
+  if (provider !== 'ordermart' && provider !== 'dataplug') return c.json({ ok: false, reason: 'not_found' }, 404);
+  const expected = provider === 'ordermart' ? c.env.ORDERMART_WEBHOOK_TOKEN : c.env.DATAPLUG_WEBHOOK_TOKEN;
+  if (!expected || !timingSafeEqual(c.req.param('token') ?? '', expected)) {
+    console.warn(`[${provider} webhook] rejected: ${expected ? 'bad path token' : 'webhook token not set'}`);
+    return c.json({ ok: false, reason: 'unauthorized' }, 401);
+  }
+  const raw = await c.req.text();
+  const ev = await DATA_PROVIDERS[provider].verifyWebhook!(c.env, raw, c.req.raw.headers);
+  if (typeof ev === 'string') {
+    console.warn(`[${provider} webhook] rejected: ${ev}`);
+    return c.json({ ok: false, reason: ev }, 401);
+  }
+  const work = handleDataProviderWebhook(c.env, provider, ev)
+    .then((r) => console.log(`[${provider} webhook] ${ev.type} ${ev.eventId}: ${JSON.stringify(r)}`))
+    .catch((err) => console.error(`[${provider} webhook] handler error:`, err));
+  c.executionCtx.waitUntil(work);
+  return c.json({ ok: true });
+});
+
 webhooksRouter.post('/elitedata', async (c) => {
   const secret = c.env.ELITEDATA_WEBHOOK_SECRET;
   if (!secret) return c.json({ ok: false, reason: 'not_configured' }, 503);

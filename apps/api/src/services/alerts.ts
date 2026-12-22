@@ -1,3 +1,5 @@
+import { DATA_PROVIDER_NAMES } from '@profjero/shared';
+import { listProviderRefundsDue } from './dataRouting';
 import { listRefundsNeedingAction } from '../repositories/dataOrders';
 import { detectIncidents } from './monitoring';
 import type { AdminAlert } from '@profjero/shared';
@@ -63,6 +65,10 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       getProviderGuardState(env),
       listRefundsNeedingAction(env, 50),
     ]);
+  const [otherGuards, providerRefundsDue] = await Promise.all([
+    Promise.all((['ordermart', 'dataplug'] as const).map(async (id) => ({ id, g: await getProviderGuardState(env, id) }))),
+    listProviderRefundsDue(env).catch(() => []),
+  ]);
 
   const names = new Map(projects.map((p) => [p.id, p.name]));
   const alerts: Array<Omit<AdminAlert, 'unread'>> = [];
@@ -175,6 +181,54 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       link: '/providers/data/orders',
       count: 1,
       latestAt: dataGuard.openedAt ?? new Date().toISOString(),
+    });
+  }
+
+  // OrderMart / DataPlug: circuit open, wallet low.
+  for (const { id, g } of otherGuards) {
+    if (!settings.dataRouting.providers[id].enabled) continue;
+    const name = DATA_PROVIDER_NAMES[id];
+    if (g.open) {
+      alerts.push({
+        id: `data_provider_paused_${id}`,
+        type: 'data_provider_paused',
+        severity: 'error',
+        title: `${name} requests are stopped`,
+        body: `${g.openReason ?? 'Stopped.'} Orders go to the other enabled providers. Fix the problem, then click Resume in Data providers.`,
+        link: '/providers/data/providers',
+        count: 1,
+        latestAt: g.openedAt ?? new Date().toISOString(),
+      });
+    }
+    const low = settings.dataRouting.providers[id].lowBalanceGhs;
+    if (g.cachedBalance !== null && low !== null && g.cachedBalance < low) {
+      alerts.push({
+        id: `data_provider_low_${id}`,
+        type: 'data_provider_low',
+        severity: 'warning',
+        title: `${name} wallet is low (GH₵${g.cachedBalance.toFixed(2)})`,
+        body: `Below your alert level of GH₵${low.toFixed(2)}. Orders that don't fit go to the next provider or wait on hold. Top up, then refresh the balance.`,
+        link: '/providers/data/providers',
+        count: 1,
+        latestAt: g.balanceAt ?? new Date().toISOString(),
+      });
+    }
+  }
+
+  // Failed provider orders whose cost the provider hasn't refunded to our wallet yet.
+  const overdueCut = Date.now() - settings.dataRouting.providerRefundAlertHours * 3600_000;
+  const overdue = providerRefundsDue.filter((a) => Date.parse(a.failedAt ?? a.sentAt) <= overdueCut);
+  if (overdue.length > 0) {
+    const total = overdue.reduce((n, a) => n + (a.chargedGhs ?? a.expectedCostGhs ?? 0), 0);
+    alerts.push({
+      id: 'data_provider_refunds_due',
+      type: 'data_provider_refunds_due',
+      severity: 'error',
+      title: `Providers owe us GH₵${total.toFixed(2)} for ${plural(overdue.length, 'failed order')}`,
+      body: `Not refunded to our provider wallet after ${settings.dataRouting.providerRefundAlertHours} hours. Ask the provider, or mark them settled in Data providers → Provider refunds due.`,
+      link: '/providers/data/providers?tab=refunds',
+      count: overdue.length,
+      latestAt: newest(overdue.map((a) => a.failedAt ?? a.sentAt)),
     });
   }
 

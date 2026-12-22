@@ -14,13 +14,22 @@ import type { Env } from '../types/env';
  * - numbers the provider rejected are never sent another order for 24 h,
  * - every request is written to providerCalls so the history can be shown.
  *
- * State lives in systemStatus/dataProvider (shared by every isolate).
+ * State lives in systemStatus/dataProvider (EliteDataGH) and
+ * systemStatus/dataProvider_<id> (other providers), shared by every isolate.
+ * Each provider has its own limit, circuit and cached wallet balance.
  */
 
-const STATE_PATH = { collection: 'systemStatus', id: 'dataProvider' } as const;
+import { DATA_PROVIDER_NAMES, type DataProviderId } from '@profjero/shared';
+import { DATA_PROVIDERS } from '../providers/data';
+
+const STATE_COLLECTION = 'systemStatus';
+/** EliteDataGH keeps its original record, so its lock and history carry over. */
+export function guardDocId(provider: DataProviderId = 'elitedata'): string {
+  return provider === 'elitedata' ? 'dataProvider' : `dataProvider_${provider}`;
+}
 export const REJECTED_NUMBER_HOURS = 24;
 
-export type ProviderCallKind = 'purchase' | 'status' | 'recent' | 'balance';
+export type ProviderCallKind = 'purchase' | 'status' | 'recent' | 'balance' | 'packages' | 'reconcile';
 export type PurchaseOutcome = 'accepted' | 'rejected' | 'unknown' | 'account' | 'throttled' | 'balance';
 
 export interface ProviderGuardState {
@@ -32,6 +41,9 @@ export interface ProviderGuardState {
   lastOutcomeAt: string | null;
   resumedAt: string | null;
   resumedBy: string | null;
+  cachedBalance: number | null;
+  balanceAt: string | null;
+  lowBalanceAlertedAt: string | null;
 }
 
 function minuteKey(d = new Date()): string {
@@ -48,11 +60,14 @@ function parseState(data: Record<string, unknown> | undefined): ProviderGuardSta
     lastOutcomeAt: (data?.lastOutcomeAt as string) ?? null,
     resumedAt: (data?.resumedAt as string) ?? null,
     resumedBy: (data?.resumedBy as string) ?? null,
+    cachedBalance: typeof data?.cachedBalance === 'number' ? data.cachedBalance : null,
+    balanceAt: (data?.balanceAt as string) ?? null,
+    lowBalanceAlertedAt: (data?.lowBalanceAlertedAt as string) ?? null,
   };
 }
 
-export async function getProviderGuardState(env: Env): Promise<ProviderGuardState> {
-  const doc = await firestoreGetDoc(env, STATE_PATH.collection, STATE_PATH.id).catch(() => null);
+export async function getProviderGuardState(env: Env, provider: DataProviderId = 'elitedata'): Promise<ProviderGuardState> {
+  const doc = await firestoreGetDoc(env, STATE_COLLECTION, guardDocId(provider)).catch(() => null);
   return parseState(doc?.data);
 }
 
@@ -67,17 +82,18 @@ export class ProviderBlockedError extends Error {
  * Take one request slot. Refuses while the circuit is open or when this
  * minute's budget is spent. Every provider request goes through here.
  */
-export async function acquireProviderSlot(env: Env): Promise<{ ok: true } | { ok: false; reason: 'paused' | 'rate' }> {
-  const { payments } = await getSettings(env);
-  const limit = payments.dataProviderMaxPerMinute;
+export async function acquireProviderSlot(env: Env, provider: DataProviderId = 'elitedata'): Promise<{ ok: true } | { ok: false; reason: 'paused' | 'rate' }> {
+  const { payments, dataRouting } = await getSettings(env);
+  const limit = provider === 'elitedata' ? payments.dataProviderMaxPerMinute : dataRouting.providers[provider].maxPerMinute;
   const minute = minuteKey();
+  const id = guardDocId(provider);
   return runTransaction(env, async (txn) => {
-    const doc = await txn.get(STATE_PATH.collection, STATE_PATH.id);
+    const doc = await txn.get(STATE_COLLECTION, id);
     if (doc?.data.open === true) return { ok: false as const, reason: 'paused' as const };
     const used = doc?.data.minute === minute ? Number(doc.data.minuteCount ?? 0) : 0;
     if (used >= limit) return { ok: false as const, reason: 'rate' as const };
     txn.write({
-      path: `${STATE_PATH.collection}/${STATE_PATH.id}`,
+      path: `${STATE_COLLECTION}/${id}`,
       fields: { minute, minuteCount: used + 1 },
       updateFieldPaths: ['minute', 'minuteCount'],
       ...(doc?.updateTime ? { precondition: { updateTime: doc.updateTime } } : {}),
@@ -87,8 +103,8 @@ export async function acquireProviderSlot(env: Env): Promise<{ ok: true } | { ok
 }
 
 /** acquireProviderSlot, throwing ProviderBlockedError when refused. */
-export async function requireProviderSlot(env: Env): Promise<void> {
-  const slot = await acquireProviderSlot(env);
+export async function requireProviderSlot(env: Env, provider: DataProviderId = 'elitedata'): Promise<void> {
+  const slot = await acquireProviderSlot(env, provider);
   if (!slot.ok) throw new ProviderBlockedError(slot.reason);
 }
 
@@ -98,12 +114,13 @@ export async function requireProviderSlot(env: Env): Promise<void> {
  * or a rate-limit reply opens the circuit at once. Returns true when this
  * call opened the circuit.
  */
-export async function recordPurchaseOutcome(env: Env, outcome: PurchaseOutcome, detail: string): Promise<boolean> {
+export async function recordPurchaseOutcome(env: Env, outcome: PurchaseOutcome, detail: string, provider: DataProviderId = 'elitedata'): Promise<boolean> {
   if (outcome === 'balance') return false; // handled by the balance check, not a spam signal
   const { payments } = await getSettings(env);
   const now = new Date().toISOString();
+  const id = guardDocId(provider);
   const opened = await runTransaction(env, async (txn) => {
-    const doc = await txn.get(STATE_PATH.collection, STATE_PATH.id);
+    const doc = await txn.get(STATE_COLLECTION, id);
     const st = parseState(doc?.data);
     const failures = outcome === 'accepted' ? 0 : st.consecutiveFailures + 1;
     const trip = !st.open && (outcome === 'account' || outcome === 'throttled' || (outcome !== 'accepted' && failures >= payments.dataCircuitThreshold));
@@ -119,7 +136,7 @@ export async function recordPurchaseOutcome(env: Env, outcome: PurchaseOutcome, 
       ...(trip ? { open: true, openedAt: now, openReason: reason.slice(0, 300) } : {}),
     };
     txn.write({
-      path: `${STATE_PATH.collection}/${STATE_PATH.id}`,
+      path: `${STATE_COLLECTION}/${id}`,
       fields,
       updateFieldPaths: Object.keys(fields),
       ...(doc?.updateTime ? { precondition: { updateTime: doc.updateTime } } : {}),
@@ -129,42 +146,73 @@ export async function recordPurchaseOutcome(env: Env, outcome: PurchaseOutcome, 
     console.error('[data guard] outcome not recorded:', err);
     return null;
   });
-  if (opened) await alertOpened(env, opened);
+  if (opened) await alertOpened(env, opened, provider);
   return opened !== null;
 }
 
-async function alertOpened(env: Env, reason: string): Promise<void> {
-  console.error(`[data guard] provider requests paused: ${reason}`);
-  const text = `All requests to the data bundle provider have been STOPPED automatically to protect the provider account.\n\nReason: ${reason}\n\nNew data purchases are paused for customers. Orders already paid wait on hold and are refunded automatically if not delivered in time.\n\nWhen the provider problem is fixed, resume in admin → Data Orders → "Resume provider".`;
-  await notifyAdmins(env, 'emailOnIncidents', 'Data provider requests stopped', text);
-  await notifyAdminsBySms(env, `ProfJero: data provider requests STOPPED. ${reason.slice(0, 120)} Resume in admin when fixed.`);
+async function alertOpened(env: Env, reason: string, provider: DataProviderId): Promise<void> {
+  console.error(`[data guard] ${provider} requests paused: ${reason}`);
+  if (provider === 'elitedata') {
+    const text = `All requests to the data bundle provider have been STOPPED automatically to protect the provider account.\n\nReason: ${reason}\n\nNew data purchases are paused for customers. Orders already paid wait on hold and are refunded automatically if not delivered in time.\n\nWhen the provider problem is fixed, resume in admin → Data Orders → "Resume provider".`;
+    await notifyAdmins(env, 'emailOnIncidents', 'Data provider requests stopped', text);
+    await notifyAdminsBySms(env, `ProfJero: data provider requests STOPPED. ${reason.slice(0, 120)} Resume in admin when fixed.`);
+    return;
+  }
+  const name = DATA_PROVIDER_NAMES[provider];
+  const text = `All requests to ${name} have been STOPPED automatically to protect the provider account (its circuit breaker opened).\n\nReason: ${reason}\n\nOrders go to the other enabled providers. If none is available, new data purchases pause for customers and paid orders wait on hold (refunded automatically if not delivered in time).\n\nWhen the problem is fixed, resume ${name} in admin → Data providers.`;
+  await notifyAdmins(env, 'emailOnIncidents', `${name}: requests stopped`, text);
+  await notifyAdminsBySms(env, `ProfJero: ${name} requests STOPPED. ${reason.slice(0, 110)} Resume in admin when fixed.`);
 }
 
 /** Open the circuit by hand (admin) or from code. */
-export async function pauseProvider(env: Env, reason: string): Promise<void> {
+export async function pauseProvider(env: Env, reason: string, provider: DataProviderId = 'elitedata'): Promise<void> {
   const now = new Date().toISOString();
-  await firestoreUpdateDoc(env, STATE_PATH.collection, STATE_PATH.id, { open: true, openedAt: now, openReason: reason.slice(0, 300) });
+  await firestoreUpdateDoc(env, STATE_COLLECTION, guardDocId(provider), { open: true, openedAt: now, openReason: reason.slice(0, 300) });
 }
 
 /** Admin: close the circuit and clear the failure count. */
-export async function resumeProvider(env: Env, actor: string): Promise<ProviderGuardState> {
+export async function resumeProvider(env: Env, actor: string, provider: DataProviderId = 'elitedata'): Promise<ProviderGuardState> {
   const now = new Date().toISOString();
-  await firestoreUpdateDoc(env, STATE_PATH.collection, STATE_PATH.id, {
+  await firestoreUpdateDoc(env, STATE_COLLECTION, guardDocId(provider), {
     open: false,
     consecutiveFailures: 0,
     resumedAt: now,
     resumedBy: actor,
   });
-  return getProviderGuardState(env);
+  return getProviderGuardState(env, provider);
+}
+
+/** Remember a provider's wallet balance (from a balance check or a purchase reply). */
+export async function setCachedBalance(env: Env, provider: DataProviderId, balance: number, extra: Record<string, unknown> = {}): Promise<void> {
+  await firestoreUpdateDoc(env, STATE_COLLECTION, guardDocId(provider), { cachedBalance: balance, balanceAt: new Date().toISOString(), ...extra })
+    .catch((err) => console.error(`[data guard] ${provider} balance not saved:`, err));
+}
+
+/**
+ * Providers that may receive orders right now (enabled, configured, circuit
+ * closed). In legacy mode that is EliteDataGH alone, as before.
+ */
+export async function availableProviders(env: Env): Promise<DataProviderId[]> {
+  const { dataRouting } = await getSettings(env);
+  if (dataRouting.mode === 'legacy') {
+    return (await getProviderGuardState(env, 'elitedata')).open ? [] : ['elitedata'];
+  }
+  const out: DataProviderId[] = [];
+  for (const id of dataRouting.priority) {
+    if (!dataRouting.providers[id].enabled || !DATA_PROVIDERS[id].configured(env)) continue;
+    if ((await getProviderGuardState(env, id)).open) continue;
+    out.push(id);
+  }
+  return out;
 }
 
 /** Customers can't start a data checkout while sales are paused by an admin or the circuit is open. */
 export async function dataSalesStatus(env: Env): Promise<{ paused: boolean; message: string | null }> {
-  const [{ payments }, guard] = await Promise.all([getSettings(env), getProviderGuardState(env)]);
+  const [{ payments }, available] = await Promise.all([getSettings(env), availableProviders(env)]);
   if (!payments.customerTopupsEnabled) {
     return { paused: true, message: payments.topupsDisabledMessage ?? 'Payments are temporarily unavailable. Please try again later.' };
   }
-  if (payments.dataSalesPaused || guard.open) {
+  if (payments.dataSalesPaused || available.length === 0) {
     return { paused: true, message: payments.dataSalesPausedMessage || 'Data purchases are temporarily paused. Please try again later.' };
   }
   return { paused: false, message: null };
@@ -196,6 +244,8 @@ export async function recentRejection(env: Env, number: string): Promise<{ rejec
 // ─────────────────────────────────────────────────────────────────────
 
 export interface ProviderCallLog {
+  /** Missing on older entries: EliteDataGH. */
+  provider?: DataProviderId;
   kind: ProviderCallKind;
   orderId: string | null;
   recipient: string | null;
@@ -225,7 +275,7 @@ export async function listProviderCalls(env: Env, hours: number): Promise<Array<
 }
 
 /** Requests sent in the current minute (for the admin status panel). */
-export async function providerCallsThisMinute(env: Env): Promise<number> {
-  const doc = await firestoreGetDoc(env, STATE_PATH.collection, STATE_PATH.id).catch(() => null);
+export async function providerCallsThisMinute(env: Env, provider: DataProviderId = 'elitedata'): Promise<number> {
+  const doc = await firestoreGetDoc(env, STATE_COLLECTION, guardDocId(provider)).catch(() => null);
   return doc?.data.minute === minuteKey() ? Number(doc.data.minuteCount ?? 0) : 0;
 }

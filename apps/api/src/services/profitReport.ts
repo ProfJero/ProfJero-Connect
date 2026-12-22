@@ -208,7 +208,7 @@ export async function getProfitReport(env: Env, days: number): Promise<ProfitRep
     }
     delivered++;
     if (o.guest === true || o.projectId === 'guest') guest++;
-    const p = dataProfit({ priceGhs: pricePes / 100, providerCostGhs: Number(o.providerCostGhs ?? 0), chargedPesewas: chargedPes, fees });
+    const p = dataProfit({ priceGhs: pricePes / 100, providerCostGhs: Number(o.actualCostGhs ?? o.providerCostGhs ?? 0), chargedPesewas: chargedPes, fees });
     dSales += p.priceGhs;
     dService += p.serviceChargeGhs;
     dCharged += p.chargedGhs;

@@ -120,6 +120,16 @@ export const DataOrderSchema = z.object({
   needsReview: z.boolean().optional(),
   refundedAt: z.string().nullable().optional(),
   refundError: z.string().nullable().optional(),
+  /** Provider of the current attempt (older orders: none = EliteDataGH). */
+  provider: z.enum(['elitedata', 'ordermart', 'dataplug']).optional(),
+  /** dataOrderAttempts id of the attempt in progress (null between attempts). */
+  activeAttemptId: z.string().nullable().optional(),
+  /** Providers this order has been sent to, in order. */
+  providersTried: z.array(z.string()).optional(),
+  /** What the provider that delivered it actually charged us. */
+  actualCostGhs: z.number().nullable().optional(),
+  /** Why the router chose the provider (admin only). */
+  routing: z.record(z.unknown()).nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

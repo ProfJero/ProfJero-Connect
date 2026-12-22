@@ -3,7 +3,7 @@ import { test, expect, adminLogin, adminNavLink, customerSignup, expectNoHorizon
 test.describe('mobile @mobile', () => {
   test('admin: no sideways scrolling and the menu drawer works @mobile', async ({ page }) => {
     await adminLogin(page);
-    for (const path of ['/dashboard', '/projects', '/sender-ids', '/sms-logs', '/wallets', '/payments', '/settings?tab=general', '/settings?tab=team', '/settings?tab=system', '/monitoring']) {
+    for (const path of ['/dashboard', '/projects', '/sender-ids', '/sms-logs', '/wallets', '/payments', '/providers/data/providers', '/providers/data/providers?tab=prices', '/settings?tab=general', '/settings?tab=team', '/settings?tab=system', '/monitoring']) {
       await page.goto(`${ADMIN_URL}${path}`);
       await page.waitForLoadState('networkidle');
       await expectNoHorizontalOverflow(page, `admin ${path}`);

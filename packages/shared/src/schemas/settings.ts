@@ -1,3 +1,4 @@
+import { DataRoutingSettingsSchema, DEFAULT_DATA_ROUTING, type DataRoutingSettings } from './dataProviders';
 import { tidyAddress } from '../lib/business';
 import { z } from 'zod';
 import { AdminRoleSchema, AdminStatusSchema } from './admin';
@@ -139,7 +140,7 @@ export const SecuritySettingsSchema = z.object({
 });
 export type SecuritySettings = z.infer<typeof SecuritySettingsSchema>;
 
-export const SETTINGS_SECTIONS = ['general', 'sms', 'payments', 'notifications', 'security'] as const;
+export const SETTINGS_SECTIONS = ['general', 'sms', 'payments', 'notifications', 'security', 'dataRouting'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export const SettingsSchemas = {
@@ -148,6 +149,7 @@ export const SettingsSchemas = {
   payments: PaymentSettingsSchema,
   notifications: NotificationSettingsSchema,
   security: SecuritySettingsSchema,
+  dataRouting: DataRoutingSettingsSchema,
 } as const;
 
 export interface PlatformSettings {
@@ -156,6 +158,7 @@ export interface PlatformSettings {
   payments: PaymentSettings;
   notifications: NotificationSettings;
   security: SecuritySettings;
+  dataRouting: DataRoutingSettings;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -212,6 +215,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
     customerSendsPerMinute: 30,
     customerRequestsPerMinute: 300,
   },
+  dataRouting: DEFAULT_DATA_ROUTING,
 };
 
 // ─────────────────────────────────────────────────────────────────────
@@ -284,6 +288,8 @@ export const AdminAlertSchema = z.object({
     'data_provider_paused',
     'data_refunds_failed',
     'payments_pending',
+    'data_provider_low',
+    'data_provider_refunds_due',
   ]),
   severity: z.enum(['info', 'warning', 'error']),
   title: z.string(),

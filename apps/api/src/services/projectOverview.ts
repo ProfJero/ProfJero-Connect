@@ -174,7 +174,7 @@ function summariseData(orders: DataOrder[], fees: { serviceChargePercent: number
   for (const o of delivered) {
     const price = (o.amountPesewas ?? Math.round(o.sellPriceGhs * 100)) / 100;
     sales += price;
-    profit += dataProfit({ priceGhs: price, providerCostGhs: o.providerCostGhs, chargedPesewas: o.chargePesewas ?? o.amountPesewas, fees }).profitGhs;
+    profit += dataProfit({ priceGhs: price, providerCostGhs: o.actualCostGhs ?? o.providerCostGhs, chargedPesewas: o.chargePesewas ?? o.amountPesewas, fees }).profitGhs;
   }
   return {
     orders: orders.filter((o) => o.paymentStatus === 'paid').length,

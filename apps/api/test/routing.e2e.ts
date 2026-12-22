@@ -1,0 +1,526 @@
+/**
+ * Multi-provider data routing suite (OrderMart, DataPlug, EliteDataGH):
+ * priority routing, handover rules, lost replies, signed webhooks,
+ * per-provider circuit breakers, provider refunds owed, admin screens.
+ * Everything runs against fake providers: no real orders or money.
+ *
+ *   npm run test:routing --workspace=@profjero/api
+ */
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { classifyOrderMartPurchase, mapOrderMartStatus } from '../src/providers/data/ordermart';
+import { classifyDataPlugPurchase, mapDataPlugStatus, matchDataPlugOrder } from '../src/providers/data/dataplug';
+import { reconcileDataOrders } from '../src/services/dataOrders';
+import { checkProviderRefundsDue, clearRoutingMemo, syncProviderPrices } from '../src/services/dataRouting';
+import { PAYSTACK_SECRET, createHarness, finish, section, step } from './harness';
+
+const OM_TOKEN = 'omtok_abcdefghijklmnop';
+const DP_TOKEN = 'dptok_abcdefghijklmnop';
+const OM_SECRET = 'whsec_om_test';
+const DP_SECRET = 'dp_secret_test';
+const h = await createHarness({
+  ORDERMART_API_KEY: 'omk_test_123',
+  ORDERMART_WEBHOOK_SECRET: OM_SECRET,
+  ORDERMART_WEBHOOK_TOKEN: OM_TOKEN,
+  DATAPLUG_API_KEY: 'dp_key_123',
+  DATAPLUG_WEBHOOK_SECRET: DP_SECRET,
+  DATAPLUG_WEBHOOK_TOKEN: DP_TOKEN,
+});
+const { cloud, call } = h;
+await h.seedAdmin('root', 'super_admin');
+await h.seedAdmin('viewer', 'viewer');
+const root = await h.token('root', 'root@ops.example');
+const viewer = await h.token('viewer', 'viewer@ops.example');
+await call('PUT', '/admin/settings/security', { token: root, body: { customerSignupsEnabled: true, customerSendsPerMinute: 600, customerRequestsPerMinute: 6000 } });
+h.reset();
+
+async function section_<K extends string>(name: K, patch: Record<string, unknown>) {
+  const cur = await call('GET', '/admin/settings', { token: root });
+  const r = await call('PUT', `/admin/settings/${name}`, { token: root, body: { ...cur.body.settings[name], ...patch } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body;
+}
+const routing = (patch: Record<string, unknown>) => section_('dataRouting', patch);
+const providersCfg = (om: boolean, dp: boolean, ed = false) => ({
+  elitedata: { enabled: ed, lowBalanceGhs: null, maxPerMinute: 20 },
+  ordermart: { enabled: om, lowBalanceGhs: 50, maxPerMinute: 300 },
+  dataplug: { enabled: dp, lowBalanceGhs: 50, maxPerMinute: 50 },
+});
+function freshGuards() {
+  for (const id of ['dataProvider', 'dataProvider_ordermart', 'dataProvider_dataplug']) {
+    const cur = cloud.get(`systemStatus/${id}`) ?? {};
+    cloud.put(`systemStatus/${id}`, { ...cur, open: false, consecutiveFailures: 0, minute: '', minuteCount: 0 });
+  }
+}
+await section_('payments', { dataProviderMaxPerMinute: 120, dataCircuitThreshold: 20 });
+await section_('notifications', { adminAlertEmails: ['ops@profjero.example'], emailOnIncidents: true });
+
+let seq = 0;
+const ikey = () => `route-${Date.now()}-${++seq}-xxxx`;
+const paidWebhook = (reference: string) => {
+  const raw = JSON.stringify({ event: 'charge.success', data: { reference, amount: cloud.gatewayAmounts.get(reference) ?? 0, currency: 'GHS', status: 'success' } });
+  return call('POST', '/webhooks/paystack', { raw, headers: { 'x-paystack-signature': createHmac('sha512', PAYSTACK_SECRET).update(raw).digest('hex') } });
+};
+const esi = await h.signUp('esi', 'esi@example.com', 'Esi Ventures');
+// Checkout allows 10 orders a minute per account: spread orders over a few.
+const buyers = [esi];
+for (let i = 1; i <= 5; i++) buyers.push(await h.signUp(`buyer${i}`, `buyer${i}@example.com`, `Buyer ${i}`));
+let turn = 0;
+const nextBuyer = () => buyers[turn++ % buyers.length];
+
+/** Order and pay; returns the order id after the purchase attempt(s). */
+async function buyAndPay(bundleId = 'mtn_1gb', recipientNumber = '0241234567'): Promise<string> {
+  freshGuards();
+  const r = await call('POST', '/customer/data/orders', { token: nextBuyer(), headers: { 'Idempotency-Key': ikey() }, body: { bundleId, recipientNumber } });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const w = await paidWebhook(r.body.order.id);
+  assert.equal(w.status, 200, JSON.stringify(w.body));
+  return r.body.order.id as string;
+}
+const order = (id: string) => cloud.get(`dataOrders/${id}`)!;
+const attempts = (id: string) => cloud.list('dataOrderAttempts').filter((a) => a.data.orderId === id).map((a) => a.data).sort((a, b) => Number(a.n) - Number(b.n));
+function age(id: string, minutes = 16) {
+  const past = new Date(Date.now() - minutes * 60_000).toISOString();
+  cloud.put(`dataOrders/${id}`, { ...order(id), lastAttemptAt: past, nextRetryAt: past, providerCheckedAt: past, updatedAt: past });
+}
+
+/** A signed OrderMart event. */
+function omEvent(type: string, data: Record<string, unknown>, opts: { id?: string; t?: number; secret?: string; token?: string } = {}) {
+  const raw = JSON.stringify({ id: opts.id ?? `evt_${++seq}`, type, created_at: new Date().toISOString(), data });
+  const t = opts.t ?? Math.floor(Date.now() / 1000);
+  const v1 = createHmac('sha256', opts.secret ?? OM_SECRET).update(`${t}.${raw}`).digest('hex');
+  return call('POST', `/webhooks/data/ordermart/${opts.token ?? OM_TOKEN}`, { raw, headers: { 'X-OrderMart-Signature': `t=${t},v1=${v1}`, 'X-OrderMart-Event': type } });
+}
+function omOrderData(ref: string, status: string, extra: Record<string, unknown> = {}) {
+  const o = cloud.ordermart.orders.get(ref)!;
+  return { id: o.id, reference: ref, phone_number: o.phone_number, bundle: o.bundle, amount: o.amount, status, failure_code: null, refunded: false, ...extra };
+}
+/** A signed DataPlug event. */
+function dpEvent(data: Record<string, unknown>, opts: { id?: string; ts?: number } = {}) {
+  const raw = JSON.stringify({ id: opts.id ?? `evt_${++seq}`, event: 'order.status_changed', created_at: new Date().toISOString(), data });
+  const ts = opts.ts ?? Math.floor(Date.now() / 1000);
+  const sig = createHmac('sha256', DP_SECRET).update(`${ts}.${raw}`).digest('hex');
+  return call('POST', `/webhooks/data/dataplug/${DP_TOKEN}`, {
+    raw,
+    headers: { 'X-Webhook-Event': 'order.status_changed', 'X-Webhook-Id': opts.id ?? `evt_dp_${seq}`, 'X-Webhook-Timestamp': String(ts), 'X-Webhook-Signature': `sha256=${sig}` },
+  });
+}
+
+// =====================================================================
+section('Status and error mapping');
+// =====================================================================
+
+const reply = (status: number, json: unknown, headers: Record<string, string> = {}) => ({ status, json: json as Record<string, unknown>, text: JSON.stringify(json), headers: new Headers(headers) });
+
+await step('OrderMart statuses and failure codes map to the right next step', async () => {
+  assert.equal(mapOrderMartStatus('pending', null).state, 'processing');
+  assert.equal(mapOrderMartStatus('processing', null).state, 'processing');
+  assert.equal(mapOrderMartStatus('delivered', null).state, 'delivered');
+  const nd = mapOrderMartStatus('failed', 'NOT_DELIVERED');
+  assert.deepEqual([nd.state, nd.handover, nd.blameNumber], ['failed', true, false]);
+  for (const code of ['INVALID_NUMBER', 'NUMBER_NOT_VALIDATED']) {
+    const x = mapOrderMartStatus('failed', code);
+    assert.deepEqual([x.handover, x.blameNumber], [false, true], code);
+  }
+  assert.equal(mapOrderMartStatus('weird', null).state, 'needs_attention');
+});
+
+await step('every documented OrderMart purchase error is classified', async () => {
+  const e = (status: number, code: string, headers?: Record<string, string>) => classifyOrderMartPurchase(reply(status, { success: false, error: { code, message: code } }, headers));
+  assert.deepEqual([e(402, 'INSUFFICIENT_BALANCE').kind, (e(402, 'INSUFFICIENT_BALANCE') as { reason: string }).reason], ['not_accepted', 'balance']);
+  assert.equal((e(402, 'CREDIT_LIMIT_REACHED') as { reason: string }).reason, 'balance');
+  assert.equal((e(403, 'ACCOUNT_SUSPENDED') as { trip?: string }).trip, 'account');
+  assert.equal((e(401, 'UNAUTHORIZED') as { trip?: string }).trip, 'account');
+  assert.equal((e(403, 'IP_NOT_ALLOWED') as { trip?: string }).trip, 'account');
+  assert.equal((e(429, 'RATE_LIMITED', { 'Retry-After': '30' }) as { trip?: string }).trip, 'throttled');
+  assert.equal(e(422, 'INVALID_NUMBER').kind, 'number_problem');
+  assert.equal((e(422, 'NEW_NUMBER') as { reason: string }).reason, 'not_approved');
+  assert.equal((e(422, 'INVALID_PRODUCT') as { reason: string }).reason, 'package');
+  assert.equal(e(409, 'DUPLICATE_ORDER').kind, 'needs_attention');
+  assert.equal(e(409, 'REFERENCE_CONFLICT').kind, 'needs_attention');
+  assert.equal(e(500, 'INTERNAL_ERROR').kind, 'unknown');
+});
+
+await step('DataPlug statuses and purchase errors are classified (the 65-second rule is not a provider failure)', async () => {
+  for (const s of ['processing', 'placed', 'waiting', 'unverified']) assert.equal(mapDataPlugStatus(s).state, 'processing', s);
+  assert.equal(mapDataPlugStatus('delivered').state, 'delivered');
+  for (const s of ['failed', 'cancelled']) assert.equal(mapDataPlugStatus(s).state, 'failed', s);
+  assert.equal(mapDataPlugStatus('refunded').refunded, true);
+  const c = (status: number, json: unknown, headers?: Record<string, string>) => classifyDataPlugPurchase(reply(status, json, headers));
+  assert.equal((c(402, { success: false, error: 'Insufficient wallet balance' }) as { reason: string }).reason, 'balance');
+  assert.equal((c(403, { success: false, error: 'NUMBER_BLOCKED' }) as { reason: string }).reason, 'blocked');
+  assert.equal((c(403, { success: false, error: 'API key inactive' }) as { trip?: string }).trip, 'account');
+  assert.equal((c(400, { success: false, error: 'This package is not available on the API right now' }) as { reason: string }).reason, 'package');
+  assert.equal(c(400, { success: false, error: 'Invalid phone number' }).kind, 'number_problem');
+  assert.equal(c(429, { success: false, error: 'wait', rate_limited: true }).kind, 'unknown', 'same number within 65 s: may be a repeat, never re-sent');
+  assert.equal((c(429, { success: false, error: 'rate_limited' }, { 'Retry-After': '20' }) as { trip?: string }).trip, 'throttled');
+  assert.equal(c(500, { success: false, error: 'x' }).kind, 'unknown');
+});
+
+await step('DataPlug orders are matched by phone, network, size and time, never adopting one twice', async () => {
+  const sentAt = new Date().toISOString();
+  const q = { reference: 'r', providerOrderId: null, phone: '233241234567', packageCode: 'mtn|1|', sentAt };
+  const orders = [
+    { order_id: 'A', phone: '0241234567', network: 'mtn', size_gb: 1, status: 'processing', created_at: new Date(Date.now() - 10 * 60_000).toISOString() },
+    { order_id: 'B', phone: '0241234567', network: 'mtn', size_gb: 1, status: 'processing', created_at: sentAt },
+    { order_id: 'C', phone: '0241234567', network: 'mtn', size_gb: 5, status: 'processing', created_at: sentAt },
+  ];
+  assert.equal(matchDataPlugOrder(orders, q, [])?.order_id, 'B', 'too old and wrong size are skipped');
+  assert.equal(matchDataPlugOrder(orders, q, ['B']), null, 'already adopted');
+});
+
+// =====================================================================
+section('Catalogue and prices');
+// =====================================================================
+
+await step('legacy mode (the default) changes nothing: orders still go to EliteDataGH only', async () => {
+  await call('POST', '/admin/providers/data/sync', { token: root, body: {} });
+  for (const id of ['mtn_1gb', 'mtn_5gb', 'tel_2gb', 'at_3gb']) await call('PUT', `/admin/providers/data/bundles/${id}/availability`, { token: root, body: { available: true } });
+  const s = await call('GET', '/admin/settings', { token: root });
+  assert.equal(s.body.settings.dataRouting.mode, 'legacy');
+  cloud.dataProvider.mode = 'processing';
+  const id = await buyAndPay();
+  assert.equal(cloud.ordermart.purchases.length + cloud.dataplug.purchases.length, 0);
+  assert.equal(cloud.dataProvider.purchases.at(-1)!.clientReference, id);
+  assert.equal(order(id).provider, 'elitedata');
+});
+
+await step('price sync stores each provider\'s packages and the comparison maps bundles automatically', async () => {
+  const r = await call('POST', '/admin/providers/data/routing/providers/ordermart/sync', { token: root });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  await call('POST', '/admin/providers/data/routing/providers/dataplug/sync', { token: root });
+  assert.equal(cloud.get('providerPackages/ordermart')!.packages.length, 4);
+  assert.equal(cloud.get('providerPackages/dataplug')!.packages.length, 5);
+  const cmp = await call('GET', '/admin/providers/data/routing/comparison', { token: viewer });
+  assert.equal(cmp.status, 200, JSON.stringify(cmp.body));
+  const row = cmp.body.rows.find((x: { bundleId: string }) => x.bundleId === 'mtn_1gb');
+  const om = row.providers.find((p: { provider: string }) => p.provider === 'ordermart');
+  const dp = row.providers.find((p: { provider: string }) => p.provider === 'dataplug');
+  assert.deepEqual([om.packageCode, om.costGhs, om.source], ['MTN-1GB', 3.9, 'auto']);
+  assert.equal(dp.packageCode, 'mtn|1|', 'DataPlug specials are not auto-matched');
+  assert.ok(om.profitGhs > dp.profitGhs);
+});
+
+await step('an admin can override or exclude a mapping; unknown package codes are refused', async () => {
+  const bad = await call('PUT', '/admin/providers/data/routing/mapping', { token: root, body: { bundleId: 'mtn_1gb', provider: 'ordermart', code: 'NOPE' } });
+  assert.equal(bad.status, 400);
+  const ok = await call('PUT', '/admin/providers/data/routing/mapping', { token: root, body: { bundleId: 'tel_2gb', provider: 'dataplug', code: 'none' } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  const cmp = await call('GET', '/admin/providers/data/routing/comparison', { token: root });
+  const row = cmp.body.rows.find((x: { bundleId: string }) => x.bundleId === 'tel_2gb');
+  assert.equal(row.providers.find((p: { provider: string }) => p.provider === 'dataplug').packageCode, null);
+  await call('PUT', '/admin/providers/data/routing/mapping', { token: root, body: { bundleId: 'tel_2gb', provider: 'dataplug', code: null } });
+  assert.equal((await call('PUT', '/admin/providers/data/routing/mapping', { token: viewer, body: { bundleId: 'tel_2gb', provider: 'dataplug', code: null } })).status, 403);
+});
+
+// =====================================================================
+section('Priority routing');
+// =====================================================================
+
+await routing({ mode: 'priority', priority: ['ordermart', 'dataplug', 'elitedata'], providers: providersCfg(true, true) });
+
+await step('an order goes to the first provider in priority order, with our reference and approved_only for MTN', async () => {
+  cloud.ordermart.mode = 'processing';
+  const id = await buyAndPay('mtn_1gb', '0241234501');
+  const p = cloud.ordermart.purchases.at(-1)!;
+  assert.deepEqual([p.reference, p.phone_number, p.bundle, p.approved_only], [id, '0241234501', 'MTN-1GB', true]);
+  const o = order(id);
+  assert.deepEqual([o.orderStatus, o.provider, o.providerOrderId], ['processing', 'ordermart', cloud.ordermart.orders.get(id)!.id]);
+  const a = attempts(id);
+  assert.equal(a.length, 1);
+  assert.deepEqual([a[0].provider, a[0].status, a[0].expectedCostGhs, a[0].chargedGhs], ['ordermart', 'processing', 3.9, 3.9]);
+  assert.equal(o.routing.chosen, 'ordermart');
+});
+
+await step('a signed webhook delivers it; repeats, forged, stale and wrong-path events change nothing', async () => {
+  cloud.ordermart.mode = 'processing';
+  const id = await buyAndPay('mtn_1gb', '0241234502');
+  const evId = `evt_once_${id}`;
+  const forged = await omEvent('order.delivered', omOrderData(id, 'delivered'), { secret: 'wrong' });
+  assert.equal(forged.status, 401);
+  const stale = await omEvent('order.delivered', omOrderData(id, 'delivered'), { t: Math.floor(Date.now() / 1000) - 600 });
+  assert.equal(stale.status, 401);
+  assert.equal((await omEvent('order.delivered', omOrderData(id, 'delivered'), { token: 'nope' })).status, 401);
+  assert.equal(order(id).orderStatus, 'processing');
+  const ok = await omEvent('order.delivered', omOrderData(id, 'delivered'), { id: evId });
+  assert.equal(ok.status, 200);
+  const o = order(id);
+  assert.equal(o.orderStatus, 'delivered');
+  assert.equal(o.actualCostGhs, 3.9, 'real provider cost recorded');
+  assert.equal(attempts(id)[0].status, 'delivered');
+  // Repeat of the same event, then an older "processing" event: no change.
+  await omEvent('order.delivered', omOrderData(id, 'delivered'), { id: evId });
+  await omEvent('order.processing', omOrderData(id, 'processing'));
+  assert.equal(order(id).orderStatus, 'delivered');
+  assert.equal(cloud.list('notifications').filter((n) => n.id.endsWith(`data_delivered__${id}`)).length, 1);
+});
+
+await step('the customer never sees which provider handled the order', async () => {
+  const list = await call('GET', '/customer/data/orders', { token: esi });
+  assert.ok(!/ordermart|dataplug|elitedata|providersTried|activeAttemptId|actualCost/i.test(JSON.stringify(list.body)));
+});
+
+await step('provider wallet too low → handed to the next provider at once, with a new reference', async () => {
+  cloud.ordermart.mode = 'noFunds';
+  cloud.dataplug.mode = 'processing';
+  const id = await buyAndPay('mtn_1gb', '0241234503');
+  const dp = cloud.dataplug.purchases.at(-1)!;
+  assert.deepEqual([dp.network, dp.size_gb, dp.phone], ['mtn', 1, '0241234503']);
+  const o = order(id);
+  assert.deepEqual([o.orderStatus, o.provider, o.providerReference], ['processing', 'dataplug', `${id}-r2`]);
+  assert.deepEqual(attempts(id).map((a) => [a.provider, a.status]), [['ordermart', 'not_accepted'], ['dataplug', 'processing']]);
+  assert.deepEqual(o.providersTried, ['ordermart', 'dataplug']);
+});
+
+await step('an invalid number is final: refunded, never handed to another provider', async () => {
+  cloud.ordermart.mode = 'invalidNumber';
+  const before = cloud.dataplug.purchases.length;
+  const id = await buyAndPay('mtn_1gb', '0241234504');
+  assert.equal(cloud.dataplug.purchases.length, before);
+  const o = order(id);
+  assert.equal(o.orderStatus, 'refunded');
+  assert.ok(cloud.get('dataRejectedNumbers/233241234504') || cloud.list('dataRejectedNumbers').length > 0);
+});
+
+await step('an MTN number not approved (NEW_NUMBER) is a number problem, not a provider failure', async () => {
+  cloud.ordermart.mode = 'newNumber';
+  const before = cloud.dataplug.purchases.length;
+  const id = await buyAndPay('mtn_1gb', '0241234505');
+  assert.equal(order(id).orderStatus, 'refunded');
+  assert.equal(cloud.dataplug.purchases.length, before);
+  assert.equal(cloud.get('systemStatus/dataProvider_ordermart')!.open, false, 'does not trip the circuit');
+});
+
+await step('a delivery failure after acceptance goes to one other provider at most, then refunds', async () => {
+  cloud.ordermart.mode = 'processing';
+  cloud.dataplug.mode = 'processing';
+  const id = await buyAndPay('mtn_1gb', '0241234506');
+  cloud.ordermart.orders.get(id)!.status = 'failed';
+  cloud.ordermart.orders.get(id)!.failure_code = 'NOT_DELIVERED';
+  await omEvent('order.failed', omOrderData(id, 'failed', { failure_code: 'NOT_DELIVERED' }));
+  let o = order(id);
+  assert.deepEqual([o.orderStatus, o.provider], ['processing', 'dataplug']);
+  const dpOrder = cloud.dataplug.orders.at(-1)!;
+  assert.equal(o.providerOrderId, dpOrder.order_id);
+  // DataPlug fails too: the cap is 2 providers, so the customer is refunded.
+  dpOrder.status = 'failed';
+  await dpEvent({ order_id: dpOrder.order_id, status: 'failed', previous_status: 'processing', phone: dpOrder.phone, network: 'mtn', size_gb: 1, amount: dpOrder.amount, refunded: false });
+  o = order(id);
+  assert.equal(o.orderStatus, 'refunded');
+  assert.deepEqual(attempts(id).map((a) => [a.provider, a.status]), [['ordermart', 'failed'], ['dataplug', 'failed']]);
+  assert.equal(attempts(id)[0].providerRefunded, false, 'OrderMart still owes us');
+});
+
+await step('a late "delivered" for an attempt already failed is flagged for review, never delivered twice', async () => {
+  const failed = cloud.list('dataOrderAttempts').find((a) => a.data.provider === 'ordermart' && a.data.status === 'failed')!;
+  const id = String(failed.data.orderId);
+  await omEvent('order.delivered', omOrderData(id, 'delivered'));
+  const o = order(id);
+  assert.equal(o.orderStatus, 'refunded');
+  assert.equal(o.needsReview, true);
+  assert.match(String(o.providerError), /double delivery/);
+});
+
+await step('webhook and status poll racing on the same failure hand over exactly once', async () => {
+  cloud.ordermart.mode = 'processing';
+  const id = await buyAndPay('mtn_1gb', '0241234507');
+  const om = cloud.ordermart.orders.get(id)!;
+  om.status = 'failed';
+  om.failure_code = 'NOT_DELIVERED';
+  age(id);
+  const before = cloud.dataplug.purchases.length;
+  await Promise.all([
+    omEvent('order.failed', omOrderData(id, 'failed', { failure_code: 'NOT_DELIVERED' })),
+    reconcileDataOrders(h.env),
+    call('POST', `/admin/providers/data/orders/${id}/refresh`, { token: root }),
+  ]);
+  assert.equal(cloud.dataplug.purchases.length, before + 1, 'one handover');
+  assert.equal(order(id).provider, 'dataplug');
+});
+
+// =====================================================================
+section('Lost replies');
+// =====================================================================
+
+await step('OrderMart: a lost reply is never handed over; found by our reference, it is tracked', async () => {
+  cloud.ordermart.mode = 'lostReply';
+  const before = cloud.dataplug.purchases.length;
+  const id = await buyAndPay('mtn_1gb', '0241234508');
+  let o = order(id);
+  assert.equal(o.needsReview, true);
+  assert.equal(attempts(id)[0].status, 'unknown');
+  assert.equal(cloud.dataplug.purchases.length, before, 'not sent elsewhere');
+  age(id);
+  await reconcileDataOrders(h.env);
+  o = order(id);
+  assert.deepEqual([o.needsReview, o.orderStatus, o.providerOrderId], [false, 'processing', cloud.ordermart.orders.get(id)!.id]);
+  assert.equal(attempts(id)[0].status, 'processing');
+});
+
+await step('OrderMart: proven never placed (404 by reference) → safe to send again, with a new reference', async () => {
+  cloud.ordermart.mode = 'network';
+  const id = await buyAndPay('mtn_1gb', '0241234509');
+  assert.equal(attempts(id)[0].status, 'unknown');
+  cloud.ordermart.mode = 'processing';
+  age(id);
+  await reconcileDataOrders(h.env);
+  assert.equal(attempts(id)[0].status, 'not_placed');
+  assert.equal(cloud.ordermart.purchases.at(-1)!.reference, `${id}-r2`);
+  assert.equal(order(id).orderStatus, 'processing');
+});
+
+await routing({ priority: ['dataplug', 'ordermart', 'elitedata'], reconcileWindowMin: 10 });
+
+await step('DataPlug: a lost reply is matched in its order list and adopted (no second purchase)', async () => {
+  cloud.dataplug.mode = 'lostReply';
+  const id = await buyAndPay('mtn_1gb', '0241234510');
+  assert.equal(attempts(id)[0].status, 'unknown');
+  const purchases = cloud.dataplug.purchases.length;
+  age(id);
+  await reconcileDataOrders(h.env);
+  const o = order(id);
+  assert.deepEqual([o.needsReview, o.providerOrderId], [false, cloud.dataplug.orders.at(-1)!.order_id]);
+  assert.equal(cloud.dataplug.purchases.length, purchases);
+  assert.ok(cloud.dataplug.requests.some((r) => r.startsWith('GET /get-orders')));
+});
+
+await step('DataPlug: no matching order after the window → needs attention, never re-sent', async () => {
+  cloud.dataplug.mode = 'network';
+  const id = await buyAndPay('mtn_5gb', '0241234511');
+  const purchases = cloud.dataplug.purchases.length + cloud.ordermart.purchases.length;
+  age(id);
+  const a = cloud.list('dataOrderAttempts').find((x) => x.data.orderId === id)!;
+  cloud.put(`dataOrderAttempts/${a.id}`, { ...a.data, sentAt: new Date(Date.now() - 11 * 60_000).toISOString() });
+  await reconcileDataOrders(h.env);
+  const o = order(id);
+  assert.equal(o.needsReview, true);
+  assert.match(String(o.providerError), /never re-sent automatically/);
+  assert.equal(attempts(id)[0].status, 'needs_attention');
+  assert.equal(cloud.dataplug.purchases.length + cloud.ordermart.purchases.length, purchases);
+});
+
+await step('DataPlug: the 65-second same-number refusal is treated as unknown, not handed over', async () => {
+  cloud.dataplug.mode = 'sameNumber65s';
+  const before = cloud.ordermart.purchases.length;
+  const id = await buyAndPay('mtn_1gb', '0241234512');
+  assert.equal(attempts(id)[0].status, 'unknown');
+  assert.equal(cloud.ordermart.purchases.length, before);
+});
+
+// =====================================================================
+section('Provider protection');
+// =====================================================================
+
+await routing({ priority: ['ordermart', 'dataplug', 'elitedata'] });
+
+await step('a suspended provider opens its own circuit; orders flow to the next provider', async () => {
+  cloud.ordermart.mode = 'suspended';
+  cloud.dataplug.mode = 'processing';
+  const id = await buyAndPay('mtn_1gb', '0241234513');
+  assert.equal(order(id).provider, 'dataplug');
+  assert.equal(cloud.get('systemStatus/dataProvider_ordermart')!.open, true);
+  const ov = await call('GET', '/admin/providers/data/routing/providers', { token: viewer });
+  assert.equal(ov.body.providers.find((p: { id: string }) => p.id === 'ordermart').status, 'circuit_open');
+  // Next order skips OrderMart without calling it.
+  const calls = cloud.ordermart.requests.length;
+  cloud.put('systemStatus/dataProvider_dataplug', { ...cloud.get('systemStatus/dataProvider_dataplug')!, minute: '', minuteCount: 0 });
+  const r = await call('POST', '/customer/data/orders', { token: nextBuyer(), headers: { 'Idempotency-Key': ikey() }, body: { bundleId: 'mtn_1gb', recipientNumber: '0241234514' } });
+  await paidWebhook(r.body.order.id);
+  assert.equal(cloud.ordermart.requests.length, calls);
+  const bell = await call('GET', '/admin/alerts', { token: root });
+  assert.ok(bell.body.alerts.some((a: { id: string }) => a.id === 'data_provider_paused_ordermart'), JSON.stringify(bell.body.alerts.map((a: { id: string }) => a.id)));
+  assert.equal((await call('POST', '/admin/providers/data/routing/providers/ordermart/resume', { token: viewer })).status, 403);
+  const res = await call('POST', '/admin/providers/data/routing/providers/ordermart/resume', { token: root });
+  assert.equal(res.status, 200);
+  assert.equal(cloud.get('systemStatus/dataProvider_ordermart')!.open, false);
+  assert.ok(cloud.list('auditLogs').some((l) => l.data.action === 'Resumed data provider'));
+});
+
+await step('a provider whose cost is above our price, or whose cached wallet is short, is skipped', async () => {
+  cloud.ordermart.mode = 'processing';
+  cloud.put('systemStatus/dataProvider_ordermart', { ...cloud.get('systemStatus/dataProvider_ordermart')!, cachedBalance: 1, balanceAt: new Date().toISOString() });
+  const id = await buyAndPay('mtn_1gb', '0241234515');
+  assert.equal(order(id).provider, 'dataplug');
+  assert.match(JSON.stringify(order(id).routing), /Wallet/);
+  cloud.put('systemStatus/dataProvider_ordermart', { ...cloud.get('systemStatus/dataProvider_ordermart')!, cachedBalance: 300 });
+  const pk = cloud.get('providerPackages/ordermart')!;
+  cloud.put('providerPackages/ordermart', { ...pk, packages: pk.packages.map((p: { code: string }) => (p.code === 'MTN-1GB' ? { ...p, costGhs: 99 } : p)) });
+  clearRoutingMemo();
+  const id2 = await buyAndPay('mtn_1gb', '0241234516');
+  assert.equal(order(id2).provider, 'dataplug');
+  await syncProviderPrices(h.env, { force: true, only: 'ordermart' });
+});
+
+await step('no provider available → the order waits on hold (never refunded or lost)', async () => {
+  cloud.ordermart.mode = 'noFunds';
+  cloud.dataplug.mode = 'noFunds';
+  const id = await buyAndPay('mtn_1gb', '0241234517');
+  const o = order(id);
+  assert.deepEqual([o.orderStatus, o.holdReason], ['on_hold', 'provider_balance']);
+});
+
+// =====================================================================
+section('Money owed by providers');
+// =====================================================================
+
+await step('a failed OrderMart order not refunded after the alert window → bell alert and one email; refunded event settles it', async () => {
+  const owed = cloud.list('dataOrderAttempts').filter((a) => a.data.provider === 'ordermart' && a.data.status === 'failed' && a.data.providerRefunded === false);
+  assert.ok(owed.length > 0);
+  let due = await call('GET', '/admin/providers/data/routing/refunds-due', { token: viewer });
+  assert.equal(due.status, 200);
+  assert.ok(due.body.attempts.length >= owed.length);
+  assert.ok(due.body.attempts.every((a: { overdue: boolean }) => !a.overdue), 'not overdue yet');
+  const old = new Date(Date.now() - 49 * 3600_000).toISOString();
+  for (const a of owed) cloud.put(`dataOrderAttempts/${a.id}`, { ...a.data, failedAt: old, lastCheckedAt: old });
+  const emails = cloud.emails.length;
+  await checkProviderRefundsDue(h.env);
+  await checkProviderRefundsDue(h.env);
+  const owedMail = cloud.emails.slice(emails).filter((e) => /Providers owe us/.test(e.subject));
+  assert.equal(owedMail.length, 1, 'one email, not one per check');
+  assert.match(owedMail[0].text, /OrderMart/);
+  const bell = await call('GET', '/admin/alerts', { token: root });
+  assert.ok(bell.body.alerts.some((a: { id: string }) => a.id === 'data_provider_refunds_due'));
+  // OrderMart refunds the first; an admin settles the rest with a note.
+  const first = owed[0];
+  const ref = String(first.data.reference);
+  cloud.ordermart.orders.get(ref)!.refunded = true;
+  await omEvent('order.refunded', omOrderData(ref, 'failed', { failure_code: 'NOT_DELIVERED', refunded: true }));
+  assert.equal(cloud.get(`dataOrderAttempts/${first.id}`)!.providerRefunded, true);
+  for (const a of owed.slice(1)) {
+    assert.equal((await call('POST', `/admin/providers/data/routing/refunds-due/${a.id}/settle`, { token: root, body: { note: '' } })).status, 400);
+    assert.equal((await call('POST', `/admin/providers/data/routing/refunds-due/${a.id}/settle`, { token: root, body: { note: 'Refunded to wallet 23 Dec' } })).status, 200);
+  }
+  due = await call('GET', '/admin/providers/data/routing/refunds-due', { token: root });
+  assert.equal(due.body.attempts.filter((a: { provider: string }) => a.provider === 'ordermart').length, 0);
+});
+
+// =====================================================================
+section('Admin');
+// =====================================================================
+
+await step('overview, order timeline and role checks', async () => {
+  const ov = await call('GET', '/admin/providers/data/routing/providers', { token: viewer });
+  assert.equal(ov.status, 200);
+  const om = ov.body.providers.find((p: { id: string }) => p.id === 'ordermart');
+  assert.deepEqual([om.configured, om.testMode, om.enabled], [true, true, true]);
+  assert.ok(om.last24h.orders > 0);
+  assert.ok(!JSON.stringify(ov.body).includes('omk_test_123'), 'no key in the response');
+  const id = String(cloud.list('dataOrderAttempts').find((a) => a.data.n === 2)!.data.orderId);
+  const tl = await call('GET', `/admin/providers/data/routing/orders/${id}`, { token: viewer });
+  assert.equal(tl.status, 200);
+  assert.equal(tl.body.attempts.length, 2);
+  assert.ok(tl.body.events.length > 0);
+  assert.equal((await call('GET', '/admin/providers/data/routing/providers', {})).status, 401);
+  assert.equal((await call('POST', '/admin/providers/data/routing/providers/dataplug/pause', { token: viewer })).status, 403);
+  assert.equal((await call('POST', '/admin/providers/data/routing/providers/nope/pause', { token: root })).status, 404);
+  const s = await call('PUT', '/admin/settings/dataRouting', { token: viewer, body: {} });
+  assert.equal(s.status, 403);
+});
+
+await step('webhook routes: unknown provider 404; missing token config refuses everything', async () => {
+  assert.equal((await call('POST', '/webhooks/data/elitedata/x', { raw: '{}' })).status, 404);
+  const r = await call('POST', `/webhooks/data/ordermart/${OM_TOKEN}`, { raw: '{}', env: { ORDERMART_WEBHOOK_TOKEN: undefined } as never });
+  assert.equal(r.status, 401);
+});
+
+finish('Routing suite');

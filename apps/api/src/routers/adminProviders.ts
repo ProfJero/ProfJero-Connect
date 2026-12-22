@@ -65,6 +65,7 @@ import {
 } from '../services/dataProviderGuard';
 import { providerActivity } from '../services/dataProviderActivity';
 import { resetAlertsCache } from '../services/alerts';
+import { adminDataProvidersRouter } from './adminDataProviders';
 
 export const adminProvidersRouter = new Hono<{
   Bindings: Env;
@@ -162,6 +163,9 @@ adminProvidersRouter.post(
 // "/data/balance" would otherwise be interpreted as providerId="data"
 // with an unmatched sub-path.
 // ─────────────────────────────────────────────────────────────────────
+
+// Multi-provider routing (OrderMart / DataPlug / EliteDataGH).
+adminProvidersRouter.route('/data/routing', adminDataProvidersRouter);
 
 // --- GET /admin/providers/data/balance ---
 // Fetches the current EliteData wallet balance. Doesn't require a
@@ -333,7 +337,7 @@ export function orderIssue(o: DataOrder): string | null {
 function toAdminOrder(o: DataOrder, names: Map<string, string>, fees: Partial<FeeModel>) {
   const amountGhs = (o.amountPesewas ?? Math.round(o.sellPriceGhs * 100)) / 100;
   const charged = o.chargePesewas ?? o.amountPesewas ?? Math.round(o.sellPriceGhs * 100);
-  const profit = dataProfit({ priceGhs: amountGhs, providerCostGhs: o.providerCostGhs, chargedPesewas: charged, fees });
+  const profit = dataProfit({ priceGhs: amountGhs, providerCostGhs: o.actualCostGhs ?? o.providerCostGhs, chargedPesewas: charged, fees });
   return {
     ...o,
     projectName: o.guest || o.projectId === GUEST_PROJECT_ID ? 'Guest' : names.get(o.projectId) ?? null,
