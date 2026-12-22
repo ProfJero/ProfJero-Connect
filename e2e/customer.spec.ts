@@ -456,6 +456,7 @@ test.describe('customer app', () => {
     await page.getByRole('button', { name: 'Create Account' }).click();
     await expect(page).toHaveURL(/\/verify-email/);
     await expect(page.getByRole('heading', { name: 'Check your inbox' })).toBeVisible();
+    await expect(page.getByText('Not in your inbox?')).toBeVisible();
     await expect(page.getByText(email)).toBeVisible();
     // The test inbox "clicks" the link at once; the page continues on its own.
     await page.waitForURL(/\/dashboard/, { timeout: 20_000 });
@@ -482,6 +483,7 @@ test.describe('customer app', () => {
     await page.fill('#login-email', email);
     await page.getByRole('button', { name: 'Email me a sign-in link' }).click();
     await expect(page.getByRole('heading', { name: 'Check your inbox' })).toBeVisible();
+    await expect(page.getByText(/Check your Spam or\s*Junk folder/)).toBeVisible();
     await page.goto(`${CUSTOMER_URL}/auth/link?apiKey=test-api-key&oobCode=login1&mode=signIn&lang=en`);
     await page.waitForURL(/\/dashboard/);
     await expect(page.getByText('Link Users Ltd').first()).toBeVisible();
@@ -660,6 +662,77 @@ test.describe('customer app', () => {
     // Packages: Growth is the recommended one; every package links to checkout with it chosen.
     await expect(page.locator('.pkg.rec .pkg-name')).toHaveText('Growth');
     await expect(page.locator('.pkg-buy').first()).toHaveAttribute('href', /\/wallet\/add-funds\?package=/);
+  });
+
+  test('sign in and sign up: public header, new message panel, one page title, nothing unsupported, accessible', async ({ page }) => {
+    for (const [path, h1] of [['/login', 'Welcome back'], ['/signup', 'Create your free account']] as const) {
+      await page.goto(`${CUSTOMER_URL}${path}`);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(h1);
+      await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Pricing' })).toBeVisible();
+      await expect(page.getByText('Reach everyone.')).toBeVisible();
+      await expect(page.getByText('Data for every network')).toBeVisible();
+      await expect(page.getByText(/Airtime|Coming soon|Trusted by/i)).toHaveCount(0);
+      expect(await axeViolations(page, `${path} light`)).toEqual([]);
+      await page.emulateMedia({ colorScheme: 'dark' });
+      expect(await axeViolations(page, `${path} dark`)).toEqual([]);
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
+  });
+
+  test('install app: one tap where the browser offers it, steps on iPhone, phone bar can be dismissed', async ({ page, browser }) => {
+    // Stand-in for Chrome's install offer (headless browsers never send one).
+    const fakeOffer = () => {
+      addEventListener('load', () => setTimeout(() => {
+        const e = new Event('beforeinstallprompt', { cancelable: true }) as Event & Record<string, unknown>;
+        e.prompt = () => { (window as unknown as { __prompted: number }).__prompted = ((window as unknown as { __prompted?: number }).__prompted ?? 0) + 1; return Promise.resolve(); };
+        e.userChoice = Promise.resolve({ outcome: 'accepted' });
+        dispatchEvent(e);
+      }, 50));
+    };
+    await page.addInitScript(fakeOffer);
+    // Static home page: header button.
+    await page.goto(`${CUSTOMER_URL}/`);
+    const homeBtn = page.locator('header.site').getByRole('button', { name: 'Install app' });
+    await expect(homeBtn).toBeVisible();
+    await homeBtn.click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __prompted?: number }).__prompted)).toBe(1);
+    await expect(homeBtn).toBeHidden();
+    // App pages: header button on /data.
+    await page.goto(`${CUSTOMER_URL}/data`);
+    const appBtn = page.getByRole('banner').getByRole('button', { name: 'Install app' });
+    await expect(appBtn).toBeVisible();
+    await appBtn.click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __prompted?: number }).__prompted)).toBe(1);
+    await expect(appBtn).toBeHidden();
+    // Phone: the bar shows, "Not now" hides it and it stays hidden.
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.goto(`${CUSTOMER_URL}/data`);
+    const bar = page.getByRole('region', { name: 'Install the app' });
+    await expect(bar).toBeVisible();
+    await bar.getByRole('button', { name: 'Not now' }).click();
+    await expect(bar).toBeHidden();
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Buy data' })).toBeVisible();
+    await expect(bar).toBeHidden();
+    await page.setViewportSize({ width: 1366, height: 900 });
+
+    // iPhone Safari: no offer, so the button explains the three taps.
+    const ios = await browser.newContext({
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+      viewport: { width: 390, height: 800 },
+    });
+    const ip = await ios.newPage();
+    await ip.goto(`${CUSTOMER_URL}/`);
+    await ip.getByRole('region', { name: 'Install the app' }).getByRole('button', { name: 'Install' }).click();
+    const steps = ip.getByRole('dialog', { name: 'Install on iPhone or iPad' });
+    await expect(steps).toBeVisible();
+    await expect(steps.getByText('Add to Home Screen')).toBeVisible();
+    await steps.getByRole('button', { name: 'Got it' }).click();
+    await expect(steps).toBeHidden();
+    await ip.goto(`${CUSTOMER_URL}/data`);
+    await ip.getByRole('region', { name: 'Install the app' }).getByRole('button', { name: 'Install' }).click();
+    await expect(ip.getByRole('dialog', { name: 'Install on iPhone or iPad' })).toBeVisible();
+    await ios.close();
   });
 
   test('terms and privacy are readable without JavaScript and show the registration number once set', async ({ browser, page }) => {

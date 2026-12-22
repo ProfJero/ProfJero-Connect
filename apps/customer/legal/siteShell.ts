@@ -57,6 +57,20 @@ nav.main{display:flex;gap:4px;margin-left:12px}
 nav.main a,.signin{color:#dbe6ff;text-decoration:none;font-weight:600;font-size:15px;padding:8px 12px;border-radius:8px}
 nav.main a:hover,.signin:hover,nav.main a[aria-current=page]{color:#fff;background:rgba(255,255,255,.1)}
 .hdr-end{margin-left:auto;display:flex;align-items:center;gap:8px}
+.install-btn{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.08);color:#fff;font:inherit;font-size:14px;font-weight:700;cursor:pointer}.install-btn:hover{background:rgba(255,255,255,.16)}.install-btn[hidden],[data-install][hidden],.install-bar[hidden]{display:none}
+@media (max-width:900px){.install-btn{display:none}}
+.install-bar{position:fixed;left:12px;right:12px;bottom:12px;z-index:60;display:flex;align-items:center;gap:12px;padding:12px 12px 12px 14px;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:18px;box-shadow:0 20px 50px -20px rgba(10,30,80,.45);max-width:560px;margin:0 auto}
+.install-bar img{width:42px;height:42px;border-radius:11px;flex:none}
+.install-bar p{margin:0;font-size:14px;line-height:1.35;flex:1;min-width:0}.install-bar p strong{display:block;font-size:15px}
+.install-bar .x{flex:none;width:36px;height:36px;border:0;border-radius:10px;background:transparent;color:var(--muted);font-size:22px;line-height:1;cursor:pointer}
+@media (min-width:901px){.install-bar{display:none!important}}
+@media (max-width:900px){body.has-install-bar{padding-bottom:104px}}
+dialog.ios-install{border:0;border-radius:22px;padding:24px;max-width:360px;width:calc(100% - 32px);background:var(--card);color:var(--text);box-shadow:0 30px 80px -20px rgba(0,0,0,.5)}
+dialog.ios-install .muted{color:var(--muted);margin:0}dialog.ios-install::backdrop{background:rgba(5,15,40,.55)}
+dialog.ios-install h2{font-size:20px;margin:0 0 6px}dialog.ios-install ol{padding:0;margin:16px 0 20px;list-style:none;display:grid;gap:12px;counter-reset:s}
+dialog.ios-install li{display:flex;gap:12px;align-items:center;font-size:15px;counter-increment:s}
+dialog.ios-install li::before{content:counter(s);flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--soft);color:var(--brand-ink);font-weight:800;font-size:14px}
+dialog.ios-install li svg{flex:none;color:var(--brand)}
 .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:transparent;color:#fff;cursor:pointer}
 .icon-btn:hover{background:rgba(255,255,255,.1)}
 .theme-btn .moon{display:none}
@@ -92,13 +106,45 @@ footer.site .legal{border-top:1px solid var(--line);padding:18px 0 28px;font-siz
 `;
 
 const ICONS = {
+  download: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>',
+  share: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v13"/><path d="m7 8 5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>',
+  plusSquare: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 8v8M8 12h8"/></svg>',
   menu: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
   sun: '<svg class="sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   moon: '<svg class="moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
 };
 
 /** Runs in <head> before paint: applies a saved theme and marks JavaScript as available. */
-export const HEAD_SCRIPT = `(function(){var d=document.documentElement;d.classList.add('js');try{var t=localStorage.getItem('${THEME_KEY}');if(t==='light'||t==='dark')d.setAttribute('data-theme',t);}catch(e){}})();`;
+export const HEAD_SCRIPT = `(function(){var d=document.documentElement;d.classList.add('js');window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__pjInstall=e;window.dispatchEvent(new Event('pj-install'));});try{var t=localStorage.getItem('${THEME_KEY}');if(t==='light'||t==='dark')d.setAttribute('data-theme',t);}catch(e){}})();`;
+
+/**
+ * "Install app": one tap on Android and desktop Chrome/Edge (the browser's
+ * own install prompt), step-by-step help on iPhone/iPad (Safari has no
+ * prompt). Hidden once the app is installed or opened as an app.
+ */
+const INSTALL_SCRIPT = `
+var nav=navigator,ua=nav.userAgent||'';
+var standalone=matchMedia('(display-mode: standalone)').matches||nav.standalone===true;
+var iOS=/iphone|ipad|ipod/i.test(ua)||(nav.platform==='MacIntel'&&nav.maxTouchPoints>1);
+if('serviceWorker' in nav&&!/^(localhost|127\\.0\\.0\\.1)$/.test(location.hostname)){addEventListener('load',function(){nav.serviceWorker.register('/sw.js').catch(function(){});});}
+var btns=[].slice.call(document.querySelectorAll('[data-install]'));
+var bar=document.querySelector('.install-bar'),dlg=document.querySelector('dialog.ios-install');
+var KEY='pj_install_dismissed';
+function dismissed(){try{var t=+localStorage.getItem(KEY);return t&&Date.now()-t<14*864e5;}catch(e){return false;}}
+function hideAll(){btns.forEach(function(b){b.hidden=true;});if(bar)bar.hidden=true;document.body.classList.remove('has-install-bar');}
+function show(){if(standalone)return;btns.forEach(function(b){b.hidden=false;});if(bar&&!dismissed()){bar.hidden=false;document.body.classList.add('has-install-bar');}}
+function install(){
+  var ev=window.__pjInstall;
+  if(ev){ev.prompt();ev.userChoice.then(function(r){window.__pjInstall=null;if(r&&r.outcome==='accepted')hideAll();});return;}
+  if(dlg){if(dlg.showModal)dlg.showModal();else dlg.setAttribute('open','');}
+}
+btns.forEach(function(b){b.addEventListener('click',install);});
+if(bar){bar.querySelector('[data-install-close]').addEventListener('click',function(){bar.hidden=true;document.body.classList.remove('has-install-bar');try{localStorage.setItem(KEY,String(Date.now()));}catch(e){}});}
+if(dlg){dlg.querySelector('[data-close]').addEventListener('click',function(){dlg.close?dlg.close():dlg.removeAttribute('open');});}
+if(window.__pjInstall||iOS)show();
+addEventListener('pj-install',show);
+addEventListener('appinstalled',function(){hideAll();window.__pjInstall=null;});
+`;
 
 /** Theme switch, menu closing and the reveal-on-scroll fades. */
 export const SITE_SCRIPT = `(function(){
@@ -118,6 +164,7 @@ if('IntersectionObserver' in window&&!matchMedia('(prefers-reduced-motion: reduc
   var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}});},{rootMargin:'0px 0px -8% 0px'});
   els.forEach(function(el){io.observe(el);});
 }else els.forEach(function(el){el.classList.add('in');});
+${INSTALL_SCRIPT}
 })();`;
 
 const NAV: Array<[string, string]> = [
@@ -133,6 +180,7 @@ export function siteHeader(path: string): string {
     <a class="brand" href="/"><img src="/logo-tile.webp" alt="" width="34" height="34" />ProfJero Connect</a>
     <nav class="main" aria-label="Main">${NAV.map(([h, l]) => `<a href="${h}"${cur(h)}>${l}</a>`).join('')}</nav>
     <div class="hdr-end">
+      <button class="install-btn" type="button" data-install hidden>${ICONS.download}<span>Install app</span></button>
       <button class="icon-btn theme-btn" type="button" aria-label="Switch colour theme" hidden>${ICONS.sun}${ICONS.moon}</button>
       <a class="signin" href="/login">Sign in</a>
       <a class="btn gold sm" href="/signup">Create account</a>
@@ -142,6 +190,7 @@ export function siteHeader(path: string): string {
           ${NAV.map(([h, l]) => `<a href="${h}"${cur(h)}>${l}</a>`).join('')}
           <a href="/data/track">Track an order</a>
           <a href="/login">Sign in</a>
+          <button class="btn soft wide menu-install" type="button" data-install hidden>${ICONS.download} Install the app</button>
           <a class="btn primary wide" href="/signup">Create free account</a>
         </nav>
       </details>
@@ -154,7 +203,23 @@ const biz = (key: string, fallback: string) => `<span data-biz="${key}">${fallba
 
 export function siteFooter(): string {
   const year = new Date().getFullYear();
-  return `<footer class="site">
+  return `<div class="install-bar" role="region" aria-label="Install the app" hidden>
+  <img src="/icon-192.png" alt="" width="42" height="42" />
+  <p><strong>Get the ProfJero Connect app</strong>Opens in one tap from your home screen.</p>
+  <button class="btn primary sm" type="button" data-install hidden>Install</button>
+  <button class="x" type="button" data-install-close aria-label="Not now">×</button>
+</div>
+<dialog class="ios-install" aria-labelledby="ios-install-h">
+  <h2 id="ios-install-h">Install on iPhone or iPad</h2>
+  <p class="muted">Add ProfJero Connect to your home screen in three taps:</p>
+  <ol>
+    <li>Tap the Share button ${ICONS.share} at the bottom (or top) of Safari.</li>
+    <li>Scroll down and tap <strong>Add to Home Screen</strong> ${ICONS.plusSquare}</li>
+    <li>Tap <strong>Add</strong>. The app appears on your home screen.</li>
+  </ol>
+  <button class="btn primary wide" type="button" data-close>Got it</button>
+</dialog>
+<footer class="site">
   <div class="container">
     <div class="cols">
       <div>

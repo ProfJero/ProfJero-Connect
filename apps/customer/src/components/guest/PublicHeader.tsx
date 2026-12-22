@@ -4,6 +4,7 @@ import { LayoutDashboard, Menu, Moon, Sun, X } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
 import { useTheme } from '../../lib/theme';
 import { cn } from '../../lib/utils';
+import { InstallAppButton } from '../ui/InstallApp';
 
 /**
  * The public site's header, matching the static pages (/, /pricing,
@@ -14,12 +15,15 @@ import { cn } from '../../lib/utils';
 export function PublicHeader({ extra }: { extra?: Array<{ to: string; label: string }> }) {
   const { isAuthenticated } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
-  useEffect(() => setOpen(false), [pathname]);
+  // Open "on this path": navigating closes the menu without an effect.
+  const [openOnPath, setOpenOnPath] = useState<string | null>(null);
+  const open = openOnPath === pathname;
+  const setOpen = (v: boolean | ((o: boolean) => boolean)) =>
+    setOpenOnPath((cur) => ((typeof v === 'function' ? v(cur === pathname) : v) ? pathname : null));
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpenOnPath(null);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
@@ -51,6 +55,7 @@ export function PublicHeader({ extra }: { extra?: Array<{ to: string; label: str
           )}
         </nav>
         <div className="ml-auto flex items-center gap-2">
+          <InstallAppButton className="hidden lg:inline-flex items-center gap-2 min-h-10 px-3.5 rounded-[10px] border border-white/25 bg-white/10 hover:bg-white/15 text-sm font-bold" />
           <button
             type="button"
             onClick={toggleTheme}
@@ -90,6 +95,7 @@ export function PublicHeader({ extra }: { extra?: Array<{ to: string; label: str
               <Link key={l.to} to={l.to} className="px-3 py-3.5 rounded-lg text-[17px] font-semibold hover:bg-blue-50 dark:hover:bg-slate-800">{l.label}</Link>
             ),
           )}
+          <InstallAppButton label="Install the app" className="mt-2 inline-flex justify-center items-center gap-2 min-h-12 rounded-xl bg-blue-50 dark:bg-slate-800 text-[#0b3d91] dark:text-blue-200 font-bold" />
           {isAuthenticated ? (
             <Link to="/dashboard" className="mt-2 inline-flex justify-center items-center min-h-12 rounded-xl bg-[#1764e0] text-white font-bold">Dashboard</Link>
           ) : (

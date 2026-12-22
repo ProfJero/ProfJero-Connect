@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { MailCheck, Loader2 } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
+import { SpamHint } from '../ui/SpamHint';
 
 /**
  * Shown when the sign-in email isn't confirmed with Firebase (for example
@@ -56,6 +57,7 @@ export function ConfirmEmailCard() {
             </button>
           </div>
           {note && <p role="status" className={`mt-2 text-sm ${note.ok ? 'text-emerald-800 dark:text-emerald-300' : 'text-rose-800 dark:text-rose-300'}`}>{note.text}</p>}
+          {note?.ok && <SpamHint className="mt-2" />}
         </div>
       </div>
     </div>

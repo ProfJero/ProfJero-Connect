@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, Mail, CheckCircle2 } from 'lucide-react';
 import { Notice, Spinner } from '../../components/ui/States';
 import { useAuth } from '../../lib/auth';
+import { SpamHint } from '../../components/ui/SpamHint';
 
 export function ForgotPasswordPage() {
   const { resetPassword } = useAuth();
@@ -39,8 +40,9 @@ export function ForgotPasswordPage() {
             <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100 mt-3">Check your email</h1>
             <p className="text-sm text-slate-600 dark:text-slate-300 mt-2">
               If an account exists for <strong>{email}</strong>, we've sent a link to reset your password. It may take
-              a minute — check your spam folder too.
+              a minute.
             </p>
+            <SpamHint className="mt-4" />
           </div>
         ) : (
           <form onSubmit={submit} className="mt-6 space-y-5">

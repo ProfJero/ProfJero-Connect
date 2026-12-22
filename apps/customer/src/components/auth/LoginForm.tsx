@@ -4,6 +4,7 @@ import { Mail, Lock, Eye, EyeOff, ArrowRight, AlertCircle, ShieldCheck, MailChec
 import { GoogleIcon } from './AuthCard';
 import { useAuth } from '../../lib/auth';
 import { cn } from '../../lib/utils';
+import { SpamHint } from '../ui/SpamHint';
 
 export function LoginForm() {
   const { login, sendEmailLink, signInWithGoogle } = useAuth();
@@ -73,15 +74,6 @@ export function LoginForm() {
         >
           Sign up
         </Link>
-        <span aria-hidden="true" className="mx-2 text-slate-300 dark:text-slate-600">·</span>
-        {/* Static page, not an app route: a plain link. */}
-        <a href="/pricing" className="text-[#1764e0] dark:text-blue-400 font-semibold hover:underline">
-          Pricing
-        </a>
-        <span className="mx-2 text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
-        <Link to="/developers" className="text-slate-600 dark:text-slate-300 font-semibold hover:underline">
-          API docs
-        </Link>
       </div>
 
       <Link
@@ -99,9 +91,9 @@ export function LoginForm() {
 
       {/* Headings */}
       <div className="mb-8">
-        <h2 className="text-3xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
-          Welcome Back
-        </h2>
+        <h1 className="text-3xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
+          Welcome back
+        </h1>
         <p className="text-sm text-slate-500 dark:text-slate-400 mt-2">
           Sign in to your ProfJero Connect account to continue.
         </p>
@@ -122,6 +114,7 @@ export function LoginForm() {
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
             We sent a sign-in link to <strong className="break-all">{linkSentTo}</strong>. Open it on this device to sign in.
           </p>
+          <SpamHint className="mt-4" />
           <button type="button" onClick={() => setLinkSentTo(null)} className="mt-4 text-xs font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">
             Back to sign in
           </button>
