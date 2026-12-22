@@ -279,3 +279,19 @@ export async function generatePasswordSetupLink(env: Env, email: string): Promis
   if (!res.oobLink) throw new Error('identitytoolkit did not return a reset link');
   return res.oobLink;
 }
+
+/** A user's current sign-in email and whether Firebase considers it confirmed. */
+export async function lookupAuthUserByUid(env: Env, uid: string): Promise<{ uid: string; email: string | null; emailVerified: boolean } | null> {
+  const res = await identityToolkit<{ users?: Array<{ localId: string; email?: string; emailVerified?: boolean }> }>(
+    env,
+    `projects/${env.FIREBASE_PROJECT_ID}/accounts:lookup`,
+    { localId: [uid] },
+  );
+  const u = res.users?.[0];
+  return u ? { uid: u.localId, email: u.email ?? null, emailVerified: !!u.emailVerified } : null;
+}
+
+/** Mark a user's current sign-in email as confirmed (operator action). */
+export async function setAuthEmailVerified(env: Env, uid: string): Promise<void> {
+  await identityToolkit(env, `projects/${env.FIREBASE_PROJECT_ID}/accounts:update`, { localId: uid, emailVerified: true });
+}

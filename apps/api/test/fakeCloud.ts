@@ -355,12 +355,21 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
       const body = init.body ? JSON.parse(String(init.body)) : {};
       if (url.pathname.endsWith('accounts:update')) {
         if (body.customAttributes) claims.set(body.localId, JSON.parse(body.customAttributes));
+        if (body.emailVerified === true) {
+          for (const u of authUsers.values()) if (u.uid === body.localId) (u as { emailVerified?: boolean }).emailVerified = true;
+        }
         if (typeof body.disableUser === 'boolean') {
           for (const u of authUsers.values()) if (u.uid === body.localId) u.disabled = body.disableUser;
         }
         return json({ localId: body.localId });
       }
       if (url.pathname.endsWith('accounts:lookup')) {
+        if (body.localId) {
+          for (const [email, u] of authUsers) {
+            if (u.uid === body.localId[0]) return json({ users: [{ localId: u.uid, email, disabled: u.disabled, emailVerified: !!(u as { emailVerified?: boolean }).emailVerified }] });
+          }
+          return json({});
+        }
         const email = String(body.email?.[0] ?? '').toLowerCase();
         const u = authUsers.get(email);
         return json(u ? { users: [{ localId: u.uid, email, disabled: u.disabled }] } : {});

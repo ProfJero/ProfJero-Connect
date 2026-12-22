@@ -2,6 +2,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { ArrowLeft, AlertCircle, BadgeCheck, Key, Plus } from 'lucide-react';
 import { useApi } from '../../lib/useApi';
 import { ProjectMetrics } from '../../components/projects/ProjectMetrics';
+import { VerifyOwnerEmailButton } from '../../components/projects/VerifyOwnerEmailButton';
 import { SenderIdLimitControl } from '../../components/projects/SenderIdLimitControl';
 import { isReservedSenderId } from '@profjero/shared';
 import { splitDateTime } from '../../lib/datetime';
@@ -134,6 +135,9 @@ export function ProjectDetailsPage() {
                 label="Last Updated"
                 value={`${updatedDate} ${updatedTime}`.trim()}
               />
+            </div>
+            <div className="mt-4">
+              <VerifyOwnerEmailButton projectId={project.id} onDone={reload} />
             </div>
           </div>
         </div>

@@ -1,4 +1,6 @@
-import { firestoreGetDoc, firestoreUpdateDoc } from '../lib/firestore';
+import { firestoreGetDoc, firestoreQuery, firestoreUpdateDoc } from '../lib/firestore';
+import { lookupAuthUserByUid, setAuthEmailVerified } from '../lib/firebase';
+import { DomainError } from '../lib/domainError';
 import type { Env } from '../types/env';
 
 /**
@@ -40,4 +42,36 @@ export function syncEmailFromToken(
     /* no execution context (tests): the promise still runs */
   }
   return fresh;
+}
+
+/**
+ * Operator action: confirm an account owner's current sign-in email in
+ * Firebase Auth and copy it into our records straight away (customer
+ * record, and the account contact email if it was the old address).
+ * Recorded in the audit log by the admin router's audit middleware.
+ */
+export async function markOwnerEmailVerified(env: Env, projectId: string): Promise<{ uid: string; email: string; previousEmail: string | null; alreadyVerified: boolean }> {
+  const owners = await firestoreQuery(env, 'customers', [{ field: 'projectId', op: 'EQUAL', value: projectId }], { limit: 5 });
+  if (owners.length === 0) throw new DomainError('This account has no owner sign-in.', 404);
+  const owner = owners[0];
+  const auth = await lookupAuthUserByUid(env, owner.id);
+  if (!auth?.email) throw new DomainError('The owner has no sign-in email in Firebase.', 409);
+  if (!auth.emailVerified) await setAuthEmailVerified(env, owner.id);
+  const old = String(owner.data.email ?? '');
+  const now = new Date().toISOString();
+  const changed = old.toLowerCase() !== auth.email.toLowerCase();
+  await firestoreUpdateDoc(env, 'customers', owner.id, {
+    email: auth.email,
+    emailVerified: true,
+    updatedAt: now,
+    ...(changed ? { previousEmail: old || null, emailSyncedAt: now } : {}),
+  });
+  if (changed) {
+    const project = await firestoreGetDoc(env, 'projects', projectId);
+    const contact = String(project?.data.contactEmail ?? '');
+    if (project && (!contact || contact.toLowerCase() === old.toLowerCase())) {
+      await firestoreUpdateDoc(env, 'projects', projectId, { contactEmail: auth.email, updatedAt: now });
+    }
+  }
+  return { uid: owner.id, email: auth.email, previousEmail: changed ? old || null : null, alreadyVerified: auth.emailVerified };
 }
