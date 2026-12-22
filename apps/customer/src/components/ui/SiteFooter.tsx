@@ -16,6 +16,7 @@ export function SiteFooter({ className }: { className?: string }) {
           {b.registrationNumber && <> · Reg. no. {b.registrationNumber}</>}
         </p>
         <nav aria-label="Legal" className="flex flex-wrap gap-x-4 gap-y-1 font-semibold">
+          <a href="/pricing" className="hover:text-[#1764e0] dark:hover:text-blue-400">Pricing</a>
           <a href="/terms" className="hover:text-[#1764e0] dark:hover:text-blue-400">Terms</a>
           <a href="/privacy" className="hover:text-[#1764e0] dark:hover:text-blue-400">Privacy</a>
           <a href={`mailto:${b.email}`} className="hover:text-[#1764e0] dark:hover:text-blue-400">{b.email}</a>

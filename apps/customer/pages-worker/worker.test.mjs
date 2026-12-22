@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import worker from './_worker.js';
+import { pjRenderSms, pjRenderData, pjEsc } from './pricingRender.js';
 
 const seen = [];
 const API = {
@@ -71,6 +72,24 @@ await step('site pages carry the security headers', async () => {
   assert.equal(r.headers.get('x-frame-options'), 'DENY');
   assert.equal(r.headers.get('content-security-policy'), "frame-ancestors 'none'");
   assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+});
+
+await step('pricing tables: packages, custom bands with the server\'s exact unit maths, data per network, escaping', async () => {
+  const pricing = { services: [{ service: 'sms', active: true, minCustomAmountGhs: 1, maxCustomAmountGhs: 50000,
+    packages: [{ id: 'p1', name: 'Starter', units: 500, priceGhs: 20, active: true, displayOrder: 1 }, { id: 'p2', name: 'Big <b>', units: 165000, priceGhs: 5000, active: true, displayOrder: 2 }, { id: 'p3', name: 'Hidden', units: 1, priceGhs: 1, active: false }],
+    effectiveTiers: [{ label: 'Small', minAmountGhs: 0, rateGhs: 0.06, packageId: null }, { label: 'Starter rate', minAmountGhs: 20, rateGhs: 0.04, packageId: 'p1' }, { label: 'Big rate', minAmountGhs: 5000, rateGhs: 0.0303, packageId: 'p2' }] }] };
+  const h = pjRenderSms(pricing);
+  assert.ok(h.includes('Starter') && !h.includes('Hidden'), 'inactive packages are left out');
+  assert.ok(h.includes('Big &lt;b&gt;') && !h.includes('Big <b>'), 'names are escaped');
+  assert.ok(h.includes('GH₵5,000.00 → 165,000 units'), 'package bands use the exact package ratio, as the server does (not 165,016)');
+  assert.ok(h.includes('GH₵1.00 → 16 units'));
+  assert.ok(h.includes('GH₵1.00 – GH₵19.99'), 'band starts at the minimum custom amount');
+  assert.match(pjRenderSms({ services: [] }), /not available/);
+  const d = pjRenderData({ networks: ['AirtelTigo', 'MTN'], checkoutEnabled: false, checkoutMessage: 'Back <soon>', bundles: [{ networkKey: 'MTN', size: '1GB', sellPriceGhs: 4.6, displayOrder: 1 }, { networkKey: 'AirtelTigo', size: '2GB', sellPriceGhs: 9 }] });
+  assert.ok(d.indexOf('MTN') < d.indexOf('AirtelTigo'), 'MTN first');
+  assert.ok(d.includes('GH₵4.60') && d.includes('Back &lt;soon&gt;'));
+  assert.match(pjRenderData({ bundles: [] }), /No data bundles/);
+  assert.equal(pjEsc('"x"&'), '&quot;x&quot;&amp;');
 });
 
 console.log(`\nPages worker: ${passed} passed, 0 failed.`);

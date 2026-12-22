@@ -5,6 +5,7 @@ Allow: /signup
 Allow: /login
 Allow: /developers
 Allow: /data$
+Allow: /pricing
 Allow: /terms
 Allow: /privacy
 Disallow: /

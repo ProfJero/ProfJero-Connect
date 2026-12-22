@@ -290,6 +290,8 @@ nav.links{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;font-weight:600}
 nav.links a{text-decoration:none}
 .wrap{max-width:1040px;margin:0 auto;padding:28px 16px 48px;display:grid;grid-template-columns:240px 1fr;gap:32px}
 @media (max-width:820px){.wrap{grid-template-columns:1fr;gap:16px;padding-top:20px}}
+.wrap.single{grid-template-columns:1fr}
+nav.links a[aria-current=page]{text-decoration:underline;text-underline-offset:6px}
 aside.toc{position:sticky;top:16px;align-self:start;font-size:14px}
 @media (max-width:820px){aside.toc{position:static}}
 aside.toc h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 8px}
@@ -335,40 +337,63 @@ function liveScript(apiUrl: string): string {
 </script>`;
 }
 
-export function renderLegalPage(kind: Kind, opts: { apiUrl: string; siteUrl: string }): string {
-  const page = PAGES[kind];
-  const other = kind === 'terms' ? { href: '/privacy', label: 'Privacy Policy' } : { href: '/terms', label: 'Terms of Service' };
-  const url = `${opts.siteUrl}/${kind}`;
-  const toc = page.sections.map((s) => `<li><a href="#${s.id}">${s.title.replace(/^\d+\.\s*/, '')}</a></li>`).join('');
-  const body = page.sections.map((s) => `<section id="${s.id}" aria-labelledby="${s.id}-h"><h2 class="sec" id="${s.id}-h">${s.title}</h2>${s.body}</section>`).join('\n');
-  const jsonLd = {
-    '@context': 'https://schema.org',
-    '@type': 'WebPage',
-    name: `${page.title} · ProfJero Connect`,
-    url,
-    dateModified: '2026-12-21',
-    publisher: { '@type': 'Organization', name: businessDisplayName(B), email: B.email, telephone: B.phone, address: { '@type': 'PostalAddress', addressLocality: 'Cape Coast', addressCountry: 'GH' } },
-  };
+/** Shared layout for the static public pages (Terms, Privacy, Pricing). */
+export interface PublicPageOptions {
+  path: string;
+  title: string;
+  description: string;
+  siteUrl: string;
+  apiUrl: string;
+  /** JSON-LD objects for this page. */
+  jsonLd: unknown[];
+  /** Left-hand "On this page" links; omitted → single column. */
+  toc?: Array<{ id: string; label: string }>;
+  /** Trusted HTML for <main>. */
+  main: string;
+  extraCss?: string;
+  /** Trusted inline script (without <script> tags). */
+  extraScript?: string;
+}
+
+export function renderPublicPage(o: PublicPageOptions): string {
+  const url = `${o.siteUrl}${o.path}`;
+  const fullTitle = `${o.title} · ProfJero Connect`;
+  const nav = [
+    ['/pricing', 'Pricing'],
+    ['/data', 'Buy data'],
+    ['/developers', 'Developers'],
+    ['/login', 'Sign in'],
+    ['/signup', 'Create account'],
+  ]
+    .map(([href, label]) => `<a href="${href}"${href === o.path ? ' aria-current="page"' : ''}>${label}</a>`)
+    .join('\n      ');
+  const toc = o.toc?.length
+    ? `<aside class="toc" aria-label="On this page">
+    <h2>On this page</h2>
+    <ol>${o.toc.map((t) => `<li><a href="#${t.id}">${t.label}</a></li>`).join('')}</ol>
+  </aside>`
+    : '';
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${page.title} · ProfJero Connect</title>
-<meta name="description" content="${page.description}" />
+<title>${fullTitle}</title>
+<meta name="description" content="${o.description}" />
 <link rel="canonical" href="${url}" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="ProfJero Connect" />
-<meta property="og:title" content="${page.title} · ProfJero Connect" />
-<meta property="og:description" content="${page.description}" />
+<meta property="og:title" content="${fullTitle}" />
+<meta property="og:description" content="${o.description}" />
 <meta property="og:url" content="${url}" />
-<meta property="og:image" content="${opts.siteUrl}/og-image.jpg" />
+<meta property="og:image" content="${o.siteUrl}/og-image.jpg" />
+<meta name="twitter:card" content="summary_large_image" />
 <meta name="theme-color" content="#1764e0" />
 <link rel="icon" href="/favicon.ico" sizes="any" />
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>
-<style>${CSS}</style>
+${o.jsonLd.map((j) => `<script type="application/ld+json">${JSON.stringify(j).replace(/</g, '\\u003c')}</script>`).join('\n')}
+<style>${CSS}${o.extraCss ?? ''}</style>
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
@@ -376,41 +401,61 @@ export function renderLegalPage(kind: Kind, opts: { apiUrl: string; siteUrl: str
   <div class="bar">
     <a class="brand" href="/"><img src="/logo-tile.webp" alt="" width="32" height="32" />ProfJero Connect</a>
     <nav class="links" aria-label="Main">
-      <a href="/data">Buy data</a>
-      <a href="/developers">Developers</a>
-      <a href="/login">Sign in</a>
-      <a href="/signup">Create account</a>
+      ${nav}
     </nav>
   </div>
 </header>
-<div class="wrap">
-  <aside class="toc" aria-label="On this page">
-    <h2>On this page</h2>
-    <ol>${toc}</ol>
-  </aside>
+<div class="wrap${toc ? '' : ' single'}">
+  ${toc}
   <main id="content">
-    <article>
-      <h1>${page.title}</h1>
-      <p class="meta">Last updated: ${LEGAL_LAST_UPDATED} · <a href="${other.href}">${other.label}</a></p>
-      <p class="intro">${page.intro}</p>
-      ${body}
-    </article>
+    ${o.main}
   </main>
 </div>
 <footer class="site">
   <div class="bar">
     <span>© ${new Date().getFullYear()} ${who} · ${biz('address', B.address)}${regShort}</span>
     <nav class="links" aria-label="Legal">
+      <a href="/pricing">Pricing</a>
       <a href="/terms">Terms</a>
       <a href="/privacy">Privacy</a>
       <a data-biz-mail href="mailto:${B.email}">Contact</a>
     </nav>
   </div>
 </footer>
-${liveScript(opts.apiUrl)}
+${liveScript(o.apiUrl)}
+${o.extraScript ? `<script>${o.extraScript}</script>` : ''}
 </body>
 </html>
 `;
+}
+
+export const ORGANIZATION_LD = {
+  '@type': 'Organization',
+  name: businessDisplayName(B),
+  email: B.email,
+  telephone: B.phone,
+  address: { '@type': 'PostalAddress', addressLocality: 'Cape Coast', addressCountry: 'GH' },
+};
+
+export function renderLegalPage(kind: Kind, opts: { apiUrl: string; siteUrl: string }): string {
+  const page = PAGES[kind];
+  const other = kind === 'terms' ? { href: '/privacy', label: 'Privacy Policy' } : { href: '/terms', label: 'Terms of Service' };
+  const body = page.sections.map((s) => `<section id="${s.id}" aria-labelledby="${s.id}-h"><h2 class="sec" id="${s.id}-h">${s.title}</h2>${s.body}</section>`).join('\n');
+  return renderPublicPage({
+    path: `/${kind}`,
+    title: page.title,
+    description: page.description,
+    siteUrl: opts.siteUrl,
+    apiUrl: opts.apiUrl,
+    jsonLd: [{ '@context': 'https://schema.org', '@type': 'WebPage', name: `${page.title} · ProfJero Connect`, url: `${opts.siteUrl}/${kind}`, dateModified: '2026-12-21', publisher: ORGANIZATION_LD }],
+    toc: page.sections.map((s) => ({ id: s.id, label: s.title.replace(/^\d+\.\s*/, '') })),
+    main: `<article>
+      <h1>${page.title}</h1>
+      <p class="meta">Last updated: ${LEGAL_LAST_UPDATED} · <a href="${other.href}">${other.label}</a></p>
+      <p class="intro">${page.intro}</p>
+      ${body}
+    </article>`,
+  });
 }
 
 export const LEGAL_KINDS: Kind[] = ['terms', 'privacy'];

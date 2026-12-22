@@ -95,6 +95,11 @@ export function SignupForm() {
         >
           Sign in
         </Link>
+        <span aria-hidden="true" className="mx-2 text-slate-300 dark:text-slate-600">·</span>
+        {/* Static page, not an app route: a plain link. */}
+        <a href="/pricing" className="text-[#1764e0] dark:text-blue-400 font-semibold hover:underline">
+          Pricing
+        </a>
         <span className="mx-2 text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
         <Link to="/developers" className="text-slate-600 dark:text-slate-300 font-semibold hover:underline">
           API docs
