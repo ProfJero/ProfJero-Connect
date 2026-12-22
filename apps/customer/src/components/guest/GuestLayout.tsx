@@ -1,6 +1,7 @@
 import { PublicHeader } from './PublicHeader';
 import { SiteFooter } from '../ui/SiteFooter';
 import { Link, Outlet } from 'react-router-dom';
+import { InstallBanner } from '../ui/InstallApp';
 
 /**
  * Shell for the no-account data shop (/data, /data/track, /data/orders/:id).
@@ -20,6 +21,7 @@ export function GuestLayout() {
         {' '}for bulk SMS, saved contacts and order history.
       </footer>
       <SiteFooter />
+      <InstallBanner />
     </div>
   );
 }

@@ -1,100 +1,56 @@
-import { MessageSquare, Database, Phone, Code2, ShieldCheck } from 'lucide-react';
-import { BrandMark } from '../brand/BrandMark';
+import { MessageSquare, Wifi, Code2, Check } from 'lucide-react';
 
 const FEATURES = [
-  { icon: MessageSquare, title: 'Bulk SMS', description: 'Reach your audience instantly' },
-  { icon: Database, title: 'Data Bundles', description: 'MTN, Telecel and AirtelTigo data in seconds' },
-  { icon: Phone, title: 'Airtime', description: 'Coming soon — top up any number' },
-  { icon: Code2, title: 'API & Integrations', description: 'Build and automate your communications' },
-  { icon: ShieldCheck, title: 'Secure & Reliable', description: 'Your data and transactions are protected' },
+  { icon: MessageSquare, title: 'Bulk SMS from your own name', description: 'Reach thousands at once with your approved Sender ID. Personalise, schedule and track every message.' },
+  { icon: Wifi, title: 'Data for every network', description: 'MTN, Telecel and AirtelTigo bundles, usually delivered in minutes. No account needed.' },
+  { icon: Code2, title: 'A simple SMS API', description: 'Send, schedule and check delivery from your own website or system.' },
 ];
 
+const TRUST = ['Mobile Money & card', 'Paystack secured', 'Refund if not delivered', 'Units never expire'];
+
+/**
+ * Left panel of Sign in and Sign up, in the public site's style (deep-blue
+ * band, gold accent used once). Real claims only: no customer counts or
+ * testimonials until there are real ones.
+ */
 export function LoginHero() {
   return (
-    <div className="relative h-full bg-[#04162e] text-white p-8 sm:p-12 xl:p-14 flex flex-col justify-between overflow-hidden">
-      {/* Decorative gradient glows — swap for your own image if desired */}
-      <div
-        className="pointer-events-none absolute -top-32 -right-24 w-[480px] h-[480px] rounded-full bg-[#1a6cf0]/30 blur-[120px]"
-        aria-hidden="true"
-      />
-      <div
-        className="pointer-events-none absolute -bottom-40 -left-32 w-[520px] h-[520px] rounded-full bg-cyan-500/15 blur-[130px]"
-        aria-hidden="true"
-      />
-      {/* Subtle grid pattern */}
-      <svg
-        className="pointer-events-none absolute inset-0 w-full h-full opacity-[0.04]"
-        aria-hidden="true"
-      >
-        <defs>
-          <pattern id="login-grid" width="40" height="40" patternUnits="userSpaceOnUse">
-            <path d="M 40 0 L 0 0 0 40" fill="none" stroke="white" strokeWidth="1" />
-          </pattern>
-        </defs>
-        <rect width="100%" height="100%" fill="url(#login-grid)" />
-      </svg>
-
-      {/* Top: logo */}
-      <div className="relative flex items-center gap-3.5">
-        <BrandMark className="w-12 h-12" />
-        <div>
-          <div className="text-2xl font-extrabold tracking-tight leading-none">
-            ProfJero
-          </div>
-          <div className="text-cyan-400 font-semibold tracking-wider text-sm mt-0.5">
-            Connect
-          </div>
-          <p className="text-[11px] text-slate-300 font-medium tracking-wide mt-1">
-            Connect. Communicate. Grow.
-          </p>
-        </div>
-      </div>
-
-      {/* Middle: hero */}
-      <div className="relative my-10 space-y-8 max-w-xl">
+    <div className="relative h-full text-white p-10 xl:p-14 flex flex-col justify-center overflow-hidden bg-[radial-gradient(700px_420px_at_90%_-10%,rgba(80,150,255,.5),transparent_60%),linear-gradient(160deg,#0a2a6b_0%,#0f47b3_55%,#1764e0_100%)]">
+      <div className="relative max-w-xl space-y-8">
         <div className="space-y-4">
-          <h1 className="text-3xl sm:text-4xl xl:text-[44px] font-black leading-[1.1] tracking-tight">
-            Your All-in-One <br />
-            <span className="text-cyan-400">Communication &amp; Connectivity</span> Platform
-          </h1>
-          <p className="text-slate-300 text-sm sm:text-base leading-relaxed max-w-lg">
-            Send bulk SMS, buy data bundles for any network and connect your own
-            systems — all from one secure account.
+          <p className="inline-flex text-[13px] font-semibold text-[#dbe6ff] bg-white/10 border border-white/15 px-3 py-1 rounded-full">
+            Bulk SMS · Data bundles · SMS API
+          </p>
+          <p className="text-4xl xl:text-5xl font-extrabold leading-[1.05] tracking-tight">
+            Reach everyone. <span className="text-[#ffb703]">Instantly.</span>
+          </p>
+          <p className="text-[#d9e4ff] text-base xl:text-lg leading-relaxed">
+            One account for texting your customers, members or parents, and topping up data for any network. Built in Ghana, paid with Mobile Money or card.
           </p>
         </div>
 
-        <div className="space-y-4">
+        <ul className="space-y-5">
           {FEATURES.map(({ icon: Icon, title, description }) => (
-            <div key={title} className="flex items-center gap-4">
-              <div className="w-10 h-10 rounded-full border border-cyan-500/40 bg-cyan-950/40 flex items-center justify-center text-cyan-400 shrink-0 backdrop-blur-sm">
-                <Icon className="w-5 h-5" strokeWidth={1.8} />
-              </div>
-              <div className="min-w-0">
-                <h4 className="text-sm font-semibold text-white tracking-wide">{title}</h4>
-                <p className="text-xs text-slate-300">{description}</p>
-              </div>
-            </div>
+            <li key={title} className="flex items-start gap-4">
+              <span className="w-11 h-11 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
+                <Icon className="w-5 h-5 text-[#9cc3ff]" strokeWidth={2} aria-hidden="true" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[15px] font-bold">{title}</span>
+                <span className="block text-sm text-[#d9e4ff] leading-relaxed">{description}</span>
+              </span>
+            </li>
           ))}
-        </div>
-      </div>
+        </ul>
 
-      {/* Bottom: social proof + handwriting */}
-      <div className="relative pt-8 flex flex-col sm:flex-row items-end justify-between gap-6 border-t border-blue-900/30">
-        <p className="text-xs text-slate-400 leading-relaxed max-w-xs">
-          Trusted by businesses, schools, churches, organisations and communities across
-          Ghana and beyond.
-        </p>
-        <div className="text-right sm:pr-4 flex flex-col items-end">
-          <span className="handwritten-text swoosh-underline text-xl sm:text-2xl font-bold text-white tracking-wide leading-tight inline-block">
-            Smarter
-            <br />
-            Communication
-            <br />
-            for a Brighter
-            <br />
-            Future
-          </span>
-        </div>
+        <ul className="grid grid-cols-2 gap-x-6 gap-y-2.5 pt-6 border-t border-white/15 text-sm font-semibold text-[#e5edff]" aria-label="Why it’s safe">
+          {TRUST.map((t) => (
+            <li key={t} className="flex items-center gap-2">
+              <Check className="w-4 h-4 text-[#9cc3ff]" strokeWidth={2.5} aria-hidden="true" />
+              {t}
+            </li>
+          ))}
+        </ul>
       </div>
     </div>
   );

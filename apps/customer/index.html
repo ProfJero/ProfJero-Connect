@@ -1,6 +1,8 @@
 <!doctype html>
 <html lang="en">
   <head>
+    <!-- Catch the browser's "install app" offer before the app loads, so the Install button can use it. -->
+    <script>window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__pjInstall=e;window.dispatchEvent(new Event('pj-install'));});</script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>ProfJero Connect — Bulk SMS, Data Bundles & API for Ghana</title>

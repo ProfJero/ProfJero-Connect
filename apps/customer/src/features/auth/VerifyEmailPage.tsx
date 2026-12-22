@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Loader2, MailCheck, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
 import { AuthCard } from '../../components/auth/AuthCard';
+import { SpamHint } from '../../components/ui/SpamHint';
 
 /**
  * Password sign-ups land here until they click the link in their inbox.
@@ -89,6 +90,7 @@ export function VerifyEmailPage() {
         <p className="mt-3 inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
           <Loader2 className="w-3.5 h-3.5 animate-spin" /> Waiting for confirmation…
         </p>
+        <SpamHint className="mt-4" />
       </div>
 
       {note && (

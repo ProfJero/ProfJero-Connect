@@ -224,7 +224,7 @@ export function SecurityCard() {
               setMessage(null);
               try {
                 await resetPassword(user?.email ?? '');
-                setMessage('Reset link sent — check your email.');
+                setMessage('Reset link sent — check your email. Not in your inbox? Check Spam or Junk, and Promotions in Gmail.');
               } catch (err) {
                 setMessage(err instanceof Error ? err.message : 'Could not send reset email.');
               }

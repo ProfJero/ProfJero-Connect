@@ -3,6 +3,11 @@
 /version.json
   Cache-Control: no-store
 
+# The service worker must always be checked for updates.
+/sw.js
+  Cache-Control: no-cache
+  Service-Worker-Allowed: /
+
 # Hashed build files never change, so browsers may keep them forever.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable

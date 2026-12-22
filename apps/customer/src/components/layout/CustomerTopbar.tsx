@@ -14,6 +14,7 @@ import { useAuth } from '../../lib/auth';
 import { useTheme } from '../../lib/theme';
 import { useAccount } from '../../lib/account';
 import { BuyMenu } from './BuyMenu';
+import { InstallAppButton } from '../ui/InstallApp';
 
 export function CustomerTopbar({ onMenuClick }: { onMenuClick?: () => void }) {
   const { user, logout } = useAuth();
@@ -123,6 +124,7 @@ export function CustomerTopbar({ onMenuClick }: { onMenuClick?: () => void }) {
                   <Settings className="w-3.5 h-3.5" strokeWidth={2} />
                   <span>Settings</span>
                 </Link>
+                <InstallAppButton className="w-full flex items-center gap-2 px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors [&>svg]:w-3.5 [&>svg]:h-3.5" />
                 <button
                   onClick={handleLogout}
                   className="w-full flex items-center gap-2 px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"

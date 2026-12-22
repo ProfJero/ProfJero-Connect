@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import { CustomerSidebar } from './CustomerSidebar';
 import { CustomerTopbar } from './CustomerTopbar';
 import { AccountProvider } from '../../lib/account';
+import { InstallBanner } from '../ui/InstallApp';
 
 export function CustomerLayout() {
   const { pathname } = useLocation();
@@ -27,6 +28,7 @@ export function CustomerLayout() {
         <div className="flex-1 flex flex-col min-w-0 overflow-y-auto">
           <CustomerTopbar onMenuClick={() => setOpenOnPath(pathname)} />
           <Outlet />
+          <InstallBanner />
         </div>
       </div>
     </AccountProvider>
