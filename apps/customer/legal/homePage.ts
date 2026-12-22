@@ -93,7 +93,7 @@ html:not(.js) .panel-h{position:static;width:auto;height:auto;clip:auto;font-siz
 /* Hero */
 .hero{position:relative;background:radial-gradient(900px 520px at 85% -10%,rgba(80,150,255,.55),transparent 60%),linear-gradient(160deg,var(--hero-a) 0%,var(--hero-b) 55%,var(--hero-c) 100%);color:#fff;padding:64px 0 120px;overflow:hidden}
 .hero::after{content:"";position:absolute;left:-10%;right:-10%;bottom:-1px;height:96px;background:var(--bg);border-radius:50% 50% 0 0/100% 100% 0 0}
-.hero-grid{position:relative;z-index:1;display:grid;grid-template-columns:1fr 1.05fr;gap:40px;align-items:center}.hero-grid>*{min-width:0}
+.hero-grid{position:relative;z-index:1;display:grid;grid-template-columns:1fr 1.15fr;gap:40px;align-items:center}.hero-grid>*{min-width:0}
 .kicker{display:inline-flex;align-items:center;gap:8px;margin:0 0 18px;font-size:14px;font-weight:650;color:#dbe6ff;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);padding:6px 12px;border-radius:999px}
 .hero h1{font-size:clamp(42px,6.2vw,76px);line-height:1;letter-spacing:-.045em;margin:0;font-weight:850}
 .hero h1 .gold{color:var(--gold)}
@@ -101,20 +101,21 @@ html:not(.js) .panel-h{position:static;width:auto;height:auto;clip:auto;font-siz
 .ctas{display:flex;gap:12px;flex-wrap:wrap}
 .trust{list-style:none;padding:0;margin:30px 0 0;display:grid;grid-template-columns:repeat(2,max-content);gap:12px 28px;font-size:15px;font-weight:600;color:#e5edff}
 .trust li{display:flex;align-items:center;gap:8px}.trust svg{color:#9cc3ff}
-.stage{position:relative;height:640px}
-.phone{position:absolute;right:0;top:52px;width:262px;background:#fff;color:#14223f;border-radius:40px;padding:14px 14px 20px;box-shadow:0 40px 80px -30px rgba(0,0,0,.6),0 0 0 8px rgba(255,255,255,.08)}
-.phone-top{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:650;padding:2px 10px 10px}.phone-top i{width:84px;height:24px;border-radius:20px;background:#0b1220}
-.phone-head{display:flex;gap:10px;align-items:center;padding:8px 6px 14px;border-bottom:1px solid #eef2f8;margin-bottom:12px}.phone-head strong{display:block;font-size:14px}.phone-head small{font-size:11px;color:#5b6884}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 204px;gap:22px;align-items:center}.stage>*{min-width:0}
+.stage-side{display:grid;gap:14px;align-content:center}
+.phone{background:#fff;color:#14223f;border-radius:30px;padding:12px 10px 14px;box-shadow:0 40px 80px -30px rgba(0,0,0,.6),0 0 0 8px rgba(255,255,255,.08)}
+.phone-top{display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:650;padding:2px 8px 8px}.phone-top i{width:64px;height:20px;border-radius:20px;background:#0b1220}
+.phone-head{display:flex;gap:8px;align-items:center;padding:6px 4px 10px;border-bottom:1px solid #eef2f8;margin-bottom:12px}.phone-head strong{display:block;font-size:14px}.phone-head small{font-size:11px;color:#5b6884}
 .avatar{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px;background:#1764e0;color:#fff;flex:none}
-.bubble{font-size:13.5px;line-height:1.45;padding:10px 12px;border-radius:16px 16px 16px 4px;margin:0 4px 10px;background:#eef3fb;color:#14223f}
+.bubble{font-size:12.5px;line-height:1.4;padding:8px 10px;border-radius:16px 16px 16px 4px;margin:0 4px 10px;background:#eef3fb;color:#14223f}
 .phone-foot{font-size:11px;text-align:right;padding-right:8px;color:#5b6884}
-.dcard{position:absolute;right:-18px;bottom:34px;z-index:3;width:228px;display:grid;gap:2px;background:#fff;color:#14223f;border-radius:18px;padding:16px;box-shadow:0 30px 60px -24px rgba(0,0,0,.55)}
+.dcard{display:grid;gap:2px;background:#fff;color:#14223f;border-radius:18px;padding:16px;box-shadow:0 30px 60px -24px rgba(0,0,0,.55)}
 .dc-row{display:flex;justify-content:space-between;align-items:center}.dc-amt{font-weight:800;font-size:18px}
 .dc-net{font-size:12px;font-weight:800;padding:3px 9px;border-radius:6px;background:#eef3fb;color:#14223f;justify-self:start}.dc-net.mtn{background:#ffcc00;color:#1a1a1a}.dc-net.telecel{background:#e60000;color:#fff}.dc-net.airteltigo{background:#0033a0;color:#fff}
 .dc-size{font-weight:700;margin-top:6px}.dc-to{font-size:13px;color:#5b6884}
 .dc-ok{display:inline-flex;gap:6px;align-items:center;margin-top:8px;font-size:13px;font-weight:700;padding:4px 10px;border-radius:999px;background:#e7f8ef;color:#0b7a43;justify-self:start}
-.rate-chip{position:absolute;right:-22px;top:0;z-index:3;background:#0b1730;color:#fff;border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:10px 14px;font-size:13px;box-shadow:0 20px 40px -16px rgba(0,0,0,.6)}.rate-chip strong{display:block;font-size:20px;letter-spacing:-.01em}
-.qb{position:absolute;left:0;top:20px;z-index:2;width:384px;background:var(--card);color:var(--text);border-radius:22px;padding:24px;box-shadow:0 40px 90px -30px rgba(0,0,0,.6);border:1px solid var(--line)}
+.rate-chip{background:#0b1730;color:#fff;border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:10px 14px;font-size:13px;box-shadow:0 20px 40px -16px rgba(0,0,0,.6)}.rate-chip strong{display:block;font-size:20px;letter-spacing:-.01em}
+.qb{background:var(--card);color:var(--text);border-radius:22px;padding:24px;box-shadow:0 40px 90px -30px rgba(0,0,0,.6);border:1px solid var(--line)}
 .qb h2{font-size:20px;margin:0 0 14px;letter-spacing:-.01em}
 .qb fieldset{border:0;margin:0;padding:0}.qb legend,.qb label.lbl{display:block;font-size:14px;font-weight:650;margin:14px 0 6px}
 .qb legend{margin-top:0}
@@ -136,7 +137,7 @@ html:not(.js) .panel-h{position:static;width:auto;height:auto;clip:auto;font-siz
 .qb[data-state=soon] .qb-fields{display:none}.qb[data-state=soon] .qb-msg.qb-soon{display:block;background:var(--soft);color:var(--brand-ink);padding:18px}
 .qb-soon strong{display:block;font-size:17px;margin-bottom:4px}.qb-soon a{font-weight:700;color:var(--brand)}
 @media (max-width:1100px){.hero-grid{grid-template-columns:1fr;gap:48px}.stage{width:100%;max-width:620px;margin:0 auto}}
-@media (max-width:640px){.hero{padding:32px 0 110px}.hero .sub{font-size:17px}.trust{grid-template-columns:1fr 1fr;gap:10px 14px;font-size:14px}.stage{height:auto}.phone,.dcard,.rate-chip{display:none}.qb{position:static;width:100%;padding:20px}.ctas .btn{flex:1 1 100%;white-space:normal;text-align:center}}
+@media (max-width:640px){.hero{padding:32px 0 110px}.hero .sub{font-size:17px}.trust{grid-template-columns:1fr 1fr;gap:10px 14px;font-size:14px}.stage{grid-template-columns:1fr}.stage-side{display:none}.qb{padding:20px}.ctas .btn{flex:1 1 100%;white-space:normal;text-align:center}}
 
 /* Data prices */
 .net-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 24px}
@@ -155,6 +156,7 @@ html:not(.js) .panel-h{position:static;width:auto;height:auto;clip:auto;font-siz
   .js .net-panel:not(.all) .bundle.more{display:none}
   .js .see-all{display:block;width:100%;margin-top:12px;min-height:48px;border-radius:12px;border:1.5px solid var(--line-strong);background:var(--card);font-weight:700;cursor:pointer}}
 .notice{background:var(--warn-bg);color:var(--warn);border-radius:14px;padding:14px 16px;margin:0 0 20px}
+#data{padding-top:48px}
 .soon{display:flex;gap:16px;align-items:flex-start;background:var(--soft);color:var(--brand-ink);border-radius:20px;padding:28px}
 .soon h3{margin:0 0 4px;font-size:20px;color:var(--text)}.soon p{margin:0;color:var(--muted)}.soon svg{flex:none;color:var(--brand);margin-top:2px}
 .soon-links{display:flex;gap:18px;flex-wrap:wrap;margin-top:12px!important}.soon-links a{font-weight:700}
@@ -335,6 +337,8 @@ export function renderHomePage(opts: { apiUrl: string; siteUrl: string; publicAp
           <p class="qb-note">No account needed · Usually delivered in minutes</p>
         </div>
       </form>
+      <div class="stage-side">
+        <div class="rate-chip" aria-hidden="true">SMS from<strong data-live="min-rate" data-pending>—</strong>per unit</div>
       <div class="phone" aria-hidden="true">
         <div class="phone-top"><span>9:41</span><i></i><span>5G</span></div>
         <div class="phone-head"><div class="avatar">PJ</div><div><strong>PJ-DIGITAL</strong><small>Text message · now</small></div></div>
@@ -342,8 +346,8 @@ export function renderHomePage(opts: { apiUrl: string; siteUrl: string; publicAp
         <div class="bubble">Reminder: our end-of-year sale starts on Friday. See you there!</div>
         <div class="phone-foot">Delivered</div>
       </div>
-      <div class="rate-chip" aria-hidden="true">SMS from<strong data-live="min-rate" data-pending>—</strong>per unit</div>
       <div class="dcard" aria-hidden="true" data-live="hero-card" data-pending><span class="dc-size">Data bundles</span><span class="dc-ok">Delivered in minutes</span></div>
+      </div>
     </div>
   </div>
 </section>
