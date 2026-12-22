@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, ArrowLeft, Loader2, Network, PauseCircle, PlayCircle, RefreshCw, Save, Wallet } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
@@ -341,7 +341,59 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
           </div>
         )}
       </Card>
+      <NumberCheckCard />
     </div>
+  );
+}
+
+/** Support tool: can this MTN number receive data right now? */
+function NumberCheckCard() {
+  const [phone, setPhone] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<{ status: string; message: string | null; unavailableReason: string | null } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const run = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setErr(null); setRes(null);
+    try {
+      setRes(await apiFetch('/admin/providers/data/routing/check-number', { method: 'POST', body: JSON.stringify({ phone }) }));
+    } catch (x) {
+      setErr(x instanceof Error ? x.message : String(x));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const label: Record<string, string> = {
+    approved: 'Approved by MTN: can receive data',
+    not_approved: 'Not approved by MTN yet: data would likely fail',
+    invalid: 'Not a valid Ghana mobile number',
+    not_needed: 'Not an MTN number check',
+    not_checked: 'Could not check',
+  };
+  return (
+    <Card className="p-4 space-y-3">
+      <div>
+        <h2 className="text-sm font-bold text-slate-900">Check an MTN number</h2>
+        <p className="text-xs text-slate-700">Ask whether MTN has approved a number for data. Nothing is ordered or charged.</p>
+      </div>
+      <form onSubmit={run} className="flex flex-wrap items-end gap-3">
+        <label className="text-xs font-semibold text-slate-800">Phone number
+          <input className={cn(input, 'w-48')} inputMode="tel" placeholder="024 123 4567" value={phone} onChange={(e) => setPhone(e.target.value)} />
+        </label>
+        <button type="submit" disabled={busy || phone.trim().length < 9} className={cn(btn, 'border-[#1565c0] bg-[#1565c0] text-white hover:bg-[#0d47a1]')}>
+          {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Check number
+        </button>
+      </form>
+      <div aria-live="polite" className="mt-3">
+        {res && (
+          <p className={cn('text-sm font-semibold', res.status === 'approved' ? 'text-emerald-800' : res.status === 'not_checked' ? 'text-slate-800' : 'text-rose-800')} data-testid="admin-number-check">
+            {label[res.status] ?? res.status}
+            {res.unavailableReason && <span className="block text-xs font-normal text-slate-700">{res.unavailableReason}</span>}
+          </p>
+        )}
+        <ErrorNote text={err} />
+      </div>
+    </Card>
   );
 }
 
