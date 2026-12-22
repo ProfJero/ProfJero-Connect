@@ -894,6 +894,54 @@ export async function refundDataOrderByAdmin(env: Env, orderId: string, actor = 
   return failAndRefund(env, orderId, `Refunded by ${actor}.`);
 }
 
+/**
+ * The operator refunded the buyer outside the platform (gateway dashboard,
+ * mobile money): record it. Only for paid orders that weren't delivered and
+ * can't still be delivered (a refund already claimed, a rejected order, an
+ * order on hold that was never accepted, or one whose refund failed).
+ */
+export async function markDataOrderRefundedManually(env: Env, orderId: string, note: string, actor: string): Promise<DataOrder> {
+  const order = await getOrder(env, orderId);
+  if (!order) throw new DomainError('Order not found.', 404);
+  if (order.orderStatus === 'refunded') throw new DomainError('This order is already refunded.', 409);
+  if (order.orderStatus === 'delivered') throw new DomainError('This order was delivered, so it is not marked refunded.', 409);
+  if (order.paymentStatus !== 'paid') throw new DomainError('Only paid orders can be refunded.', 409);
+  const clean = note.trim();
+  if (clean.length < 3) throw new DomainError('Add a note saying how and when you refunded (e.g. "Refunded via Paystack dashboard, 22 Dec").', 400);
+  // The provider must not be able to deliver it after we record a refund.
+  const settled = order.orderStatus === 'failed' || order.rejectedAt || order.refundClaimedAt
+    || (order.orderStatus === 'on_hold' && !lastAttemptMayDeliver(order))
+    || (order.orderStatus === 'payment_confirmed' && !order.providerSubmittedAt);
+  if (!settled) {
+    throw new DomainError('The provider may still deliver this order. Check it (or refund it from here) before marking it refunded manually.', 409);
+  }
+  if (!order.refundClaimedAt && !(await claimRefund(env, orderId, `Refunded manually by ${actor}: ${clean}`))) {
+    throw new DomainError('This order changed just now. Reload and try again.', 409);
+  }
+  const now = new Date().toISOString();
+  await updateOrder(env, orderId, {
+    orderStatus: 'refunded',
+    refundedAt: now,
+    refundError: null,
+    needsReview: false,
+    refundMethod: 'manual',
+    refundNote: clean.slice(0, 300),
+    refundedBy: actor,
+  });
+  await logOrderEvent(env, orderId, 'refunded_manually', clean.slice(0, 300), actor);
+  count({ data_refunded: 1 });
+  await tellBuyer(env, order, {
+    id: `data_refunded__${orderId}`,
+    type: 'payment',
+    severity: 'warning',
+    title: 'Data bundle refunded',
+    body: `${order.bundleLabel} to ${displayNumber(order.recipientNumber)} could not be delivered, so your payment was refunded in full.`,
+    link: `/services/data/orders/${orderId}`,
+    email: true,
+  });
+  return (await getOrder(env, orderId))!;
+}
+
 export const DATA_ORDER_STATUSES: DataOrderStatus[] = ['pending_payment', 'payment_confirmed', 'processing', 'on_hold', 'delivered', 'failed', 'refunded'];
 
 // ─────────────────────────────────────────────────────────────────────

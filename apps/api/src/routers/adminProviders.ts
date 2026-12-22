@@ -50,6 +50,7 @@ import {
   markDataOrderDelivered,
   refreshDataOrder,
   refundDataOrderByAdmin,
+  markDataOrderRefundedManually,
   retryDataOrder,
 } from '../services/dataOrders';
 import { firestoreBatchGet } from '../lib/firestore';
@@ -486,6 +487,13 @@ adminProvidersRouter.post('/data/orders/bulk', requireRole('super_admin', 'admin
     }
   }
   return c.json({ results, done: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length });
+});
+// Operator refunded outside the platform (gateway dashboard, mobile money): record it with a note.
+adminProvidersRouter.post('/data/orders/:orderId/mark-refunded', requireRole('super_admin', 'admin', 'finance'), async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { note?: unknown } | null;
+  const note = typeof body?.note === 'string' ? body.note : '';
+  const admin = c.get('admin');
+  return orderAction(c, (env, id) => markDataOrderRefundedManually(env, id, note, `admin:${admin.email ?? admin.uid}`));
 });
 // Operator confirmed with the provider that it was delivered.
 adminProvidersRouter.post('/data/orders/:orderId/mark-delivered', requireRole('super_admin', 'admin'), (c) =>

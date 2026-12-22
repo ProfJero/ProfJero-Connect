@@ -41,6 +41,10 @@ interface AdminDataOrder {
   issue?: string | null;
   needsReview: boolean;
   refundError: string | null;
+  refundMethod?: 'gateway' | 'manual' | null;
+  refundNote?: string | null;
+  refundedBy?: string | null;
+  providerSubmittedAt?: string | null;
   refundedAt: string | null;
   providerCheckedAt?: string | null;
   holdReason?: 'provider_balance' | 'provider_refused' | 'delivery_failed' | 'provider_paused' | 'provider_busy' | null;
@@ -159,6 +163,22 @@ export function DataOrdersPage() {
     try {
       const res = await apiFetch<{ order: AdminDataOrder }>(`/admin/providers/data/orders/${o.id}/${action}`, { method: 'POST', body: '{}' });
       setNote({ tone: 'ok', text: `${o.bundleLabel} to ${phone(o.recipientNumber)}: ${STATUS[res.order.orderStatus].label}.` });
+      reload();
+    } catch (err) {
+      setNote({ tone: 'error', text: err instanceof Error ? err.message : 'Action failed.' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const markRefunded = async (o: AdminDataOrder) => {
+    const note = window.prompt(`Mark ${o.bundleLabel} to ${phone(o.recipientNumber)} as refunded outside the platform?\n\nNothing is sent to the payment gateway. Say how and when you refunded (kept in the order history and the audit log):`, '');
+    if (note === null) return;
+    setBusy(`${o.id}:mark-refunded`);
+    setNote(null);
+    try {
+      await apiFetch(`/admin/providers/data/orders/${o.id}/mark-refunded`, { method: 'POST', body: JSON.stringify({ note }) });
+      setNote({ tone: 'ok', text: `${o.bundleLabel} to ${phone(o.recipientNumber)}: marked refunded.` });
       reload();
     } catch (err) {
       setNote({ tone: 'error', text: err instanceof Error ? err.message : 'Action failed.' });
@@ -391,6 +411,11 @@ export function DataOrdersPage() {
                                 {isBusy('refund') ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />} Refund
                               </button>
                             )}
+                            {can.refund && paid && !closed && (o.orderStatus === 'failed' || o.orderStatus === 'on_hold' || Boolean(o.refundError)) && (
+                              <button type="button" disabled={busy !== null} onClick={() => markRefunded(o)} className={cn(btn, 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50')}>
+                                {busy === `${o.id}:mark-refunded` ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3" />} Mark refunded
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -412,7 +437,8 @@ export function DataOrdersPage() {
                               {o.heldAt && <Detail label="On hold since" value={formatDateTime(o.heldAt)} />}
                               {o.holdUntil && o.orderStatus === 'on_hold' && <Detail label="Auto-refund at" value={formatDateTime(o.holdUntil)} />}
                               {o.attempts && o.attempts > 1 && <Detail label="Delivery attempts" value={String(o.attempts)} />}
-                              {o.refundedAt && <Detail label="Refunded" value={formatDateTime(o.refundedAt)} />}
+                              {o.refundedAt && <Detail label="Refunded" value={`${formatDateTime(o.refundedAt)}${o.refundMethod === 'manual' ? ' (outside the platform)' : ''}`} />}
+                              {o.refundNote && <Detail label="Refund note" value={`${o.refundNote}${o.refundedBy ? ` — ${o.refundedBy.replace(/^admin:/, '')}` : ''}`} />}
                               {(o.providerError || o.refundError) && (
                                 <div className="col-span-2 md:col-span-4">
                                   <dt className="text-slate-600 font-semibold">Technical detail</dt>
