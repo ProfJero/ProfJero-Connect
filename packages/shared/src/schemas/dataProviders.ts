@@ -68,6 +68,11 @@ export const DataRoutingSettingsSchema = z.object({
    * fail (refunded automatically). OrderMart is always sent approved_only.
    */
   mtnNotApprovedPolicy: z.enum(['block', 'allow_with_warning']).default('block'),
+  /**
+   * Check MTN numbers for MTN's data approval before taking payment (via
+   * OrderMart's number check; needs its live key). Off: no check at checkout.
+   */
+  mtnPrecheck: z.boolean().default(true),
 });
 export type DataRoutingSettings = z.infer<typeof DataRoutingSettingsSchema>;
 
@@ -160,3 +165,18 @@ export const ProviderPackageSchema = z.object({
   costGhs: z.number(),
 });
 export type ProviderPackage = z.infer<typeof ProviderPackageSchema>;
+
+/** Result of the MTN number check at checkout. */
+export const NumberCheckStatusSchema = z.enum([
+  /** MTN has approved the number for data. */
+  'approved',
+  /** MTN hasn't approved it yet: delivery would likely fail. */
+  'not_approved',
+  /** Not a valid Ghana mobile number. */
+  'invalid',
+  /** Not an MTN bundle: no approval needed. */
+  'not_needed',
+  /** The check couldn't run (switched off, no live key, provider unavailable). Checkout continues. */
+  'not_checked',
+]);
+export type NumberCheckStatus = z.infer<typeof NumberCheckStatusSchema>;

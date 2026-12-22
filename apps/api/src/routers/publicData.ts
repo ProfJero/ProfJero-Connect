@@ -1,4 +1,6 @@
 import { publicMemo } from '../lib/publicMemo';
+import { checkNumberForNetwork } from '../services/numberCheck';
+import { getBundle } from '../repositories/dataBundles';
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { BUSINESS_DEFAULTS, tidyAddress, GuestDataOrderInputSchema, canonicalNetwork, type BusinessDetails, type DataOrder, type TrackedDataOrder } from '@profjero/shared';
@@ -108,6 +110,25 @@ router.get('/data/bundles', async (c) => {
 });
 
 /**
+ * POST /public/data/check-number { recipientNumber, bundleId }
+ * Before paying: can this number receive this bundle? MTN only delivers to
+ * numbers it has approved. Answers are cached; a failed check returns
+ * "not_checked" and never blocks the purchase. No provider details.
+ */
+router.post('/data/check-number', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { recipientNumber?: unknown; bundleId?: unknown } | null;
+  const phone = typeof body?.recipientNumber === 'string' ? body.recipientNumber.slice(0, 20) : '';
+  const bundleId = typeof body?.bundleId === 'string' ? body.bundleId.slice(0, 100) : '';
+  if (!phone || !bundleId) throw new HTTPException(400, { message: 'recipientNumber and bundleId are required.' });
+  await durableLimit(c.env, `numcheck:${clientIp(c)}`, 40, 600, 'number checks');
+  const bundle = await getBundle(c.env, bundleId);
+  if (!bundle || !bundle.active || !bundle.availableToCustomers) throw new HTTPException(404, { message: 'That bundle is not available right now.' });
+  const r = await checkNumberForNetwork(c.env, phone, bundle.network, { trigger: 'number-check' });
+  c.header('Cache-Control', 'no-store');
+  return c.json({ status: r.status, canBuy: r.canBuy, needsConfirm: r.needsConfirm, message: r.message });
+});
+
+/**
  * POST /public/data/orders  (Idempotency-Key required)
  * Starts a guest checkout; returns the order, `checkoutUrl` and `accessCode`.
  */
@@ -136,6 +157,7 @@ router.post('/data/orders', async (c) => {
     callbackUrl: base ? `${base}/data/complete` : undefined,
     channels: body.method ? [body.method] : undefined,
     serviceChargePercent: payments.serviceChargePercent,
+    acceptDeliveryRisk: body.acceptDeliveryRisk,
   });
   return c.json({ order: toCustomerOrder(order), checkoutUrl, accessCode }, 201);
 });

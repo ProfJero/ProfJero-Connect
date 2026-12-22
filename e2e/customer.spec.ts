@@ -430,6 +430,32 @@ test.describe('customer app', () => {
     await page.waitForURL(new RegExp(`/data/orders/${orderId}`));
   });
 
+  test('MTN number check: a number MTN hasn\'t approved is blocked before payment, or allowed only after the buyer ticks the warning', async ({ page }) => {
+    await page.request.get(`${API}/__test/mtn?number=0245550101&status=not_approved&policy=block`);
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0245550101');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    await expect(page.getByTestId('number-blocked')).toContainText("hasn't approved this number");
+    await expect(page.getByRole('button', { name: 'Pay GH₵4.60' })).toBeDisabled();
+    await expect(page.getByText(/ordermart|dataplug/i)).toHaveCount(0);
+
+    // An approved number passes straight through.
+    await page.request.get(`${API}/__test/mtn?number=0245550102&status=approved`);
+    await page.getByLabel('Phone number').fill('0245550102');
+    await expect(page.getByTestId('number-ok')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Pay GH₵4.60' })).toBeEnabled();
+
+    // "Allow with warning": paying needs the tick.
+    await page.request.get(`${API}/__test/mtn?number=0245550103&status=not_approved&policy=allow_with_warning`);
+    await page.getByLabel('Phone number').fill('0245550103');
+    await expect(page.getByTestId('number-warning')).toContainText('refunded in full automatically');
+    const pay = page.getByRole('button', { name: 'Pay GH₵4.60' });
+    await expect(pay).toBeDisabled();
+    await page.getByLabel(/I understand delivery may fail/).check();
+    await expect(pay).toBeEnabled();
+    await page.request.get(`${API}/__test/mtn?number=0245550103&status=approved&policy=block`);
+  });
+
   test('signed-out visitors to the in-app data shop land in the open shop', async ({ page }) => {
     await page.goto(`${CUSTOMER_URL}/services/data`);
     await page.waitForURL(/\/data$/);

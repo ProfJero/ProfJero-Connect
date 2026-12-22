@@ -29,7 +29,7 @@ export function guardDocId(provider: DataProviderId = 'elitedata'): string {
 }
 export const REJECTED_NUMBER_HOURS = 24;
 
-export type ProviderCallKind = 'purchase' | 'status' | 'recent' | 'balance' | 'packages' | 'reconcile';
+export type ProviderCallKind = 'purchase' | 'status' | 'recent' | 'balance' | 'packages' | 'reconcile' | 'precheck';
 export type PurchaseOutcome = 'accepted' | 'rejected' | 'unknown' | 'account' | 'throttled' | 'balance';
 
 export interface ProviderGuardState {

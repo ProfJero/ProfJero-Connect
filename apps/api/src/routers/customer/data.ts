@@ -57,6 +57,7 @@ router.post('/data/orders', async (c) => {
     callbackUrl: base ? `${base}/services/data/complete` : undefined,
     channels: body.method ? [body.method] : undefined,
     serviceChargePercent: payments.serviceChargePercent,
+    acceptDeliveryRisk: body.acceptDeliveryRisk,
   });
   return c.json({ order: toCustomerOrder(order), checkoutUrl, accessCode }, 201);
 });

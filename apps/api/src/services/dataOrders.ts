@@ -23,6 +23,7 @@ import {
   type PurchaseOutcome,
 } from './dataProviderGuard';
 import { emailAddress, notifyProject, type NotifyArgs } from './notifications';
+import { requireNumberCanReceive } from './numberCheck';
 import { DATA_PROVIDER_NAMES, type DataProviderId } from '@profjero/shared';
 import { adapterFor, ProviderHttpError, type ProviderOrderStatus, type PurchaseResult, type WebhookEvent } from '../providers/data';
 import {
@@ -165,6 +166,8 @@ export async function startDataCheckout(
     channels?: string[];
     /** Added to the gateway amount only (see PaymentSettings.serviceChargePercent). */
     serviceChargePercent?: number;
+    /** Buyer accepted that MTN hasn't approved the number (only when admin allows it). */
+    acceptDeliveryRisk?: boolean;
   },
 ): Promise<{ order: DataOrder; checkoutUrl: string; accessCode: string | null }> {
   if (!env.PAYSTACK_SECRET_KEY) throw new DomainError('Payments are not configured.', 500);
@@ -195,6 +198,8 @@ export async function startDataCheckout(
   const amountPesewas = Math.round(bundle.sellPriceGhs * 100);
   if (amountPesewas < 100) throw new DomainError('This bundle cannot be bought online right now.', 409);
   const chargePesewas = gatewayAmountPesewas(amountPesewas, args.serviceChargePercent ?? 0);
+  // MTN only delivers to numbers it has approved: check before taking money.
+  const numberCheck = await requireNumberCanReceive(env, recipient, bundle.network, args.acceptDeliveryRisk);
 
   const init = await initializeTransaction(env, {
     email: args.customerEmail ?? guestCheckoutEmail(env, recipient),
@@ -247,6 +252,7 @@ export async function startDataCheckout(
     completedAt: null,
     checkoutUrl: init.authorizationUrl,
     customerEmail: args.customerEmail,
+    numberCheck,
     needsReview: false,
     refundedAt: null,
     refundError: null,
@@ -566,6 +572,16 @@ async function purchaseAttempt(
       await logOrderEvent(env, orderId, 'not_accepted', `${DATA_PROVIDER_NAMES[provider]} did not take it (${res.reason}): ${res.message}`);
       return { order: (await getOrder(env, orderId))!, refusal: res };
     case 'number_problem':
+      if (res.reason === 'not_approved' && order.numberCheck?.acceptedRisk) {
+        // The buyer knowingly bought for a number MTN hasn't confirmed. We
+        // send approved_only, so this provider refuses it before charging;
+        // another provider may still deliver it. Not the number's fault yet.
+        await logOrderEvent(env, orderId, 'not_accepted', `${DATA_PROVIDER_NAMES[provider]} only delivers to MTN-approved numbers: trying another provider.`);
+        return {
+          order: (await getOrder(env, orderId))!,
+          refusal: { kind: 'not_accepted', reason: 'invalid_request', httpStatus: res.httpStatus, message: numberProblemMessage('not_approved', res.message) },
+        };
+      }
       return { order: await rejectOrder(env, orderId, numberProblemMessage(res.reason, res.message), true) };
     case 'rejected':
       return { order: await rejectOrder(env, orderId, res.message, res.blameNumber) };
