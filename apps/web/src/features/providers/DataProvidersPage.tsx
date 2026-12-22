@@ -22,6 +22,7 @@ interface RoutingSettings {
   priceSyncMinutes: number;
   providerRefundAlertHours: number;
   mtnNotApprovedPolicy: 'block' | 'allow_with_warning';
+  mtnPrecheck: boolean;
 }
 interface ProviderRow {
   id: ProviderId;
@@ -297,12 +298,19 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
           <label className="text-xs font-semibold text-slate-800">Alert when a provider hasn't refunded a failed order after (hours)
             <input type="number" min={1} max={720} className={input} disabled={!canOperate} value={settings.providerRefundAlertHours} onChange={(e) => edit({ providerRefundAlertHours: Number(e.target.value) || 48 })} />
           </label>
+          <label className="text-xs font-semibold text-slate-800">Check MTN numbers before payment
+            <select className={input} disabled={!canOperate} value={settings.mtnPrecheck ? 'on' : 'off'} onChange={(e) => edit({ mtnPrecheck: e.target.value === 'on' })}>
+              <option value="on">On: check with OrderMart (free, needs its live key)</option>
+              <option value="off">Off: don&apos;t check</option>
+            </select>
+            <span className="block mt-1 text-[11px] font-normal text-slate-600">If the check can&apos;t run, customers can still buy.</span>
+          </label>
           <label className="text-xs font-semibold text-slate-800">MTN numbers not approved for data
             <select className={input} disabled={!canOperate} value={settings.mtnNotApprovedPolicy} onChange={(e) => edit({ mtnNotApprovedPolicy: e.target.value as RoutingSettings['mtnNotApprovedPolicy'] })}>
               <option value="block">Block at checkout</option>
               <option value="allow_with_warning">Allow, with a warning to the customer</option>
             </select>
-            <span className="block mt-1 text-[11px] font-normal text-slate-600">Takes effect with the number check (next phase).</span>
+            <span className="block mt-1 text-[11px] font-normal text-slate-600">With a warning, the customer must tick &quot;I understand delivery may fail&quot; before paying; failed orders are refunded automatically.</span>
           </label>
           <label className="text-xs font-semibold text-slate-800">DataPlug MTN network
             <select className={input} disabled={!canOperate} value={settings.dataplugMtnNetwork} onChange={(e) => edit({ dataplugMtnNetwork: e.target.value as RoutingSettings['dataplugMtnNetwork'] })}>

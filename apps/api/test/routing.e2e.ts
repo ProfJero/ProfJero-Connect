@@ -495,6 +495,106 @@ await step('a failed OrderMart order not refunded after the alert window → bel
 });
 
 // =====================================================================
+section('MTN number check at checkout');
+// =====================================================================
+
+const startOrder = (bundleId: string, recipientNumber: string, extra: Record<string, unknown> = {}) => {
+  freshGuards();
+  return call('POST', '/customer/data/orders', { token: nextBuyer(), headers: { 'Idempotency-Key': ikey() }, body: { bundleId, recipientNumber, ...extra } });
+};
+const checkNumber = (recipientNumber: string, bundleId = 'mtn_1gb', ip = '10.7.7.7') =>
+  call('POST', '/public/data/check-number', { body: { recipientNumber, bundleId }, headers: { 'CF-Connecting-IP': ip } });
+const prechecks = () => cloud.ordermart.requests.filter((r) => r.startsWith('POST /numbers/precheck')).length;
+
+await step('an approved MTN number is checked once, cached, and the order records it', async () => {
+  cloud.ordermart.mode = 'processing';
+  const before = prechecks();
+  const chk = await checkNumber('0241230001');
+  assert.equal(chk.status, 200, JSON.stringify(chk.body));
+  assert.deepEqual([chk.body.status, chk.body.canBuy, chk.body.needsConfirm], ['approved', true, false]);
+  assert.ok(!/ordermart|dataplug|elitedata/i.test(JSON.stringify(chk.body)));
+  const r = await startOrder('mtn_1gb', '0241230001');
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(prechecks(), before + 1, 'second check answered from the cache');
+  const nc = order(r.body.order.id).numberCheck as { status: string; checkedAt: string; acceptedRisk: boolean };
+  assert.deepEqual([nc.status, nc.acceptedRisk, typeof nc.checkedAt], ['approved', false, 'string']);
+});
+
+await step('not approved + "block" (the default): refused before any payment starts', async () => {
+  cloud.ordermart.approvals.set('0241230002', 'not_approved');
+  const chk = await checkNumber('0241230002');
+  assert.deepEqual([chk.body.status, chk.body.canBuy, chk.body.needsConfirm], ['not_approved', false, false]);
+  assert.match(chk.body.message, /hasn't approved this number/);
+  const gateways = cloud.gatewayAmounts.size;
+  const r = await startOrder('mtn_1gb', '0241230002');
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'number_not_approved');
+  assert.equal(cloud.gatewayAmounts.size, gateways, 'no checkout was started');
+  // Even if the buyer says they accept the risk.
+  assert.equal((await startOrder('mtn_1gb', '0241230002', { acceptDeliveryRisk: true })).status, 422);
+});
+
+await step('not approved + "allow with warning": the buyer must confirm; then a provider that only takes approved numbers hands over', async () => {
+  await routing({ mtnNotApprovedPolicy: 'allow_with_warning' });
+  cloud.ordermart.approvals.set('0241230003', 'not_approved');
+  const chk = await checkNumber('0241230003');
+  assert.deepEqual([chk.body.canBuy, chk.body.needsConfirm], [true, true]);
+  assert.match(chk.body.message, /refunded in full automatically/);
+  const no = await startOrder('mtn_1gb', '0241230003');
+  assert.equal(no.status, 409);
+  assert.equal(no.body.error.code, 'number_not_approved_confirm');
+  const yes = await startOrder('mtn_1gb', '0241230003', { acceptDeliveryRisk: true });
+  assert.equal(yes.status, 201, JSON.stringify(yes.body));
+  const id = yes.body.order.id as string;
+  assert.equal((order(id).numberCheck as { acceptedRisk: boolean }).acceptedRisk, true);
+  cloud.ordermart.mode = 'newNumber';
+  cloud.dataplug.mode = 'processing';
+  await paidWebhook(id);
+  assert.equal(cloud.ordermart.purchases.length >= 0 && cloud.ordermart.requests.some((x) => x.startsWith('POST /orders')), true);
+  assert.deepEqual([order(id).orderStatus, order(id).provider], ['processing', 'dataplug']);
+  await routing({ mtnNotApprovedPolicy: 'block' });
+  cloud.ordermart.mode = 'processing';
+});
+
+await step('other networks need no check; an unavailable check never blocks a sale', async () => {
+  const before = prechecks();
+  const tel = await checkNumber('0201230004', 'tel_2gb');
+  assert.equal(tel.body.status, 'not_needed');
+  assert.equal(prechecks(), before);
+  cloud.ordermart.precheckDown = true;
+  const down = await checkNumber('0241230005');
+  assert.deepEqual([down.body.status, down.body.canBuy], ['not_checked', true]);
+  assert.equal((await startOrder('mtn_1gb', '0241230005')).status, 201);
+  cloud.ordermart.precheckDown = false;
+  await routing({ mtnPrecheck: false });
+  const off = await checkNumber('0241230006');
+  assert.equal(off.body.status, 'not_checked');
+  await routing({ mtnPrecheck: true });
+});
+
+await step('a "number verified" event marks the number approved straight away', async () => {
+  cloud.ordermart.approvals.set('0241230007', 'not_approved');
+  assert.equal((await checkNumber('0241230007')).body.status, 'not_approved');
+  const raw = JSON.stringify({ id: `evt_nv_${seq}`, type: 'number.verified', created_at: new Date().toISOString(), data: { phone_number: '0241230007' } });
+  const t = Math.floor(Date.now() / 1000);
+  const v1 = createHmac('sha256', OM_SECRET).update(`${t}.${raw}`).digest('hex');
+  const w = await call('POST', `/webhooks/data/ordermart/${OM_TOKEN}`, { raw, headers: { 'X-OrderMart-Signature': `t=${t},v1=${v1}` } });
+  assert.equal(w.status, 200);
+  assert.equal((await checkNumber('0241230007')).body.status, 'approved');
+  assert.equal((await startOrder('mtn_1gb', '0241230007')).status, 201);
+});
+
+await step('in production a sandbox key never answers the check; the endpoint is rate limited', async () => {
+  const { checkNumberForNetwork } = await import('../src/services/numberCheck');
+  const r = await checkNumberForNetwork({ ...h.env, ENVIRONMENT: 'production' }, '0241230008', 'MTN');
+  assert.equal(r.status, 'not_checked');
+  let last = 200;
+  for (let i = 0; i < 45 && last !== 429; i++) last = (await checkNumber(`02412310${String(i).padStart(2, '0')}`, 'mtn_1gb', '10.8.8.8')).status;
+  assert.equal(last, 429);
+  assert.equal((await call('POST', '/public/data/check-number', { body: { recipientNumber: '0241230009' } })).status, 400);
+});
+
+// =====================================================================
 section('Admin');
 // =====================================================================
 

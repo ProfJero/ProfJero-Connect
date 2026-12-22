@@ -80,6 +80,9 @@ export interface FakeCloud {
     orders: Map<string, { id: string; reference: string; phone_number: string; bundle: string; status: string; failure_code: string | null; refunded: boolean; amount: string }>;
     purchases: Array<Record<string, unknown>>;
     requests: string[];
+    /** Number check answers by local number (default approved); precheckDown: the check returns 500. */
+    approvals: Map<string, 'approved' | 'not_approved'>;
+    precheckDown: boolean;
   };
   /** DataPlug / JustBuy (api.dataplug.store). No references: orders are found by phone, network, size and time. */
   dataplug: {
@@ -185,6 +188,8 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     orders: new Map(),
     purchases: [],
     requests: [],
+    approvals: new Map(),
+    precheckDown: false,
   };
   const dataplug: FakeCloud['dataplug'] = {
     mode: 'processing',
@@ -592,6 +597,15 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
         om.balance -= Number(o.amount);
         if (om.mode === 'lostReply') return new Response('upstream timeout', { status: 504 });
         return json({ success: true, data: orderJson(o) }, 201);
+      }
+      if (path === '/numbers/precheck' && method === 'POST') {
+        if (om.precheckDown) return err(500, 'INTERNAL_ERROR', 'Something went wrong');
+        const body = JSON.parse(String(init.body));
+        return json({ success: true, data: { approved_only: body.approved_only === true, results: (body.phone_numbers as string[]).map((n, index) => {
+          const valid = /^0\d{9}$/.test(n);
+          const st = !valid ? 'invalid' : om.approvals.get(n) ?? 'approved';
+          return { index, phone_number: n, valid, ready: st === 'approved', status: st, ...(st === 'not_approved' ? { error: { code: 'NEW_NUMBER', message: 'First-time MTN number' } } : {}) };
+        }) } });
       }
       const byRef = /^\/orders\/reference\/(.+)$/.exec(path);
       if (byRef && method === 'GET') {

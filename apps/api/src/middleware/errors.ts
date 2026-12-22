@@ -39,7 +39,7 @@ export function errorHandler(err: Error, c: Context): Response {
     return c.json<ApiErrorBody>(
       {
         error: {
-          code: `http_${err.status}`,
+          code: err.code ?? `http_${err.status}`,
           message: err.message,
           requestId,
         },

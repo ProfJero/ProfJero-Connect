@@ -193,3 +193,31 @@ export const ordermart: DataProviderAdapter = {
 
   verifyWebhook: verify,
 };
+
+/**
+ * OrderMart's number check (POST /numbers/precheck, number only: valid +
+ * MTN approval; no balance or duplicate check). Nothing is created or
+ * charged. Test keys check nothing about MTN approval.
+ */
+export async function orderMartNumberCheck(env: Env, phone: string): Promise<{ status: 'approved' | 'not_approved' | 'invalid' | 'not_needed' | 'not_checked'; message: string | null }> {
+  const r = await jsonRequest(`${base(env)}/numbers/precheck`, {
+    method: 'POST',
+    headers: headers(env),
+    body: { phone_numbers: [localPhone(phone)], approved_only: true },
+    timeoutMs: 8_000,
+  });
+  const data = (r.json?.data ?? null) as Record<string, unknown> | null;
+  const results = Array.isArray(data?.results) ? (data!.results as Array<Record<string, unknown>>) : null;
+  if (r.status !== 200 || !results || results.length === 0) {
+    throw new ProviderHttpError(r.status, `Number check: ${errorOf(r).message}`, r.json, Number(r.headers.get('Retry-After')) || null);
+  }
+  const x = results[0];
+  const err = (x.error ?? null) as { code?: unknown; message?: unknown } | null;
+  const raw = typeof x.status === 'string' ? x.status.toLowerCase() : '';
+  const status = x.valid === false || raw === 'invalid' ? 'invalid'
+    : raw === 'approved' ? 'approved'
+      : raw === 'not_approved' ? 'not_approved'
+        : raw === 'not_needed' ? 'not_needed'
+          : 'not_checked';
+  return { status, message: typeof err?.message === 'string' ? err.message.slice(0, 300) : null };
+}

@@ -1,10 +1,10 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, Check, Loader2, Lock, Mail, RotateCcw, Search, ShieldCheck, User, Users, Wifi, Zap } from 'lucide-react';
 import { detectGhanaNetwork } from '@profjero/shared/networks';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PaymentMethodSelector } from '../../components/add-funds/PaymentMethodSelector';
-import { api, errorMessage, newIdempotencyKey } from '../../lib/api';
+import { api, ApiError, errorMessage, newIdempotencyKey } from '../../lib/api';
 import { openCheckout, preloadCheckout } from '../../lib/paystack';
 import { useApi } from '../../lib/useApi';
 import { useProfile } from '../../lib/hooks';
@@ -16,6 +16,14 @@ import { cn } from '../../lib/utils';
 import type { DataBundle, DataCatalog, DataOrder } from '../../lib/types';
 
 const NETWORK_ORDER = ['MTN', 'Telecel', 'AirtelTigo'];
+
+/** The server's MTN number check (never names a provider). */
+interface NumberCheck {
+  status: 'approved' | 'not_approved' | 'invalid' | 'not_needed' | 'not_checked';
+  canBuy: boolean;
+  needsConfirm: boolean;
+  message: string | null;
+}
 
 /** Size in GB for sorting and "per GB" hints ("500MB" → 0.5). */
 function sizeGb(size: string): number | null {
@@ -70,6 +78,28 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
     .sort((a, b) => (sizeGb(a.size) ?? 1e9) - (sizeGb(b.size) ?? 1e9) || a.displayOrder - b.displayOrder);
   const mismatch = Boolean(selectedBundle && detected && selectedBundle.networkKey !== detected);
 
+  // MTN only delivers to numbers it has approved: ask before payment.
+  const checkSig = selectedBundle && validNumber && selectedBundle.networkKey === 'MTN' ? `${selectedBundle.id}|${normalizePhone(number)}` : null;
+  const [numberCheck, setNumberCheck] = useState<{ sig: string; result: NumberCheck } | null>(null);
+  const [riskOk, setRiskOk] = useState(false);
+  useEffect(() => {
+    setRiskOk(false);
+    if (!checkSig) return;
+    let live = true;
+    const [bid, phone] = checkSig.split('|');
+    const t = window.setTimeout(() => {
+      api.post<NumberCheck>('/public/data/check-number', { recipientNumber: phone, bundleId: bid })
+        .then((result) => { if (live) setNumberCheck({ sig: checkSig, result }); })
+        // A check that can't run never stops the purchase; the server checks again at payment.
+        .catch(() => { if (live) setNumberCheck({ sig: checkSig, result: { status: 'not_checked', canBuy: true, needsConfirm: false, message: null } }); });
+    }, 350);
+    return () => { live = false; window.clearTimeout(t); };
+  }, [checkSig]);
+  const check = checkSig && numberCheck?.sig === checkSig ? numberCheck.result : null;
+  const checking = Boolean(checkSig && !check);
+  const numberBlocked = Boolean(check && !check.canBuy);
+  const needsRisk = Boolean(check?.needsConfirm);
+
   const chooseNetwork = (n: string) => {
     setPickedNetwork(n);
     if (selectedBundle && selectedBundle.networkKey !== n) setBundleId(null);
@@ -83,7 +113,10 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
   };
 
   const emailOk = !guest || email.trim() === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
-  const canPay = Boolean(selectedBundle && validNumber && emailOk && (!mismatch || portedOk) && catalog.data?.checkoutEnabled && !busy);
+  const canPay = Boolean(
+    selectedBundle && validNumber && emailOk && (!mismatch || portedOk) && catalog.data?.checkoutEnabled && !busy
+    && !checking && !numberBlocked && (!needsRisk || riskOk),
+  );
 
   const pay = async () => {
     if (!selectedBundle || !canPay) return;
@@ -96,7 +129,13 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
     try {
       const res = await api.post<{ order: DataOrder; checkoutUrl: string; accessCode?: string | null }>(
         `${apiBase}/orders`,
-        { bundleId: selectedBundle.id, recipientNumber: number, method, ...(guest && email.trim() ? { email: email.trim() } : {}) },
+        {
+          bundleId: selectedBundle.id,
+          recipientNumber: number,
+          method,
+          ...(needsRisk && riskOk ? { acceptDeliveryRisk: true } : {}),
+          ...(guest && email.trim() ? { email: email.trim() } : {}),
+        },
         { idempotencyKey: key },
       );
       const outcome = await openCheckout(res.accessCode, res.checkoutUrl, { item: `${selectedBundle.network} ${selectedBundle.size} to ${formatPhone(normalizePhone(number))}` });
@@ -107,7 +146,12 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
         setClosedNote('Payment window closed. Nothing was charged — you can pay whenever you are ready.');
       }
     } catch (err) {
-      setError(errorMessage(err));
+      // The number's approval changed since the check: show the same notice the check would.
+      if (err instanceof ApiError && checkSig && (err.code === 'number_not_approved' || err.code === 'number_not_approved_confirm')) {
+        setNumberCheck({ sig: checkSig, result: { status: 'not_approved', canBuy: err.code !== 'number_not_approved', needsConfirm: err.code === 'number_not_approved_confirm', message: err.message } });
+      } else {
+        setError(errorMessage(err));
+      }
       setBusy(false);
     }
   };
@@ -180,6 +224,11 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
                   <span className="text-slate-600 dark:text-slate-300">Choose the number's network below.</span>
                 )}
               </p>
+              {(numberBlocked || needsRisk) && (
+                <p className={cn('mt-1 text-[11px] font-semibold', numberBlocked ? 'text-rose-600 dark:text-rose-400' : 'text-amber-700 dark:text-amber-300')}>
+                  {numberBlocked ? 'MTN hasn\'t approved this number for data yet. See the order summary.' : 'MTN hasn\'t confirmed this number for data yet. See the order summary before paying.'}
+                </p>
+              )}
             </section>
 
             {/* Step 2 — what */}
@@ -276,6 +325,37 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
                   </label>
                 </div>
               )}
+
+              <div aria-live="polite">
+                {checking && (
+                  <p className="mt-3 text-[11px] text-slate-600 dark:text-slate-300 inline-flex items-center gap-1.5">
+                    <Loader2 className="w-3 h-3 animate-spin" /> Checking this number can receive MTN data…
+                  </p>
+                )}
+                {check?.status === 'approved' && (
+                  <p className="mt-3 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1.5" data-testid="number-ok">
+                    <Check className="w-3.5 h-3.5" strokeWidth={2.5} /> Number can receive MTN data
+                  </p>
+                )}
+                {numberBlocked && check?.message && (
+                  <div role="alert" data-testid="number-blocked" className="mt-4 p-3 rounded-lg bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30">
+                    <p className="text-[11px] text-rose-800 dark:text-rose-200 leading-snug flex gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" strokeWidth={2} /> <span>{check.message}</span>
+                    </p>
+                  </div>
+                )}
+                {needsRisk && check?.message && (
+                  <div data-testid="number-warning" className="mt-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30">
+                    <p className="text-[11px] text-amber-800 dark:text-amber-200 leading-snug flex gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" strokeWidth={2} /> <span>{check.message}</span>
+                    </p>
+                    <label className="mt-2 flex items-start gap-2 text-[11px] font-semibold text-amber-900 dark:text-amber-100">
+                      <input type="checkbox" checked={riskOk} onChange={(e) => setRiskOk(e.target.checked)} className="mt-0.5" />
+                      I understand delivery may fail and I&apos;ll be refunded automatically
+                    </label>
+                  </div>
+                )}
+              </div>
 
               {error && (
                 <p role="alert" className="mt-3 text-[11px] text-rose-600 dark:text-rose-400">{error}</p>

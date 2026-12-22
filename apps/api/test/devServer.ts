@@ -15,6 +15,7 @@
  *   GET  /__test/paid                gateway marks pending payments paid
  *   GET  /__test/stale-payment       a 3-day-old unpaid top-up (returns its reference)
  *   GET  /__test/email?failures=n    set the outgoing-email health record
+ *   GET  /__test/mtn?number=&status=&policy=  MTN number approval (not_approved|approved) and checkout policy
  */
 import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
@@ -25,6 +26,7 @@ import { importPKCS8, SignJWT } from 'jose';
 import worker from '../src/index';
 import { approveSenderIdValue } from '../src/services/senderIds';
 import { resetAlertsCache } from '../src/services/alerts';
+import { resetSettingsCache } from '../src/services/settings';
 import type { Env } from '../src/types/env';
 import { createFakeCloud } from './fakeCloud';
 
@@ -153,6 +155,20 @@ createServer(async (req, res) => {
     }
     if (url.pathname === '/__test/approve') {
       await approveSenderIdValue(env, url.searchParams.get('value')!, 'root');
+      res.writeHead(200, cors).end('ok');
+      return;
+    }
+    if (url.pathname === '/__test/mtn') {
+      const n = url.searchParams.get('number') ?? '';
+      const st = url.searchParams.get('status') === 'not_approved' ? 'not_approved' : 'approved';
+      cloud.ordermart.approvals.set(n, st);
+      cloud.put(`numberPrechecks/233${n.slice(1)}`, { status: 'expired', checkedAt: '2000-01-01T00:00:00.000Z' });
+      const policy = url.searchParams.get('policy');
+      if (policy) {
+        const cur = (cloud.get('settings/dataRouting') ?? {}) as Record<string, unknown>;
+        cloud.put('settings/dataRouting', { ...cur, mtnNotApprovedPolicy: policy });
+        resetSettingsCache();
+      }
       res.writeHead(200, cors).end('ok');
       return;
     }

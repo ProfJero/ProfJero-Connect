@@ -130,6 +130,8 @@ export const DataOrderSchema = z.object({
   actualCostGhs: z.number().nullable().optional(),
   /** Why the router chose the provider (admin only). */
   routing: z.record(z.unknown()).nullable().optional(),
+  /** MTN number check at checkout: what was found and whether the buyer accepted the risk. */
+  numberCheck: z.object({ status: z.string(), checkedAt: z.string().nullable(), acceptedRisk: z.boolean() }).nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -161,6 +163,11 @@ export const CreateDataOrderInputSchema = z.object({
   bundleId: z.string().min(1).max(100),
   recipientNumber: z.string().min(9).max(20),
   method: z.enum(['mobile_money', 'card']).optional(),
+  /**
+   * The buyer saw that MTN hasn't approved this number yet and still wants
+   * to buy (only when admin allows that; delivery may fail and is refunded).
+   */
+  acceptDeliveryRisk: z.boolean().optional(),
 });
 export type CreateDataOrderInput = z.infer<typeof CreateDataOrderInputSchema>;
 
