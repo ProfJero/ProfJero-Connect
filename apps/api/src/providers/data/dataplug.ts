@@ -213,3 +213,13 @@ export const dataplug: DataProviderAdapter = {
 
   verifyWebhook: verify,
 };
+
+/** DataPlug's registered webhook ({ action: 'get' }; the secret comes back masked and is not returned). */
+export async function dataPlugWebhookSettings(env: Env): Promise<{ url: string | null; active: boolean | null; events: string[] }> {
+  const r = await jsonRequest(`${base(env)}/api-webhook-settings`, { method: 'POST', headers: headers(env), body: { action: 'get' }, timeoutMs: 8_000 });
+  const j = (r.json ?? {}) as Record<string, unknown>;
+  const d = ((j.data ?? j.webhook ?? j) as Record<string, unknown>) ?? {};
+  if (r.status !== 200) throw new ProviderHttpError(r.status, `Webhook settings: HTTP ${r.status}`, r.json);
+  const enabled = d.enabled ?? d.active ?? d.is_active;
+  return { url: str(d.url ?? d.webhook_url), active: typeof enabled === 'boolean' ? enabled : null, events: [] };
+}

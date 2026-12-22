@@ -76,6 +76,8 @@ export interface Env {
   CUSTOMER_APP_URL?: string;
   /** Admin site, linked from operator alert emails. */
   ADMIN_APP_URL?: string;
+  /** The API's own public address, for webhook URLs (default: the workers.dev address). */
+  API_PUBLIC_URL?: string;
 
   // ─────────────────────────────────────────────────────────────────
   // Data bundles (EliteData)

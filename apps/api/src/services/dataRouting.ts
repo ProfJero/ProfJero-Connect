@@ -183,7 +183,7 @@ export async function chooseProviders(env: Env, order: DataOrder, skip: Set<Data
   const decision: RoutingDecision = { mode: s.mode, at, chosen: eligible[0]?.provider ?? null, candidates };
   if ((s.mode === 'smart' || s.smartShadow) && eligible.length > 0) {
     try {
-      const scores = await scoreProviders(env, order.network, eligible, s);
+      const scores = await scoreProviders(env, order.network ?? bundle?.network, eligible, s);
       decision.scores = scores;
       if (s.mode === 'smart') {
         // Same eligible set and safety rules: only the order changes.

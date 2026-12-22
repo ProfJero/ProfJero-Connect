@@ -324,6 +324,10 @@ test.describe('admin dashboard', () => {
     await expect(page.getByRole('status')).toHaveText('Saved.');
     await page.reload();
     await expect(page.getByText(/legacy mode/)).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Webhooks' })).toBeVisible();
+    await expect(page.getByLabel('OrderMart webhook address')).toHaveValue(/\/webhooks\/data\/ordermart\/omtok_dev_/);
+    await page.getByRole('button', { name: 'Check OrderMart webhook (live)' }).click();
+    await expect(page.getByTestId('webhook-check-ordermart')).toContainText('No webhook address is registered');
     await page.getByRole('tab', { name: 'Prices & mapping' }).click();
     const row = page.getByRole('row', { name: /MTN 1GB/ });
     await expect(row.getByText(/MTN-1GB · auto/)).toBeVisible();
