@@ -617,7 +617,6 @@ interface PerfReport {
 }
 const PROVIDER_LABEL: Record<string, string> = { ordermart: 'OrderMart', dataplug: 'DataPlug', elitedata: 'EliteDataGH' };
 const pct = (x: number | null) => (x === null ? '—' : `${Math.round(x * 1000) / 10}%`);
-const ghs = (x: number | null) => (x === null ? '—' : `GH₵${x.toFixed(2)}`);
 
 function SmartTab({ canOperate }: { canOperate: boolean }) {
   const { data, loading, error, reload } = useApi<PerfReport>('/admin/providers/data/routing/performance');
