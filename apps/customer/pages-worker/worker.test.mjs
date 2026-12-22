@@ -183,6 +183,15 @@ await step('page fills never wait on a cold API: 1.5 s budget, then the fetch fi
   assert.ok(Date.now() - t < 50);
   await Promise.all(pending);
   assert.deepEqual(await cachedApi({ API: slowApi }, ctx, '/t/slow'), { v: 2 });
+  // A shared deadline: a second slow answer doesn't add another 1.5 s.
+  delay = 3000;
+  const fc = { waitUntil: (p) => pending.push(p), deadline: Date.now() + 1500 };
+  t = Date.now();
+  await cachedApi({ API: slowApi }, fc, '/t/a');
+  await cachedApi({ API: slowApi }, fc, '/t/b');
+  assert.ok(Date.now() - t < 1800, `two slow answers took ${Date.now() - t} ms`);
+  await Promise.all(pending);
+  delay = 10;
   // Concurrent cold requests share one API call.
   const before = calls;
   await Promise.all([cachedApi({ API: slowApi }, ctx, '/t/once'), cachedApi({ API: slowApi }, ctx, '/t/once')]);

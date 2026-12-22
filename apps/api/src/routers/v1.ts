@@ -1,3 +1,4 @@
+import { publicMemo } from '../lib/publicMemo';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import {
@@ -58,21 +59,21 @@ import {
 export const v1PublicRouter = new Hono<{ Bindings: Env }>();
 
 v1PublicRouter.get('/pricing', async (c) => {
-  const settings = await listAllPricingSettings(c.env);
-  const services = [];
-  for (const s of settings) {
-    if (!s.active) continue;
-    const packages = await listPackagesForService(c.env, s.service);
-    const effectiveTiers =
-      s.service === 'sms'
-        ? (await getSmsTierContext(c.env)).tiers.map((t) => ({ label: t.label, minAmountGhs: t.minAmountGhs, rateGhs: t.rateGhs, packageId: t.packageId }))
-        : undefined;
-    services.push({
-      ...s,
-      packages: packages.filter((p) => p.active),
-      ...(effectiveTiers ? { effectiveTiers } : {}),
-    });
-  }
+  const services = await publicMemo('v1:pricing', 60_000, async () => {
+    const settings = (await listAllPricingSettings(c.env)).filter((s) => s.active);
+    return Promise.all(
+      settings.map(async (s) => {
+        const [packages, tierCtx] = await Promise.all([
+          listPackagesForService(c.env, s.service),
+          s.service === 'sms' ? getSmsTierContext(c.env) : Promise.resolve(null),
+        ]);
+        const effectiveTiers = tierCtx
+          ? tierCtx.tiers.map((t) => ({ label: t.label, minAmountGhs: t.minAmountGhs, rateGhs: t.rateGhs, packageId: t.packageId }))
+          : undefined;
+        return { ...s, packages: packages.filter((p) => p.active), ...(effectiveTiers ? { effectiveTiers } : {}) };
+      }),
+    );
+  });
   return c.json(PricingCatalogResponseSchema.parse({ services }));
 });
 
