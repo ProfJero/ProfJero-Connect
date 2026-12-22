@@ -11,6 +11,7 @@ import { apiFetch } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, timeAgo } from '../../lib/datetime';
 import { cn } from '../../lib/utils';
+import { OrderAttempts } from './OrderAttempts';
 import { ProviderGuardPanel } from './ProviderGuardPanel';
 
 type OrderStatus = 'pending_payment' | 'payment_confirmed' | 'processing' | 'on_hold' | 'delivered' | 'failed' | 'refunded';
@@ -227,6 +228,9 @@ export function DataOrdersPage() {
           <button type="button" onClick={reload} className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 transition">
             <RefreshCw className={cn('w-3.5 h-3.5', loading && 'animate-spin')} strokeWidth={2.5} /> Reload
           </button>
+          <Link to="/providers/data/providers" className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 transition">
+            Data providers
+          </Link>
           <Link to="/providers/data/bundles" className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 transition">
             Bundles
           </Link>
@@ -449,6 +453,10 @@ export function DataOrdersPage() {
                                 </div>
                               )}
                             </dl>
+                            <div className="mt-3 pt-3 border-t border-slate-200">
+                              <p className="text-[11px] font-bold text-slate-800 mb-1.5">Provider attempts</p>
+                              <OrderAttempts orderId={o.id} />
+                            </div>
                           </td>
                         </tr>
                       )}

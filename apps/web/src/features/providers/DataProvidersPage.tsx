@@ -1,0 +1,514 @@
+import { useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowDown, ArrowUp, ArrowLeft, Loader2, Network, PauseCircle, PlayCircle, RefreshCw, Save, Wallet } from 'lucide-react';
+import { Card } from '../../components/ui/Card';
+import { TableScroll } from '../../components/ui/TableScroll';
+import { useApi } from '../../lib/useApi';
+import { apiFetch } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
+import { formatDateTime, timeAgo } from '../../lib/datetime';
+import { cn } from '../../lib/utils';
+
+type ProviderId = 'elitedata' | 'ordermart' | 'dataplug';
+interface ProviderCfg { enabled: boolean; lowBalanceGhs: number | null; maxPerMinute: number }
+interface RoutingSettings {
+  mode: 'legacy' | 'priority';
+  priority: ProviderId[];
+  maxProvidersPerOrder: number;
+  providers: Record<ProviderId, ProviderCfg>;
+  dataplugMtnNetwork: 'mtn' | 'mtn_express';
+  ordermartAirtelTigoNetwork: 'AIRTELTIGO' | 'AT_BIGTIME';
+  reconcileWindowMin: number;
+  priceSyncMinutes: number;
+  providerRefundAlertHours: number;
+  mtnNotApprovedPolicy: 'block' | 'allow_with_warning';
+}
+interface ProviderRow {
+  id: ProviderId;
+  name: string;
+  configured: boolean;
+  testMode: boolean;
+  enabled: boolean;
+  priority: number;
+  lowBalanceGhs: number | null;
+  maxPerMinute: number;
+  usedThisMinute: number;
+  guard: { open: boolean; openReason: string | null; openedAt: string | null; consecutiveFailures: number };
+  balance: number | null;
+  balanceAt: string | null;
+  lowBalance: boolean;
+  packages: number;
+  packagesSyncedAt: string | null;
+  last24h: { orders: number; delivered: number; failed: number; successRate: number | null; typicalMinutes: number | null; p90Minutes: number | null };
+  status: 'no_key' | 'circuit_open' | 'off' | 'active';
+}
+interface Overview { routing: RoutingSettings; providers: ProviderRow[] }
+interface CompareCell { provider: ProviderId; packageCode: string | null; source: string | null; override: string | null; costGhs: number | null; profitGhs: number | null; atOrAbovePrice: boolean }
+interface CompareRow { bundleId: string; label: string; network: string; size: string; sellPriceGhs: number; onSale: boolean; providers: CompareCell[]; routerChoice: ProviderId | null }
+interface Comparison { mode: string; rows: CompareRow[]; packages: Record<ProviderId, Array<{ code: string; network: string; sizeGb: number | null; sizeText: string | null; costGhs: number }>> }
+interface RefundDue { id: string; orderId: string; provider: ProviderId; providerName: string; providerOrderId: string | null; owedGhs: number; failedAt: string | null; sentAt: string; overdue: boolean; failureCode: string | null }
+
+const ghs = (n: number | null | undefined) => (n == null ? '—' : `GH₵${n.toFixed(2)}`);
+const STATUS: Record<ProviderRow['status'], { label: string; cls: string }> = {
+  active: { label: 'Active', cls: 'bg-emerald-100 text-emerald-900' },
+  off: { label: 'Switched off', cls: 'bg-slate-200 text-slate-800' },
+  circuit_open: { label: 'Stopped (circuit open)', cls: 'bg-rose-100 text-rose-900' },
+  no_key: { label: 'No API key', cls: 'bg-amber-100 text-amber-900' },
+};
+const TABS = [
+  { id: 'providers', label: 'Providers & routing' },
+  { id: 'prices', label: 'Prices & mapping' },
+  { id: 'refunds', label: 'Provider refunds due' },
+] as const;
+const input = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500';
+const btn = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold disabled:opacity-50 transition whitespace-nowrap';
+
+/**
+ * Admin → Data providers: which providers take data orders, in what order,
+ * their wallets and health, price comparison and package mapping, and money
+ * providers owe us for failed orders.
+ */
+export function DataProvidersPage() {
+  const { user } = useAuth();
+  const role = user?.role ?? 'viewer';
+  const canOperate = ['super_admin', 'admin'].includes(role);
+  const canSettle = ['super_admin', 'admin', 'finance'].includes(role);
+  const [params, setParams] = useSearchParams();
+  const tab = (TABS.find((t) => t.id === params.get('tab'))?.id ?? 'providers') as (typeof TABS)[number]['id'];
+
+  return (
+    <main className="p-4 sm:p-6 lg:p-7 space-y-5 flex-1">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-[#1976d2] flex items-center justify-center text-white shadow-sm shrink-0">
+            <Network className="w-6 h-6" strokeWidth={2} />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold text-slate-900 tracking-tight">Data providers</h1>
+            <p className="text-xs text-slate-600 mt-0.5">Who delivers data bundles, in what order, at what cost. Customers never see provider names.</p>
+          </div>
+        </div>
+        <Link to="/providers/data/orders" className={cn(btn, 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50')}>
+          <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2.5} /> Data Orders
+        </Link>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Data provider sections">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => setParams({ tab: t.id }, { replace: true })}
+            className={cn('px-3.5 py-2 rounded-lg text-xs font-semibold border transition', tab === t.id ? 'bg-[#1565c0] border-[#1565c0] text-white' : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50')}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'providers' && <ProvidersTab canOperate={canOperate} />}
+      {tab === 'prices' && <PricesTab canOperate={canOperate} />}
+      {tab === 'refunds' && <RefundsTab canSettle={canSettle} />}
+    </main>
+  );
+}
+
+function ErrorNote({ text }: { text: string | null }) {
+  if (!text) return null;
+  return <p role="alert" className="text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">{text}</p>;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+
+function ProvidersTab({ canOperate }: { canOperate: boolean }) {
+  const { data, loading, error, reload } = useApi<Overview>('/admin/providers/data/routing/providers');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [draft, setDraft] = useState<RoutingSettings | null>(null);
+  const [saved, setSaved] = useState(false);
+  const settings = draft ?? data?.routing ?? null;
+
+  const act = async (key: string, path: string, confirmText?: string) => {
+    if (confirmText && !window.confirm(confirmText)) return;
+    setBusy(key);
+    setErr(null);
+    try {
+      await apiFetch(path, { method: 'POST', body: '{}' });
+      reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const save = async () => {
+    if (!settings) return;
+    setBusy('save');
+    setErr(null);
+    setSaved(false);
+    try {
+      await apiFetch('/admin/settings/dataRouting', { method: 'PUT', body: JSON.stringify(settings) });
+      setDraft(null);
+      setSaved(true);
+      reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const edit = (patch: Partial<RoutingSettings>) => settings && (setSaved(false), setDraft({ ...settings, ...patch }));
+  const editProvider = (id: ProviderId, patch: Partial<ProviderCfg>) => settings && edit({ providers: { ...settings.providers, [id]: { ...settings.providers[id], ...patch } } });
+  const move = (id: ProviderId, dir: -1 | 1) => {
+    if (!settings) return;
+    const list = [...settings.priority];
+    const i = list.indexOf(id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    edit({ priority: list });
+  };
+
+  if (loading && !data) return <p className="text-sm text-slate-700">Loading…</p>;
+  if (error) return <ErrorNote text={error.message} />;
+  if (!data || !settings) return null;
+  const ordered = [...data.providers].sort((a, b) => settings.priority.indexOf(a.id) - settings.priority.indexOf(b.id));
+
+  return (
+    <div className="space-y-5">
+      <ErrorNote text={err} />
+      {settings.mode === 'legacy' && (
+        <Card className="p-4 border-blue-200 bg-blue-50">
+          <p className="text-sm font-semibold text-blue-950">Routing is in legacy mode: every order goes to EliteDataGH only, exactly as before.</p>
+          <p className="text-xs text-blue-900 mt-1">Switch to priority mode below once a provider has its API key, prices synced and is switched on.</p>
+        </Card>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {ordered.map((p, idx) => {
+          const st = STATUS[p.status];
+          const cfg = settings.providers[p.id];
+          return (
+            <Card key={p.id} className="p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-semibold text-slate-600">Priority {idx + 1}</p>
+                  <h2 className="text-base font-bold text-slate-900">{p.name}</h2>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    <span className={cn('px-2 py-0.5 rounded-full text-[11px] font-semibold', st.cls)}>{st.label}</span>
+                    {p.testMode && <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-violet-100 text-violet-900">Test key</span>}
+                  </div>
+                </div>
+                {canOperate && (
+                  <div className="flex flex-col gap-1">
+                    <button type="button" aria-label={`Move ${p.name} up`} disabled={idx === 0} onClick={() => move(p.id, -1)} className="p-1 rounded border border-slate-300 bg-white text-slate-800 disabled:opacity-40"><ArrowUp className="w-3.5 h-3.5" /></button>
+                    <button type="button" aria-label={`Move ${p.name} down`} disabled={idx === ordered.length - 1} onClick={() => move(p.id, 1)} className="p-1 rounded border border-slate-300 bg-white text-slate-800 disabled:opacity-40"><ArrowDown className="w-3.5 h-3.5" /></button>
+                  </div>
+                )}
+              </div>
+              {p.guard.open && <p className="text-xs text-rose-900 bg-rose-50 border border-rose-200 rounded-md px-2.5 py-2">{p.guard.openReason ?? 'Stopped.'}</p>}
+              <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+                <div>
+                  <dt className="text-slate-600 font-semibold">Wallet</dt>
+                  <dd className={cn('font-bold tabular-nums', p.lowBalance ? 'text-rose-800' : 'text-slate-900')}>{ghs(p.balance)}</dd>
+                  <dd className="text-[11px] text-slate-600">{p.balanceAt ? timeAgo(p.balanceAt) : 'not checked'}</dd>
+                </div>
+                <div>
+                  <dt className="text-slate-600 font-semibold">Last 24 h</dt>
+                  <dd className="font-bold text-slate-900">{p.last24h.orders} orders</dd>
+                  <dd className="text-[11px] text-slate-600">{p.last24h.successRate != null ? `${p.last24h.successRate}% delivered` : 'no finished orders'}</dd>
+                </div>
+                <div>
+                  <dt className="text-slate-600 font-semibold">Typical delivery</dt>
+                  <dd className="font-bold text-slate-900">{p.last24h.typicalMinutes != null ? `${p.last24h.typicalMinutes} min` : '—'}</dd>
+                  {p.last24h.p90Minutes != null && <dd className="text-[11px] text-slate-600">90% within {p.last24h.p90Minutes} min</dd>}
+                </div>
+                <div>
+                  <dt className="text-slate-600 font-semibold">Packages</dt>
+                  <dd className="font-bold text-slate-900">{p.id === 'elitedata' ? 'Catalogue' : p.packages}</dd>
+                  <dd className="text-[11px] text-slate-600">{p.packagesSyncedAt ? `synced ${timeAgo(p.packagesSyncedAt)}` : p.id === 'elitedata' ? 'Data Bundles → Sync' : 'never synced'}</dd>
+                </div>
+                <div className="col-span-2">
+                  <dt className="text-slate-600 font-semibold">Requests this minute</dt>
+                  <dd className="text-slate-900">{p.usedThisMinute} of {p.maxPerMinute}</dd>
+                </div>
+              </dl>
+              {canOperate && (
+                <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                    <input type="checkbox" checked={cfg.enabled} disabled={!p.configured} onChange={(e) => editProvider(p.id, { enabled: e.target.checked })} />
+                    Send orders to {p.name}
+                  </label>
+                  {p.id !== 'elitedata' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="text-[11px] font-semibold text-slate-700">Low wallet alert (GH₵)
+                        <input type="number" min={0} step="1" className={input} value={cfg.lowBalanceGhs ?? ''} onChange={(e) => editProvider(p.id, { lowBalanceGhs: e.target.value === '' ? null : Number(e.target.value) })} />
+                      </label>
+                      <label className="text-[11px] font-semibold text-slate-700">Max requests / min
+                        <input type="number" min={1} max={600} className={input} value={cfg.maxPerMinute} onChange={(e) => editProvider(p.id, { maxPerMinute: Number(e.target.value) || 1 })} />
+                      </label>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap gap-1.5">
+                    {p.guard.open ? (
+                      <button type="button" disabled={busy !== null} onClick={() => act(`resume:${p.id}`, `/admin/providers/data/routing/providers/${p.id}/resume`, `Resume ${p.name}? Only do this once the problem is fixed.`)} className={cn(btn, 'border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50')}>
+                        {busy === `resume:${p.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PlayCircle className="w-3.5 h-3.5" />} Resume
+                      </button>
+                    ) : (
+                      <button type="button" disabled={busy !== null} onClick={() => act(`pause:${p.id}`, `/admin/providers/data/routing/providers/${p.id}/pause`, `Stop all requests to ${p.name}?`)} className={cn(btn, 'border-rose-300 bg-white text-rose-800 hover:bg-rose-50')}>
+                        {busy === `pause:${p.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PauseCircle className="w-3.5 h-3.5" />} Pause
+                      </button>
+                    )}
+                    {p.configured && !p.guard.open && (
+                      <button type="button" disabled={busy !== null} onClick={() => act(`bal:${p.id}`, `/admin/providers/data/routing/providers/${p.id}/balance`)} className={cn(btn, 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50')}>
+                        {busy === `bal:${p.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wallet className="w-3.5 h-3.5" />} Balance
+                      </button>
+                    )}
+                    {p.configured && !p.guard.open && p.id !== 'elitedata' && (
+                      <button type="button" disabled={busy !== null} onClick={() => act(`sync:${p.id}`, `/admin/providers/data/routing/providers/${p.id}/sync`)} className={cn(btn, 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50')}>
+                        {busy === `sync:${p.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} Sync prices
+                      </button>
+                    )}
+                  </div>
+                  {!p.configured && <p className="text-[11px] text-amber-900">Add its API key as a Worker secret to use it.</p>}
+                </div>
+              )}
+            </Card>
+          );
+        })}
+      </div>
+
+      <Card className="p-4 sm:p-5 space-y-4">
+        <h2 className="text-sm font-bold text-slate-900">Routing settings</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <label className="text-xs font-semibold text-slate-800">Mode
+            <select className={input} disabled={!canOperate} value={settings.mode} onChange={(e) => edit({ mode: e.target.value as RoutingSettings['mode'] })}>
+              <option value="legacy">Legacy: EliteDataGH only (as before)</option>
+              <option value="priority">Priority: first suitable provider in order</option>
+            </select>
+          </label>
+          <label className="text-xs font-semibold text-slate-800">Providers tried per order (most)
+            <select className={input} disabled={!canOperate} value={settings.maxProvidersPerOrder} onChange={(e) => edit({ maxProvidersPerOrder: Number(e.target.value) })}>
+              {[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <label className="text-xs font-semibold text-slate-800">Alert when a provider hasn't refunded a failed order after (hours)
+            <input type="number" min={1} max={720} className={input} disabled={!canOperate} value={settings.providerRefundAlertHours} onChange={(e) => edit({ providerRefundAlertHours: Number(e.target.value) || 48 })} />
+          </label>
+          <label className="text-xs font-semibold text-slate-800">MTN numbers not approved for data
+            <select className={input} disabled={!canOperate} value={settings.mtnNotApprovedPolicy} onChange={(e) => edit({ mtnNotApprovedPolicy: e.target.value as RoutingSettings['mtnNotApprovedPolicy'] })}>
+              <option value="block">Block at checkout</option>
+              <option value="allow_with_warning">Allow, with a warning to the customer</option>
+            </select>
+            <span className="block mt-1 text-[11px] font-normal text-slate-600">Takes effect with the number check (next phase).</span>
+          </label>
+          <label className="text-xs font-semibold text-slate-800">DataPlug MTN network
+            <select className={input} disabled={!canOperate} value={settings.dataplugMtnNetwork} onChange={(e) => edit({ dataplugMtnNetwork: e.target.value as RoutingSettings['dataplugMtnNetwork'] })}>
+              <option value="mtn">MTN (standard)</option>
+              <option value="mtn_express">MTN Express</option>
+            </select>
+          </label>
+          <label className="text-xs font-semibold text-slate-800">OrderMart AirtelTigo network
+            <select className={input} disabled={!canOperate} value={settings.ordermartAirtelTigoNetwork} onChange={(e) => edit({ ordermartAirtelTigoNetwork: e.target.value as RoutingSettings['ordermartAirtelTigoNetwork'] })}>
+              <option value="AIRTELTIGO">AirtelTigo (iShare)</option>
+              <option value="AT_BIGTIME">AT BigTime</option>
+            </select>
+          </label>
+          <label className="text-xs font-semibold text-slate-800">Wait before marking a lost DataPlug order for attention (min)
+            <input type="number" min={2} max={120} className={input} disabled={!canOperate} value={settings.reconcileWindowMin} onChange={(e) => edit({ reconcileWindowMin: Number(e.target.value) || 10 })} />
+          </label>
+          <label className="text-xs font-semibold text-slate-800">Refresh provider prices every (min)
+            <input type="number" min={15} max={1440} className={input} disabled={!canOperate} value={settings.priceSyncMinutes} onChange={(e) => edit({ priceSyncMinutes: Number(e.target.value) || 15 })} />
+          </label>
+        </div>
+        {canOperate && (
+          <div className="flex items-center gap-3">
+            <button type="button" disabled={!draft || busy !== null} onClick={save} className={cn(btn, 'border-[#1565c0] bg-[#1565c0] text-white hover:bg-[#0d47a1]')}>
+              {busy === 'save' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />} Save routing
+            </button>
+            {draft && <button type="button" onClick={() => setDraft(null)} className="text-xs font-semibold text-slate-700 hover:underline">Discard changes</button>}
+            {saved && <span role="status" className="text-xs font-semibold text-emerald-800">Saved.</span>}
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────
+
+function PricesTab({ canOperate }: { canOperate: boolean }) {
+  const { data, loading, error, reload } = useApi<Comparison>('/admin/providers/data/routing/comparison');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [network, setNetwork] = useState('all');
+  const networks = useMemo(() => [...new Set((data?.rows ?? []).map((r) => r.network))], [data]);
+  const NAMES: Record<ProviderId, string> = { elitedata: 'EliteDataGH', ordermart: 'OrderMart', dataplug: 'DataPlug' };
+
+  const setMapping = async (bundleId: string, provider: ProviderId, code: string | null) => {
+    setBusy(`${bundleId}:${provider}`);
+    setErr(null);
+    try {
+      await apiFetch('/admin/providers/data/routing/mapping', { method: 'PUT', body: JSON.stringify({ bundleId, provider, code }) });
+      reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (loading && !data) return <p className="text-sm text-slate-700">Loading…</p>;
+  if (error) return <ErrorNote text={error.message} />;
+  if (!data) return null;
+  const rows = data.rows.filter((r) => network === 'all' || r.network === network);
+  const ids: ProviderId[] = ['ordermart', 'dataplug', 'elitedata'];
+
+  return (
+    <div className="space-y-4">
+      <ErrorNote text={err} />
+      <Card className="p-3 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-slate-700">Cost and profit per bundle after the gateway and top-up fees. <span className="font-semibold text-rose-800">Red</span> means the provider's cost is at or above our price. "Auto" packages were matched by network and size.</p>
+        <label className="text-xs font-semibold text-slate-800 flex items-center gap-2">Network
+          <select className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900" value={network} onChange={(e) => setNetwork(e.target.value)}>
+            <option value="all">All</option>
+            {networks.map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>
+      </Card>
+      <Card className="overflow-hidden">
+        <TableScroll label="Provider price comparison">
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 text-left text-slate-700">
+              <tr>
+                <th scope="col" className="px-3 py-2.5 font-semibold">Bundle</th>
+                <th scope="col" className="px-3 py-2.5 font-semibold text-right">Our price</th>
+                {ids.map((id) => <th key={id} scope="col" className="px-3 py-2.5 font-semibold">{NAMES[id]}</th>)}
+                <th scope="col" className="px-3 py-2.5 font-semibold">Goes to now</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {rows.map((r) => (
+                <tr key={r.bundleId} className="align-top">
+                  <td className="px-3 py-2.5">
+                    <div className="font-semibold text-slate-900">{r.network} {r.size}</div>
+                    <div className="text-[11px] text-slate-600">{r.onSale ? 'On sale' : 'Not on sale'}</div>
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-semibold text-slate-900 tabular-nums">{ghs(r.sellPriceGhs)}</td>
+                  {ids.map((id) => {
+                    const c = r.providers.find((x) => x.provider === id)!;
+                    const options = id === 'elitedata' ? [] : (data.packages[id] ?? []);
+                    return (
+                      <td key={id} className={cn('px-3 py-2.5 min-w-[160px]', c.atOrAbovePrice && 'bg-rose-50')}>
+                        {c.packageCode ? (
+                          <>
+                            <div className={cn('font-semibold tabular-nums', c.atOrAbovePrice ? 'text-rose-800' : 'text-slate-900')}>{ghs(c.costGhs)}</div>
+                            <div className={cn('text-[11px] tabular-nums', (c.profitGhs ?? 0) < 0 ? 'text-rose-800 font-semibold' : 'text-emerald-800')}>profit {ghs(c.profitGhs)}</div>
+                            <div className="text-[10.5px] text-slate-600 font-mono truncate max-w-[170px]" title={c.packageCode}>{c.packageCode} · {c.source}</div>
+                          </>
+                        ) : (
+                          <div className="text-[11px] text-slate-600">{c.override === 'none' ? 'Excluded' : 'No matching package'}</div>
+                        )}
+                        {canOperate && id !== 'elitedata' && (
+                          <select
+                            aria-label={`${NAMES[id]} package for ${r.network} ${r.size}`}
+                            className="mt-1 w-full max-w-[170px] rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px] text-slate-900"
+                            disabled={busy !== null}
+                            value={c.override ?? ''}
+                            onChange={(e) => setMapping(r.bundleId, id, e.target.value === '' ? null : e.target.value)}
+                          >
+                            <option value="">Automatic</option>
+                            <option value="none">Don't use for this bundle</option>
+                            {options.map((p) => <option key={p.code} value={p.code}>{p.network} {p.sizeText ?? `${p.sizeGb}GB`} · {ghs(p.costGhs)}</option>)}
+                          </select>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td className="px-3 py-2.5 font-semibold text-slate-900">{r.routerChoice ? NAMES[r.routerChoice] : <span className="text-rose-800">No provider</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableScroll>
+      </Card>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────
+
+function RefundsTab({ canSettle }: { canSettle: boolean }) {
+  const { data, loading, error, reload } = useApi<{ alertHours: number; attempts: RefundDue[] }>('/admin/providers/data/routing/refunds-due');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const settle = async (a: RefundDue) => {
+    const note = window.prompt(`Mark ${a.providerName}'s refund for order ${a.orderId} (${ghs(a.owedGhs)}) as settled. Add a note:`);
+    if (note === null) return;
+    setBusy(a.id);
+    setErr(null);
+    try {
+      await apiFetch(`/admin/providers/data/routing/refunds-due/${a.id}/settle`, { method: 'POST', body: JSON.stringify({ note }) });
+      reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  if (loading && !data) return <p className="text-sm text-slate-700">Loading…</p>;
+  if (error) return <ErrorNote text={error.message} />;
+  if (!data) return null;
+  const total = data.attempts.reduce((n, a) => n + a.owedGhs, 0);
+  return (
+    <div className="space-y-4">
+      <ErrorNote text={err} />
+      <Card className="p-4">
+        <p className="text-sm font-semibold text-slate-900">{data.attempts.length === 0 ? 'No money owed by providers.' : `Providers owe us ${ghs(total)} for ${data.attempts.length} failed order${data.attempts.length === 1 ? '' : 's'}.`}</p>
+        <p className="text-xs text-slate-600 mt-1">When a provider takes an order and then fails to deliver it, it should return the cost to our provider wallet. These are checked with the provider every hour, and you get an alert after {data.alertHours} hours.</p>
+      </Card>
+      {data.attempts.length > 0 && (
+        <Card className="overflow-hidden">
+          <TableScroll label="Provider refunds due">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 text-left text-slate-700">
+                <tr>
+                  <th scope="col" className="px-3 py-2.5 font-semibold">Provider</th>
+                  <th scope="col" className="px-3 py-2.5 font-semibold">Order</th>
+                  <th scope="col" className="px-3 py-2.5 font-semibold text-right">Owed</th>
+                  <th scope="col" className="px-3 py-2.5 font-semibold">Failed</th>
+                  <th scope="col" className="px-3 py-2.5 font-semibold text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {data.attempts.map((a) => (
+                  <tr key={a.id} className={cn(a.overdue && 'bg-rose-50/60')}>
+                    <td className="px-3 py-2.5 font-semibold text-slate-900">{a.providerName}</td>
+                    <td className="px-3 py-2.5">
+                      <div className="font-mono text-slate-800">{a.orderId}</div>
+                      <div className="text-[11px] text-slate-600">Provider id {a.providerOrderId ?? '—'}{a.failureCode ? ` · ${a.failureCode}` : ''}</div>
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900">{ghs(a.owedGhs)}</td>
+                    <td className="px-3 py-2.5">
+                      <div className="text-slate-800">{formatDateTime(a.failedAt ?? a.sentAt)}</div>
+                      {a.overdue && <div className="text-[11px] font-semibold text-rose-800">Overdue</div>}
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
+                      {canSettle && (
+                        <button type="button" disabled={busy !== null} onClick={() => settle(a)} className={cn(btn, 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50')}>
+                          {busy === a.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Mark settled
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableScroll>
+        </Card>
+      )}
+    </div>
+  );
+}

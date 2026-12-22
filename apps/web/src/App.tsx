@@ -23,6 +23,7 @@ import { SettingsPage } from './features/settings/SettingsPage';
 import { SendSmsPage } from './features/send-sms/SendSmsPage';
 import { DataBundlesPage } from './features/providers/DataBundlesPage';
 import { DataOrdersPage } from './features/providers/DataOrdersPage';
+import { DataProvidersPage } from './features/providers/DataProvidersPage';
 
 export default function App() {
   return (
@@ -59,6 +60,10 @@ export default function App() {
                 <Route
                   path="/providers/data/orders"
                   element={<DataOrdersPage />}
+                />
+                <Route
+                  path="/providers/data/providers"
+                  element={<DataProvidersPage />}
                 />
                 <Route
                   path="/providers/:providerId"

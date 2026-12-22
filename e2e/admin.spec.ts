@@ -1,6 +1,6 @@
 import { test, expect, adminLogin, adminApi, adminNavLink, customerSignup, API, ADMIN_URL, CUSTOMER_URL, VIEWER } from './fixtures';
 
-const NAV = ['Dashboard', 'Projects / Clients', 'Sender IDs', 'Pricing', 'SMS Logs', 'Wallets & Units', 'Payments', 'Providers', 'Data Bundles', 'Data Orders', 'Reports', 'Monitoring', 'Settings'];
+const NAV = ['Dashboard', 'Projects / Clients', 'Sender IDs', 'Pricing', 'SMS Logs', 'Wallets & Units', 'Payments', 'Providers', 'Data Bundles', 'Data Orders', 'Data Providers', 'Reports', 'Monitoring', 'Settings'];
 
 test.describe('admin dashboard', () => {
   test('every nav page loads without errors', async ({ page }) => {
@@ -307,5 +307,42 @@ test.describe('admin dashboard', () => {
     await row.click();
     await expect(page.getByText(/Network status set by hand/)).toBeVisible();
     await expect(page.getByText(/verified — can send/)).toBeVisible();
+  });
+  test('data providers: routing settings, price sync and comparison, refunds owed', async ({ page }) => {
+    await adminLogin(page);
+    await page.goto(`${ADMIN_URL}/providers/data/providers`);
+    await expect(page.getByRole('heading', { level: 1, name: 'Data providers' })).toBeVisible();
+    await expect(page.getByText(/legacy mode/)).toBeVisible();
+    for (const name of ['OrderMart', 'DataPlug', 'EliteDataGH']) await expect(page.getByRole('heading', { level: 2, name })).toBeVisible();
+    await expect(page.getByText('Test key')).toBeVisible();
+    // Sync OrderMart's price list, then switch it on in priority mode.
+    await page.getByRole('button', { name: 'Sync prices' }).first().click();
+    await expect(page.getByText(/synced/).first()).toBeVisible();
+    await page.getByLabel('Send orders to OrderMart').check();
+    await page.getByLabel('Mode').selectOption('priority');
+    await page.getByRole('button', { name: 'Save routing' }).click();
+    await expect(page.getByRole('status')).toHaveText('Saved.');
+    await page.reload();
+    await expect(page.getByText(/legacy mode/)).toHaveCount(0);
+    await page.getByRole('tab', { name: 'Prices & mapping' }).click();
+    const row = page.getByRole('row', { name: /MTN 1GB/ });
+    await expect(row.getByText(/MTN-1GB · auto/)).toBeVisible();
+    await expect(row.getByRole('cell').last()).toHaveText('OrderMart');
+    await page.getByRole('tab', { name: 'Provider refunds due' }).click();
+    await expect(page.getByText('No money owed by providers.')).toBeVisible();
+    // Back to legacy so the other tests keep using EliteDataGH.
+    await page.getByRole('tab', { name: 'Providers & routing' }).click();
+    await page.getByLabel('Mode').selectOption('legacy');
+    await page.getByRole('button', { name: 'Save routing' }).click();
+    await expect(page.getByRole('status')).toHaveText('Saved.');
+  });
+
+  test('data providers: a viewer can look but not change anything', async ({ page }) => {
+    await adminLogin(page, VIEWER);
+    await page.goto(`${ADMIN_URL}/providers/data/providers`);
+    await expect(page.getByRole('heading', { level: 2, name: 'OrderMart' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save routing' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Pause' })).toHaveCount(0);
+    await expect(page.getByLabel('Mode')).toBeDisabled();
   });
 });

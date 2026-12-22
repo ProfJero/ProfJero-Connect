@@ -107,6 +107,29 @@ export interface Env {
   ELITEDATA_WEBHOOK_SECRET?: string;
 
   /**
+   * OrderMart (ordermartgh.com). omk_test_… keys simulate orders, omk_live_…
+   * keys spend real money. Webhooks: POST
+   *   https://<api-host>/webhooks/data/ordermart/<ORDERMART_WEBHOOK_TOKEN>
+   * signed with ORDERMART_WEBHOOK_SECRET (the whsec_… OrderMart shows once).
+   */
+  ORDERMART_API_KEY?: string;
+  ORDERMART_WEBHOOK_SECRET?: string;
+  ORDERMART_WEBHOOK_TOKEN?: string;
+  /** Defaults to https://ordermartgh.com/api/v1. */
+  ORDERMART_BASE_URL?: string;
+
+  /**
+   * DataPlug / JustBuy cheap data API (api.dataplug.store). No sandbox.
+   * Webhooks: POST https://<api-host>/webhooks/data/dataplug/<DATAPLUG_WEBHOOK_TOKEN>
+   * signed with DATAPLUG_WEBHOOK_SECRET.
+   */
+  DATAPLUG_API_KEY?: string;
+  DATAPLUG_WEBHOOK_SECRET?: string;
+  DATAPLUG_WEBHOOK_TOKEN?: string;
+  /** Defaults to https://api.dataplug.store/functions/v1. */
+  DATAPLUG_BASE_URL?: string;
+
+  /**
    * Domain for the placeholder email sent to the payment gateway when a
    * guest buys data without giving an email (the gateway requires one).
    * Defaults to profjeroconnect.pages.dev.

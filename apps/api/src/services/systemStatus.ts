@@ -14,6 +14,7 @@ export type JobName =
   | 'dispatcher'
   | 'dataBundleSync'
   | 'dataOrders'
+  | 'dataProviders'
   | 'senderIdRegistrations'
   | 'deliveryPoll'
   | 'paymentExpiry';

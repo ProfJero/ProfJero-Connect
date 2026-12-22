@@ -13,6 +13,7 @@ import {
   Package,
   ShoppingBag,
   MessageSquare,
+  Network,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -76,6 +77,12 @@ export const navEntries: NavEntry[] = [
         icon: ShoppingBag,
         path: '/providers/data/orders',
         roles: ['super_admin', 'admin', 'finance'],
+      },
+      {
+        label: 'Data Providers',
+        icon: Network,
+        path: '/providers/data/providers',
+        roles: ['super_admin', 'admin', 'finance', 'support', 'viewer'],
       },
       { label: 'Pricing', icon: Tag, path: '/pricing' },
       // Future: Airtime, Voice

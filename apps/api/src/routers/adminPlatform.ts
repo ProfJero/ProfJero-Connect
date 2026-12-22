@@ -48,6 +48,7 @@ const SECTION_WRITERS: Record<SettingsSection, AdminRole[]> = {
   payments: ['super_admin', 'admin', 'finance'],
   notifications: ['super_admin', 'admin'],
   security: ['super_admin'],
+  dataRouting: ['super_admin', 'admin'],
 };
 
 // ─────────────────────────────────────────────────────────────────────

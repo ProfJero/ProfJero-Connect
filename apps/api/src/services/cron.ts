@@ -42,6 +42,7 @@ export async function handleScheduled(
   if (cron === '*/15 * * * *') {
     await runReconciliation(env);
     await runDataOrderReconciliation(env);
+    await runDataProviderSync(env);
     await runSenderIdRegistrations(env);
     // Every other quarter hour → every 30 minutes.
     if (new Date().getUTCMinutes() % 30 < 15) await runDeliveryPoll(env);
@@ -308,6 +309,28 @@ async function runSenderIdRegistrations(env: Env): Promise<void> {
   } catch (err) {
     console.error('[cron] sender ID registrations failed:', err);
     await recordJobRun(env, 'senderIdRegistrations', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
+  }
+}
+
+/**
+ * Every 15 min: refresh OrderMart / DataPlug price lists and balances when
+ * due, and chase failed provider orders they haven't refunded to us.
+ */
+async function runDataProviderSync(env: Env): Promise<void> {
+  const started = Date.now();
+  try {
+    const { syncProviderPrices, checkProviderRefundsDue } = await import('./dataRouting');
+    const sync = await syncProviderPrices(env);
+    const due = await checkProviderRefundsDue(env);
+    await recordJobRun(env, 'dataProviders', {
+      lastRunAt: new Date().toISOString(),
+      ok: !Object.values(sync).some((v) => v.startsWith('error')),
+      summary: `${Object.entries(sync).map(([k, v]) => `${k}: ${v}`).join(' · ')} · refunds due=${due.due} overdue=${due.overdue} settled=${due.settled}`.slice(0, 300),
+      durationMs: Date.now() - started,
+    });
+  } catch (err) {
+    console.error('[cron] data provider sync failed:', err);
+    await recordJobRun(env, 'dataProviders', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
   }
 }
 

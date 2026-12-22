@@ -1,0 +1,216 @@
+import { Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import { DATA_PROVIDER_IDS, DATA_PROVIDER_NAMES, DataProviderIdSchema, dataProfit, type DataProviderId } from '@profjero/shared';
+import { requireRole } from '../middleware/roles';
+import { DATA_PROVIDERS } from '../providers/data';
+import { firestoreQuery } from '../lib/firestore';
+import { listAllBundles } from '../repositories/dataBundles';
+import { getOrder } from '../repositories/dataOrders';
+import { getSettings } from '../services/settings';
+import { getProviderGuardState, pauseProvider, providerCallsThisMinute, resumeProvider } from '../services/dataProviderGuard';
+import {
+  chooseProviders,
+  clearRoutingMemo,
+  getMappingOverrides,
+  getProviderPackages,
+  listAttemptsForOrder,
+  listProviderRefundsDue,
+  markProviderRefundSettled,
+  refreshProviderBalance,
+  resolvePackage,
+  setMappingOverride,
+  syncProviderPrices,
+} from '../services/dataRouting';
+import { resetAlertsCache } from '../services/alerts';
+import type { AuthVariables, Env } from '../types/env';
+
+/**
+ * Admin → Data providers: status, balances, priority, package mapping,
+ * price comparison, provider refunds owed, and each order's attempts.
+ * Mounted at /admin/providers/data/routing.
+ */
+export const adminDataProvidersRouter = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
+
+const READERS = requireRole('super_admin', 'admin', 'finance', 'support', 'viewer');
+const OPERATORS = requireRole('super_admin', 'admin');
+
+function providerParam(raw: string | undefined): DataProviderId {
+  const p = DataProviderIdSchema.safeParse(raw);
+  if (!p.success) throw new HTTPException(404, { message: 'Unknown provider.' });
+  return p.data;
+}
+
+function actorOf(c: { get(k: 'admin'): { email?: string | null; uid: string } }): string {
+  const a = c.get('admin');
+  return `admin:${a.email ?? a.uid}`;
+}
+
+async function overview(env: Env) {
+  const { dataRouting } = await getSettings(env);
+  const dayAgo = new Date(Date.now() - 86400_000).toISOString();
+  const attempts = await firestoreQuery(env, 'dataOrderAttempts', [{ field: 'sentAt', op: 'GREATER_THAN_OR_EQUAL', value: dayAgo }], { limit: 1000 }).catch(() => []);
+  const providers = await Promise.all(DATA_PROVIDER_IDS.map(async (id) => {
+    const a = DATA_PROVIDERS[id];
+    const [guard, pk, minute] = await Promise.all([getProviderGuardState(env, id), getProviderPackages(env, id), providerCallsThisMinute(env, id)]);
+    const mine = attempts.filter((d) => d.data.provider === id);
+    const done = mine.filter((d) => ['delivered', 'failed'].includes(String(d.data.status)));
+    const deliveredDocs = done.filter((d) => d.data.status === 'delivered');
+    const minutes = deliveredDocs
+      .map((d) => (Date.parse(String(d.data.deliveredAt)) - Date.parse(String(d.data.sentAt))) / 60_000)
+      .filter((m) => Number.isFinite(m) && m >= 0)
+      .sort((x, y) => x - y);
+    const q = (p: number) => (minutes.length ? Math.round(minutes[Math.min(minutes.length - 1, Math.floor(p * minutes.length))] * 10) / 10 : null);
+    const cfg = dataRouting.providers[id];
+    return {
+      id,
+      name: DATA_PROVIDER_NAMES[id],
+      configured: a.configured(env),
+      testMode: a.testMode(env),
+      caps: a.caps,
+      enabled: cfg.enabled,
+      priority: dataRouting.priority.indexOf(id),
+      lowBalanceGhs: cfg.lowBalanceGhs,
+      maxPerMinute: id === 'elitedata' ? (await getSettings(env)).payments.dataProviderMaxPerMinute : cfg.maxPerMinute,
+      usedThisMinute: minute,
+      guard,
+      balance: guard.cachedBalance,
+      balanceAt: guard.balanceAt,
+      lowBalance: guard.cachedBalance !== null && cfg.lowBalanceGhs !== null && guard.cachedBalance < cfg.lowBalanceGhs,
+      packages: pk.packages.length,
+      packagesSyncedAt: pk.syncedAt,
+      last24h: {
+        orders: mine.length,
+        delivered: deliveredDocs.length,
+        failed: done.length - deliveredDocs.length,
+        successRate: done.length ? Math.round((deliveredDocs.length / done.length) * 1000) / 10 : null,
+        typicalMinutes: q(0.5),
+        p90Minutes: q(0.9),
+      },
+      status: !a.configured(env) ? 'no_key' : guard.open ? 'circuit_open' : !cfg.enabled ? 'off' : 'active',
+    };
+  }));
+  return { routing: dataRouting, providers };
+}
+
+adminDataProvidersRouter.get('/providers', READERS, async (c) => c.json(await overview(c.env)));
+
+adminDataProvidersRouter.post('/providers/:id/resume', OPERATORS, async (c) => {
+  const id = providerParam(c.req.param('id'));
+  await resumeProvider(c.env, actorOf(c), id);
+  resetAlertsCache();
+  return c.json(await overview(c.env));
+});
+
+adminDataProvidersRouter.post('/providers/:id/pause', OPERATORS, async (c) => {
+  const id = providerParam(c.req.param('id'));
+  await pauseProvider(c.env, `Paused by ${actorOf(c).replace(/^admin:/, '')}.`, id);
+  resetAlertsCache();
+  return c.json(await overview(c.env));
+});
+
+adminDataProvidersRouter.post('/providers/:id/balance', OPERATORS, async (c) => {
+  const id = providerParam(c.req.param('id'));
+  if (!DATA_PROVIDERS[id].configured(c.env)) throw new HTTPException(409, { message: `${DATA_PROVIDER_NAMES[id]} has no API key configured.` });
+  if ((await getProviderGuardState(c.env, id)).open) throw new HTTPException(409, { message: `${DATA_PROVIDER_NAMES[id]} is paused. Resume it first.` });
+  try {
+    const bal = await refreshProviderBalance(c.env, id);
+    if (bal === null) throw new HTTPException(429, { message: 'Request limit reached for this minute. Try again shortly.' });
+  } catch (err) {
+    if (err instanceof HTTPException) throw err;
+    throw new HTTPException(502, { message: `${DATA_PROVIDER_NAMES[id]}: ${err instanceof Error ? err.message : String(err)}` });
+  }
+  resetAlertsCache();
+  return c.json(await overview(c.env));
+});
+
+adminDataProvidersRouter.post('/providers/:id/sync', OPERATORS, async (c) => {
+  const id = providerParam(c.req.param('id'));
+  if (id === 'elitedata') throw new HTTPException(400, { message: 'EliteDataGH prices sync from Data Bundles → Sync.' });
+  const r = await syncProviderPrices(c.env, { force: true, only: id });
+  if (r[id]?.startsWith('error')) throw new HTTPException(502, { message: `${DATA_PROVIDER_NAMES[id]}: ${r[id]}` });
+  return c.json({ result: r[id], ...(await overview(c.env)) });
+});
+
+/**
+ * Bundles × providers: each provider's package and cost, our price, profit
+ * after fees, and which provider the router would pick right now.
+ */
+adminDataProvidersRouter.get('/comparison', READERS, async (c) => {
+  const { dataRouting: s, payments } = await getSettings(c.env);
+  const fees = { gatewayFeePercent: payments.gatewayFeePercent, providerDepositFeePercent: payments.providerDepositFeePercent, serviceChargePercent: payments.serviceChargePercent };
+  const bundles = await listAllBundles(c.env);
+  const packages = Object.fromEntries(await Promise.all(DATA_PROVIDER_IDS.map(async (id) => [id, (await getProviderPackages(c.env, id)).packages] as const)));
+  const rows = await Promise.all(bundles.map(async (b) => {
+    const overrides = await getMappingOverrides(c.env, b.id);
+    const providers = DATA_PROVIDER_IDS.map((id) => {
+      const pkg = resolvePackage(b, id, packages[id], overrides[id], s);
+      const profit = pkg ? dataProfit({ priceGhs: b.sellPriceGhs, providerCostGhs: pkg.costGhs, fees }).profitGhs : null;
+      return { provider: id, packageCode: pkg?.code ?? null, source: pkg?.source ?? null, override: overrides[id] ?? null, costGhs: pkg?.costGhs ?? null, profitGhs: profit, atOrAbovePrice: pkg ? pkg.costGhs >= b.sellPriceGhs : false };
+    });
+    // Which provider would take an order for this bundle now (no order history).
+    const fake = { id: 'preview', bundleId: b.id, providerCostGhs: b.providerCostGhs, sellPriceGhs: b.sellPriceGhs, providersTried: [] } as unknown as Parameters<typeof chooseProviders>[1];
+    const plan = await chooseProviders(c.env, fake).catch(() => null);
+    return {
+      bundleId: b.id, label: b.label, network: b.network, size: b.size, sellPriceGhs: b.sellPriceGhs,
+      onSale: b.availableToCustomers && b.active, providers, routerChoice: plan?.decision.chosen ?? null,
+      routerReasons: plan?.decision.candidates.map((x) => ({ provider: x.provider, eligible: x.eligible, reason: x.reason })) ?? [],
+    };
+  }));
+  const choices = Object.fromEntries(DATA_PROVIDER_IDS.map((id) => [id, packages[id].map((p) => ({ code: p.code, network: p.network, sizeGb: p.sizeGb, sizeText: p.sizeText, costGhs: p.costGhs }))]));
+  return c.json({ mode: s.mode, rows, packages: choices });
+});
+
+/** Set or clear a bundle → provider package mapping ('none' excludes the provider for that bundle). */
+adminDataProvidersRouter.put('/mapping', OPERATORS, async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { bundleId?: unknown; provider?: unknown; code?: unknown } | null;
+  const bundleId = typeof body?.bundleId === 'string' && /^[A-Za-z0-9_.:-]{1,100}$/.test(body.bundleId) ? body.bundleId : null;
+  const provider = providerParam(typeof body?.provider === 'string' ? body.provider : undefined);
+  const code = body?.code === null || body?.code === '' ? null : typeof body?.code === 'string' ? body.code.slice(0, 120) : undefined;
+  if (!bundleId || code === undefined) throw new HTTPException(400, { message: 'bundleId and code (a package code, "none", or null for automatic) are required.' });
+  if (code && code !== 'none' && provider !== 'elitedata') {
+    const { packages } = await getProviderPackages(c.env, provider);
+    if (!packages.some((p) => p.code === code)) throw new HTTPException(400, { message: `${DATA_PROVIDER_NAMES[provider]} has no package "${code}". Sync its prices first.` });
+  }
+  await setMappingOverride(c.env, bundleId, provider, code, actorOf(c));
+  clearRoutingMemo();
+  return c.json({ ok: true });
+});
+
+adminDataProvidersRouter.get('/refunds-due', requireRole('super_admin', 'admin', 'finance', 'support', 'viewer'), async (c) => {
+  const { dataRouting } = await getSettings(c.env);
+  const due = await listProviderRefundsDue(c.env);
+  const cut = Date.now() - dataRouting.providerRefundAlertHours * 3600_000;
+  return c.json({
+    alertHours: dataRouting.providerRefundAlertHours,
+    attempts: due.map((a) => ({ ...a, providerName: DATA_PROVIDER_NAMES[a.provider], owedGhs: a.chargedGhs ?? a.expectedCostGhs ?? 0, overdue: Date.parse(a.failedAt ?? a.sentAt) <= cut })),
+  });
+});
+
+adminDataProvidersRouter.post('/refunds-due/:attemptId/settle', requireRole('super_admin', 'admin', 'finance'), async (c) => {
+  const id = c.req.param('attemptId') ?? '';
+  if (!/^pjd_[a-f0-9]{8,40}_\d{1,3}$/.test(id)) throw new HTTPException(400, { message: 'Invalid attempt.' });
+  const body = (await c.req.json().catch(() => null)) as { note?: unknown } | null;
+  const note = typeof body?.note === 'string' ? body.note.trim() : '';
+  if (note.length < 3) throw new HTTPException(400, { message: 'Add a note (e.g. "OrderMart refunded to wallet on 23 Dec").' });
+  await markProviderRefundSettled(c.env, id, note.slice(0, 200), actorOf(c));
+  return c.json({ ok: true });
+});
+
+/** One order's routing decision, provider attempts and history (admin timeline). */
+adminDataProvidersRouter.get('/orders/:orderId', READERS, async (c) => {
+  const id = c.req.param('orderId') ?? '';
+  if (!/^pjd_[a-f0-9]{8,40}$/.test(id)) throw new HTTPException(400, { message: 'Invalid order id.' });
+  const order = await getOrder(c.env, id);
+  if (!order) throw new HTTPException(404, { message: 'Order not found.' });
+  const [attempts, events] = await Promise.all([
+    listAttemptsForOrder(c.env, id),
+    firestoreQuery(c.env, 'dataOrderEvents', [{ field: 'orderId', op: 'EQUAL', value: id }], { limit: 100 }),
+  ]);
+  return c.json({
+    orderId: id,
+    provider: order.provider ?? 'elitedata',
+    routing: order.routing ?? null,
+    attempts: attempts.map((a) => ({ ...a, providerName: DATA_PROVIDER_NAMES[a.provider] })),
+    events: events.map((e) => e.data).sort((a, b) => String(a.at).localeCompare(String(b.at))),
+  });
+});

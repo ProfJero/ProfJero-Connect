@@ -69,6 +69,27 @@ export interface FakeCloud {
     orders: Map<string, { status: string; clientReference: string }>;
     purchases: Array<{ bundleId: string; recipientNumber: string; clientReference: string }>;
   };
+  /**
+   * OrderMart (ordermartgh.com). mode: what POST /orders does. Orders are
+   * kept by reference; a repeated reference replays the first answer.
+   */
+  ordermart: {
+    mode: 'processing' | 'delivered' | 'failedNotDelivered' | 'invalidNumber' | 'newNumber' | 'noFunds' | 'suspended' | 'http500' | 'network' | 'lostReply' | 'duplicate' | 'rateLimited' | 'badProduct';
+    balance: number;
+    packages: Array<{ code: string; network: string; size_gb: number; price: string }>;
+    orders: Map<string, { id: string; reference: string; phone_number: string; bundle: string; status: string; failure_code: string | null; refunded: boolean; amount: string }>;
+    purchases: Array<Record<string, unknown>>;
+    requests: string[];
+  };
+  /** DataPlug / JustBuy (api.dataplug.store). No references: orders are found by phone, network, size and time. */
+  dataplug: {
+    mode: 'processing' | 'delivered' | 'noFunds' | 'blocked' | 'badPhone' | 'unavailable' | 'sameNumber65s' | 'rateLimited' | 'lostReply' | 'network' | 'http500';
+    balance: number;
+    packages: Array<{ network: string; size_gb: number; price: number; size_gb_text?: string }>;
+    orders: Array<{ order_id: string; id: string; phone: string; network: string; size_gb: number; status: string; amount: number; created_at: string }>;
+    purchases: Array<Record<string, unknown>>;
+    requests: string[];
+  };
   /** Amount (pesewas) each checkout was initialised with at the gateway, by reference. */
   gatewayAmounts: Map<string, number>;
   /** Collections whose composite indexes are "not deployed": such queries fail like Firestore's 400. */
@@ -150,6 +171,33 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     orders: new Map(),
     purchases: [],
     balance: 500,
+    requests: [],
+  };
+  const ordermart: FakeCloud['ordermart'] = {
+    mode: 'processing',
+    balance: 300,
+    packages: [
+      { code: 'MTN-1GB', network: 'MTN', size_gb: 1, price: '3.90' },
+      { code: 'MTN-5GB', network: 'MTN', size_gb: 5, price: '19.80' },
+      { code: 'TELECEL-2GB', network: 'TELECEL', size_gb: 2, price: '7.60' },
+      { code: 'AT-3GB', network: 'AIRTELTIGO', size_gb: 3, price: '8.70' },
+    ],
+    orders: new Map(),
+    purchases: [],
+    requests: [],
+  };
+  const dataplug: FakeCloud['dataplug'] = {
+    mode: 'processing',
+    balance: 300,
+    packages: [
+      { network: 'mtn', size_gb: 1, price: 4.0 },
+      { network: 'mtn', size_gb: 5, price: 20.0 },
+      { network: 'telecel', size_gb: 2, price: 7.8 },
+      { network: 'airteltigo', size_gb: 3, price: 8.9 },
+      { network: 'mtn_special', size_gb: 1, price: 3.0, size_gb_text: '1GB Night' },
+    ],
+    orders: [],
+    purchases: [],
     requests: [],
   };
   const refunds: string[] = [];
@@ -501,6 +549,97 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
         return json({ success: true, order: { id, clientReference: o.clientReference, bundleSize: '1GB', pricePaid: 4, recipientNumber: '0240000000', status: o.status, createdAt: new Date().toISOString() } });
       }
     }
+    if (url.hostname === 'ordermartgh.com') {
+      const om = ordermart;
+      const path = url.pathname.replace(/^\/api\/v1/, '');
+      om.requests.push(`${method} ${path}${url.search}`);
+      const h = new Headers(init.headers as HeadersInit);
+      if (!/^omk_(test|live)_/.test(h.get('X-API-Key') ?? '')) return json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Invalid API key' } }, 401);
+      const err = (status: number, code: string, message: string) => json({ success: false, error: { code, message } }, status);
+      const orderJson = (o: FakeCloud['ordermart']['orders'] extends Map<string, infer V> ? V : never) => ({
+        id: o.id, reference: o.reference, phone_number: o.phone_number, network: 'MTN', bundle: o.bundle, size_gb: 1, amount: o.amount,
+        status: o.status, waiting_reason: null, failure_code: o.failure_code, failure_reason: o.failure_code ? 'Failed' : null, refunded: o.refunded,
+        created_at: new Date().toISOString(), delivered_at: o.status === 'delivered' ? new Date().toISOString() : null, failed_at: o.status === 'failed' ? new Date().toISOString() : null,
+      });
+      if (path === '/balance') return json({ success: true, data: { balance: om.balance.toFixed(2), available_to_spend: om.balance.toFixed(2), currency: 'GHS' } });
+      if (path === '/bundles') {
+        const net = url.searchParams.get('network');
+        return json({ success: true, data: om.packages.filter((p) => !net || p.network === net).map((p) => ({ ...p, name: `${p.network} ${p.size_gb}GB` })) });
+      }
+      if (path === '/orders' && method === 'POST') {
+        if (om.mode === 'network') throw new TypeError('fetch failed: ECONNRESET');
+        const body = JSON.parse(String(init.body));
+        const prev = om.orders.get(body.reference);
+        if (prev) return new Response(JSON.stringify({ success: true, data: orderJson(prev) }), { status: 200, headers: { 'content-type': 'application/json', 'Idempotent-Replayed': 'true' } });
+        switch (om.mode) {
+          case 'noFunds': return err(402, 'INSUFFICIENT_BALANCE', 'Insufficient balance');
+          case 'suspended': return err(403, 'ACCOUNT_SUSPENDED', 'Account suspended');
+          case 'invalidNumber': return err(422, 'INVALID_NUMBER', 'Invalid phone number');
+          case 'newNumber': return err(422, 'NEW_NUMBER', 'This number has not been approved by MTN');
+          case 'badProduct': return err(422, 'INVALID_PRODUCT', 'Unknown bundle');
+          case 'duplicate': return err(409, 'DUPLICATE_ORDER', 'Same number and bundle within 30 minutes');
+          case 'rateLimited': return new Response(JSON.stringify({ success: false, error: { code: 'RATE_LIMITED', message: 'Slow down' } }), { status: 429, headers: { 'Retry-After': '30' } });
+          case 'http500': return err(500, 'INTERNAL_ERROR', 'Something went wrong');
+        }
+        om.purchases.push(body);
+        const pkg = om.packages.find((p) => p.code === body.bundle);
+        const o = {
+          id: `ord_${om.orders.size + 1}`, reference: body.reference, phone_number: body.phone_number, bundle: body.bundle,
+          status: om.mode === 'delivered' ? 'delivered' : om.mode === 'failedNotDelivered' ? 'failed' : 'pending',
+          failure_code: om.mode === 'failedNotDelivered' ? 'NOT_DELIVERED' : null, refunded: false, amount: pkg?.price ?? '0.00',
+        };
+        om.orders.set(body.reference, o);
+        om.balance -= Number(o.amount);
+        if (om.mode === 'lostReply') return new Response('upstream timeout', { status: 504 });
+        return json({ success: true, data: orderJson(o) }, 201);
+      }
+      const byRef = /^\/orders\/reference\/(.+)$/.exec(path);
+      if (byRef && method === 'GET') {
+        const o = om.orders.get(decodeURIComponent(byRef[1]));
+        return o ? json({ success: true, data: orderJson(o) }) : err(404, 'NOT_FOUND', 'Order not found');
+      }
+      return err(404, 'NOT_FOUND', `fake ordermart: ${method} ${path}`);
+    }
+    if (url.hostname === 'api.dataplug.store') {
+      const dp = dataplug;
+      const path = url.pathname.replace(/^\/functions\/v1/, '');
+      dp.requests.push(`${method} ${path}${url.search}`);
+      const h = new Headers(init.headers as HeadersInit);
+      if (!(h.get('Authorization') ?? '').startsWith('Bearer ')) return json({ success: false, error: 'Unauthorized' }, 401);
+      if (path === '/get-balance') return json({ success: true, data: { balance: dp.balance } });
+      if (path === '/get-packages') return json({ success: true, data: dp.packages });
+      if (path === '/purchase' && method === 'POST') {
+        if (dp.mode === 'network') throw new TypeError('fetch failed: ECONNRESET');
+        const body = JSON.parse(String(init.body));
+        switch (dp.mode) {
+          case 'noFunds': return json({ success: false, error: 'Insufficient wallet balance', wallet_balance: dp.balance, required: 4, deficit: 4 - dp.balance }, 402);
+          case 'blocked': return json({ success: false, error: 'NUMBER_BLOCKED', message: 'This number is blocked' }, 403);
+          case 'badPhone': return json({ success: false, error: 'Invalid phone number' }, 400);
+          case 'unavailable': return json({ success: false, error: 'This package is not available on the API right now' }, 400);
+          case 'sameNumber65s': return json({ success: false, error: 'Please wait before ordering the same package for this number', rate_limited: true }, 429);
+          case 'rateLimited': return new Response(JSON.stringify({ success: false, error: 'rate_limited' }), { status: 429, headers: { 'Retry-After': '20' } });
+          case 'http500': return json({ success: false, error: 'Internal error' }, 500);
+        }
+        dp.purchases.push(body);
+        const pkg = dp.packages.find((p) => p.network === body.network && p.size_gb === body.size_gb && !p.size_gb_text);
+        const n = dp.orders.length + 1;
+        const o = { order_id: `DP${1000 + n}`, id: `uuid-${n}`, phone: body.phone, network: body.network, size_gb: body.size_gb, status: dp.mode === 'delivered' ? 'delivered' : 'processing', amount: pkg?.price ?? 0, created_at: new Date().toISOString() };
+        dp.orders.push(o);
+        dp.balance -= o.amount;
+        if (dp.mode === 'lostReply') return new Response('gateway timeout', { status: 504 });
+        return json({ success: true, data: { order_id: o.order_id, reference: o.order_id, provider_reference: null, amount: o.amount, wallet_balance: dp.balance, status: 'processing', payment_status: 'paid', is_final: false } });
+      }
+      if (path === '/track-order') {
+        const o = dp.orders.find((x) => x.order_id === url.searchParams.get('reference'));
+        return o ? json({ success: true, data: { ...o, final: ['delivered', 'failed', 'refunded', 'cancelled'].includes(o.status) } }) : json({ success: false, error: 'Order not found' }, 404);
+      }
+      if (path === '/get-orders') {
+        const net = url.searchParams.get('network');
+        const list = dp.orders.filter((o) => !net || o.network === net).slice().reverse().map((o) => ({ ...o, customer_number: o.phone, updated_at: o.created_at, is_final: false }));
+        return json({ success: true, data: { orders: list } });
+      }
+      return json({ success: false, error: `fake dataplug: ${method} ${path}` }, 404);
+    }
     if (url.href === 'https://api.paystack.co/refund' && method === 'POST') {
       const body = JSON.parse(String(init.body));
       if (refundState.mode === 'error') return json({ status: false, message: 'Refund could not be processed' }, 400);
@@ -548,6 +687,8 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     authUsers,
     provider,
     dataProvider,
+    ordermart,
+    dataplug,
     refunds,
     get refundMode() {
       return refundState.mode;
