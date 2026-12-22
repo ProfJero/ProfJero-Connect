@@ -1,10 +1,13 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { build as esbuild } from 'esbuild'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import { LEGAL_KINDS, renderLegalPage } from './legal/legalPages.ts'
 import { renderPricingPage } from './legal/pricingPage.ts'
+import { renderHomePage } from './legal/homePage.ts'
+import { makeShell, shellPages } from './legal/appShells.ts'
 
 /**
  * Social crawlers need absolute URLs in the share tags, so index.html uses
@@ -58,6 +61,8 @@ function legalPages(mode: string): Plugin {
     apiUrl: env.VITE_API_URL ?? '',
     siteUrl: (env.VITE_SITE_URL || 'https://profjeroconnect.pages.dev').replace(/\/+$/, ''),
   }
+  const publicApi = (env.VITE_PUBLIC_API_URL || `${opts.siteUrl}/api`).replace(/\/+$/, '')
+  let outDir = 'dist'
   return {
     name: 'legal-pages',
     async generateBundle() {
@@ -66,6 +71,8 @@ function legalPages(mode: string): Plugin {
         this.emitFile({ type: 'asset', fileName: `${kind}.html`, source: renderLegalPage(kind, opts) })
       }
       this.emitFile({ type: 'asset', fileName: 'pricing.html', source: renderPricingPage(opts) })
+      // Served at / by the Pages worker (home.html would otherwise be /home).
+      this.emitFile({ type: 'asset', fileName: 'home.html', source: renderHomePage(opts) })
       // Pages worker (API proxy, server-filled legal and pricing pages), bundled into one file.
       const out = await esbuild({
         entryPoints: [fileURLToPath(new URL('./pages-worker/_worker.js', import.meta.url))],
@@ -78,13 +85,26 @@ function legalPages(mode: string): Plugin {
       })
       this.emitFile({ type: 'asset', fileName: '_worker.js', source: out.outputFiles[0].text })
     },
+    configResolved(config) {
+      outDir = config.build.outDir
+    },
+    // App routes that are public (/data, /developers, /login, /signup) get
+    // their own copy of the built index.html with real content and tags.
+    writeBundle() {
+      if (this.meta.watchMode) return
+      const index = readFileSync(join(outDir, 'index.html'), 'utf8')
+      for (const page of shellPages(publicApi)) {
+        writeFileSync(join(outDir, page.file), makeShell(index, page, opts.siteUrl))
+      }
+    },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const path = (req.url ?? '').split('?')[0].replace(/\.html$/, '').replace(/\/+$/, '')
         const kind = LEGAL_KINDS.find((k: string) => path === `/${k}`)
-        if (!kind && path !== '/pricing') return next()
+        const home = path === '' && !(req.url ?? '').includes('?app')
+        if (!kind && path !== '/pricing' && !home) return next()
         res.setHeader('Content-Type', 'text/html; charset=utf-8')
-        res.end(kind ? renderLegalPage(kind, opts) : renderPricingPage(opts))
+        res.end(kind ? renderLegalPage(kind, opts) : home ? renderHomePage(opts) : renderPricingPage(opts))
       })
     },
   }

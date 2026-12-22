@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import worker from './_worker.js';
-import { pjRenderSms, pjRenderData, pjEsc } from './pricingRender.js';
+import { pjRenderSms, pjRenderData, pjEsc, pjRenderSummary } from './pricingRender.js';
 
 const seen = [];
 const API = {
@@ -90,6 +90,33 @@ await step('pricing tables: packages, custom bands with the server\'s exact unit
   assert.ok(d.includes('GH₵4.60') && d.includes('Back &lt;soon&gt;'));
   assert.match(pjRenderData({ bundles: [] }), /No data bundles/);
   assert.equal(pjEsc('"x"&'), '&quot;x&quot;&amp;');
+});
+
+await step('/ serves the public home page; /home redirects to /; the Google verification file is served exactly, without a redirect', async () => {
+  const home = await run('/');
+  assert.equal(home.status, 200);
+  assert.equal(await home.text(), 'asset /home');
+  const r = await run('/home?x=1');
+  assert.equal(r.status, 301);
+  assert.equal(r.headers.get('location'), 'https://profjeroconnect.pages.dev/?x=1');
+  const g = await run('/google86d60813283da0a7.html');
+  assert.equal(g.status, 200);
+  assert.match(g.headers.get('content-type'), /text\/html/);
+  assert.equal(await g.text(), 'google-site-verification: google86d60813283da0a7.html');
+  assert.equal((await run('/dashboard')).status, 200);
+  assert.equal(await (await run('/dashboard')).text(), 'asset /dashboard');
+});
+
+await step('home price cards: lowest SMS rate and the cheapest bundle per network', async () => {
+  const html = pjRenderSummary(
+    { services: [{ service: 'sms', active: true, packages: [{ name: 'Starter', priceGhs: 20, units: 500, active: true }, { name: 'Pro', priceGhs: 100, units: 3000, active: true }], effectiveTiers: [{ minAmountGhs: 1, rateGhs: 0.06 }] }] },
+    { bundles: [{ network: 'MTN', size: '1GB', sellPriceGhs: 4.8 }, { network: 'MTN', size: '2GB', sellPriceGhs: 9.5 }, { network: 'Telecel', size: '10GB', sellPriceGhs: 47 }] },
+  );
+  assert.match(html, /Bulk SMS<\/h3><p class="price">GH₵0\.0333/);
+  assert.match(html, /Packages from GH₵20\.00 \(500 units\)/);
+  assert.match(html, /MTN data<\/h3><p class="price">GH₵4\.80<\/p><p class="rate">from, for 1GB/);
+  assert.match(html, /Telecel data/);
+  assert.doesNotMatch(pjRenderSummary(null, { bundles: [] }), /<div class="cards">/);
 });
 
 console.log(`\nPages worker: ${passed} passed, 0 failed.`);

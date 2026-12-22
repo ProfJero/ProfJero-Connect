@@ -5,4 +5,5 @@ export function pjRate(n: number): string;
 export function pjUnits(n: number): string;
 export function pjRenderSms(pricing: unknown): string;
 export function pjRenderData(catalog: unknown): string;
+export function pjRenderSummary(sms: unknown, catalog: unknown): string;
 export const PRICING_RENDER_FUNCTIONS: Array<(...args: never[]) => unknown>;

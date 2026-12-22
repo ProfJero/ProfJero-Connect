@@ -120,5 +120,40 @@ export function pjRenderData(catalog) {
   return html;
 }
 
+/**
+ * Home page "Prices from" cards. `sms` = GET /v1/pricing body,
+ * `catalog` = GET /public/data/bundles body (either may be null).
+ */
+export function pjRenderSummary(sms, catalog) {
+  var cards = '';
+  var svc = sms && sms.services && sms.services.filter(function (s) { return s.service === 'sms'; })[0];
+  if (svc && svc.active !== false) {
+    var rates = [];
+    (svc.packages || []).forEach(function (p) { if (p.active !== false && p.units > 0) rates.push(p.effectiveRate || p.priceGhs / p.units); });
+    (svc.effectiveTiers || []).forEach(function (t) { if (t.rateGhs > 0) rates.push(t.rateGhs); });
+    var pkgs = (svc.packages || []).filter(function (p) { return p.active !== false; });
+    var cheapest = pkgs.reduce(function (m, p) { return !m || p.priceGhs < m.priceGhs ? p : m; }, null);
+    if (rates.length) {
+      cards += '<div class="card"><h3>Bulk SMS</h3><p class="price">' + pjRate(Math.min.apply(null, rates)) + '</p><p class="rate">lowest rate per SMS unit</p>' +
+        (cheapest ? '<p class="desc">Packages from ' + pjMoney(cheapest.priceGhs) + ' (' + pjUnits(cheapest.units) + ' units). Units never expire.</p>' : '') + '</div>';
+    }
+  }
+  var bundles = (catalog && catalog.bundles) || [];
+  if (bundles.length) {
+    var nets = {};
+    bundles.forEach(function (b) {
+      var n = b.networkKey || b.network;
+      if (!nets[n] || b.sellPriceGhs < nets[n].sellPriceGhs) nets[n] = b;
+    });
+    var order = ['MTN', 'Telecel', 'AirtelTigo'];
+    Object.keys(nets).sort(function (a, b) { var ia = order.indexOf(a), ib = order.indexOf(b); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); }).forEach(function (n) {
+      var b = nets[n];
+      cards += '<div class="card"><h3>' + pjEsc(n) + ' data</h3><p class="price">' + pjMoney(b.sellPriceGhs) + '</p><p class="rate">from, for ' + pjEsc(b.size) + '</p><p class="desc"><a href="/data">Buy ' + pjEsc(n) + ' data</a></p></div>';
+    });
+  }
+  if (!cards) return '<p class="note">See current prices on the <a href="/pricing">pricing page</a>.</p>';
+  return '<div class="cards">' + cards + '</div>';
+}
+
 /** Functions inlined into the page for the browser fallback. */
-export const PRICING_RENDER_FUNCTIONS = [pjEsc, pjMoney, pjRate, pjUnits, pjRenderSms, pjRenderData];
+export const PRICING_RENDER_FUNCTIONS = [pjEsc, pjMoney, pjRate, pjUnits, pjRenderSms, pjRenderData, pjRenderSummary];

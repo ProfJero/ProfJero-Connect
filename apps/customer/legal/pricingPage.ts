@@ -22,7 +22,7 @@ const FAQ: Array<{ q: string; a: string }> = [
   { q: 'Is there an API?', a: 'Yes. Send SMS, check balances and top up from your own system with the same units and prices. See the <a href="/developers">developer documentation</a>.' },
 ];
 
-const CSS = `
+export const PRICING_CSS = `
 .hero{margin:0 0 8px}
 .hero p{color:var(--muted);margin:6px 0 0;max-width:62ch}
 .ctas{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0 4px}
@@ -65,17 +65,18 @@ details p{margin:8px 0 0;color:var(--muted)}
 `;
 
 /** Browser fallback: only runs if the server could not fill a slot. */
-function fallbackScript(apiUrl: string): string {
+export function fallbackScript(apiUrl: string): string {
   if (!apiUrl) return '';
   const base = apiUrl.replace(/\/+$/, '');
   const fns = PRICING_RENDER_FUNCTIONS.map((f) => f.toString().replace(/^export\s+/, '')).join('\n');
   return `(function(){
 ${fns}
-var slots={sms:['${base}/v1/pricing',pjRenderSms],data:['${base}/public/data/bundles',pjRenderData]};
+var get=function(u){return fetch(u).then(function(r){return r.ok?r.json():Promise.reject(r.status)})};
+var slots={sms:[['${base}/v1/pricing'],pjRenderSms],data:[['${base}/public/data/bundles'],pjRenderData],summary:[['${base}/v1/pricing','${base}/public/data/bundles'],pjRenderSummary]};
 Object.keys(slots).forEach(function(k){
   var el=document.querySelector('[data-live="'+k+'"][data-pending]'); if(!el) return;
-  fetch(slots[k][0]).then(function(r){return r.ok?r.json():Promise.reject(r.status)}).then(function(d){el.innerHTML=slots[k][1](d);el.removeAttribute('data-pending');})
-  .catch(function(){el.innerHTML='<p class="note">Live prices could not be loaded just now. Please refresh, or see them in the app.</p>';});
+  Promise.all(slots[k][0].map(get)).then(function(d){el.innerHTML=slots[k][1].apply(null,d);el.removeAttribute('data-pending');})
+  .catch(function(){el.innerHTML='<p class="note">Live prices could not be loaded just now. Please refresh, or see the <a href="/pricing">pricing page</a>.</p>';});
 });
 })();`;
 }
@@ -138,7 +139,7 @@ export function renderPricingPage(opts: { apiUrl: string; siteUrl: string }): st
       { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: FAQ.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: strip(f.a) } })) },
     ],
     main,
-    extraCss: CSS,
+    extraCss: PRICING_CSS,
     extraScript: fallbackScript(opts.apiUrl),
   });
 }

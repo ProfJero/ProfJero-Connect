@@ -1,4 +1,4 @@
-import { test, expect, customerSignup, adminApi, adminLogin, API, ADMIN_URL, CUSTOMER_URL } from './fixtures';
+import { test, expect, customerSignup, adminApi, adminLogin, API, ADMIN_URL, CUSTOMER_URL, axeViolations } from './fixtures';
 
 const PAGES = [
   '/dashboard', '/messaging', '/messaging/sms', '/messaging/history', '/messaging/sender-ids', '/messaging/sender-ids/request',
@@ -508,6 +508,44 @@ test.describe('customer app', () => {
       await page.goto(`${CUSTOMER_URL}${path}`);
       await expect(page.locator('a[href="/pricing"]').first(), path).toBeVisible();
     }
+  });
+
+  test('home page: readable without JavaScript, live prices, structured data, accessible, phone-sized, and signed-in visitors go to the app', async ({ browser, page }) => {
+    const noJs = await browser.newContext({ javaScriptEnabled: false });
+    const raw = await noJs.newPage();
+    await raw.goto(`${CUSTOMER_URL}/`);
+    await expect(raw.getByRole('heading', { level: 1 })).toHaveText('Bulk SMS, data bundles and an SMS API for Ghana');
+    for (const name of ['Bulk SMS', 'Personalised SMS', 'Data bundles', 'SMS API']) {
+      await expect(raw.getByRole('heading', { level: 3, name, exact: true })).toBeVisible();
+    }
+    await expect(raw.getByText('Data delivered or refunded')).toBeVisible();
+    await expect(raw.getByRole('link', { name: 'Create a free account' })).toHaveAttribute('href', '/signup');
+    await expect(raw.getByRole('link', { name: /^Buy data, no account needed/ })).toHaveAttribute('href', '/data');
+    const ld = await raw.locator('script[type="application/ld+json"]').allTextContents();
+    expect(ld.some((j) => JSON.parse(j)['@type'] === 'LocalBusiness')).toBe(true);
+    expect(await raw.locator('link[rel="canonical"]').getAttribute('href')).toMatch(/\/$/);
+    expect(await raw.locator('meta[property="og:image"]').getAttribute('content')).toMatch(/og-image\.jpg$/);
+    await noJs.close();
+
+    // With JavaScript, the price cards fill in (the dev server has no worker: browser fallback).
+    await page.goto(`${CUSTOMER_URL}/`);
+    const summary = page.locator('[data-live="summary"]');
+    await expect(summary.getByRole('heading', { name: 'Bulk SMS' })).toBeVisible();
+    await expect(summary).toContainText('per SMS unit');
+    expect(await page.content()).not.toMatch(/service charge|2%/i);
+    expect(await axeViolations(page, 'home')).toEqual([]);
+    const og = await page.request.get(`${CUSTOMER_URL}/og-image.jpg`);
+    expect(og.ok()).toBe(true);
+
+    await page.setViewportSize({ width: 360, height: 760 });
+    await page.goto(`${CUSTOMER_URL}/`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+
+    // Signed-in visitors (flag set by the app on sign-in) go straight to the dashboard.
+    await page.evaluate(() => localStorage.setItem('pj_signed_in', '1'));
+    await page.goto(`${CUSTOMER_URL}/`);
+    await expect(page).toHaveURL(/\/(dashboard|login)/);
+    await page.evaluate(() => localStorage.removeItem('pj_signed_in'));
   });
 
   test('terms and privacy are readable without JavaScript and show the registration number once set', async ({ browser, page }) => {

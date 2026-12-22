@@ -353,11 +353,29 @@ export interface PublicPageOptions {
   extraCss?: string;
   /** Trusted inline script (without <script> tags). */
   extraScript?: string;
+  /** Full <title> override (the home page doesn't use "X · ProfJero Connect"). */
+  fullTitle?: string;
 }
+
+/** Home › Page, for every public page except the home page. */
+export function breadcrumbLd(siteUrl: string, path: string, name: string) {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: `${siteUrl}/` },
+      { '@type': 'ListItem', position: 2, name, item: `${siteUrl}${path}` },
+    ],
+  };
+}
+
+const escAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 export function renderPublicPage(o: PublicPageOptions): string {
   const url = `${o.siteUrl}${o.path}`;
-  const fullTitle = `${o.title} · ProfJero Connect`;
+  const fullTitle = escAttr(o.fullTitle ?? `${o.title} · ProfJero Connect`);
+  const description = escAttr(o.description);
+  const jsonLd = o.path === '/' ? o.jsonLd : [...o.jsonLd, breadcrumbLd(o.siteUrl, o.path, o.title)];
   const nav = [
     ['/pricing', 'Pricing'],
     ['/data', 'Buy data'],
@@ -379,20 +397,28 @@ export function renderPublicPage(o: PublicPageOptions): string {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${fullTitle}</title>
-<meta name="description" content="${o.description}" />
+<meta name="description" content="${description}" />
 <link rel="canonical" href="${url}" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="ProfJero Connect" />
+<meta property="og:locale" content="en_GH" />
 <meta property="og:title" content="${fullTitle}" />
-<meta property="og:description" content="${o.description}" />
+<meta property="og:description" content="${description}" />
 <meta property="og:url" content="${url}" />
 <meta property="og:image" content="${o.siteUrl}/og-image.jpg" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="ProfJero Connect: bulk SMS, data bundles and an SMS API for Ghana" />
 <meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="${fullTitle}" />
+<meta name="twitter:description" content="${description}" />
+<meta name="twitter:image" content="${o.siteUrl}/og-image.jpg" />
 <meta name="theme-color" content="#1764e0" />
 <link rel="icon" href="/favicon.ico" sizes="any" />
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-${o.jsonLd.map((j) => `<script type="application/ld+json">${JSON.stringify(j).replace(/</g, '\\u003c')}</script>`).join('\n')}
+<link rel="manifest" href="/site.webmanifest" />
+${jsonLd.map((j) => `<script type="application/ld+json">${JSON.stringify(j).replace(/</g, '\\u003c')}</script>`).join('\n')}
 <style>${CSS}${o.extraCss ?? ''}</style>
 </head>
 <body>

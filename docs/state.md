@@ -1481,3 +1481,12 @@ legacy (no longer used for checkout).
 - `payments.dataSalesPaused` + message: admin switch (Data Orders page or Settings → Payments).
 - Every provider request is logged in `providerCalls`; Data Orders → "Provider activity (last 24 h)".
 - Customer status polls ask the provider at most once per order every 2 minutes.
+
+## Task 9: home page and SEO (22 Dec 2026)
+- `/` is the public home page (`legal/homePage.ts` → `home.html`, served at `/` by `pages-worker/_worker.js`; `/home` 301s to `/`). Live "Prices from" cards filled on the server (`pjRenderSummary`), browser fallback as on /pricing. Signed-in visitors go to /dashboard via the `pj_signed_in` localStorage flag set in `src/lib/auth.tsx` (no account data).
+- `/data`, `/developers`, `/login`, `/signup`: build writes `data.html` etc. from the built index.html (`legal/appShells.ts`) with their own title/description/canonical/share tags, `robots: index, follow`, breadcrumb JSON-LD and a readable summary inside #root (React replaces it). `/data`'s bundle table is filled by the worker.
+- The app shell (index.html, used for all signed-in routes) now has `<meta name="robots" content="noindex">`.
+- Every public page: canonical, OG (with image size) and Twitter tags; BreadcrumbList on all but home; LocalBusiness + WebSite on home; FAQPage on pricing.
+- `robots.txt` allows public pages and disallows signed-in routes; `sitemap.xml` lists the public pages.
+- Google verification file `google86d60813283da0a7.html` is in `public/` and served byte-for-byte by the worker (Pages would otherwise 308 *.html to the bare path).
+- Admin site: `X-Robots-Tag: noindex, nofollow` on every response (plus the existing meta tag and `Disallow: /`).
