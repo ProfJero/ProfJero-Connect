@@ -4,8 +4,8 @@
  * It never caches the app, prices or API answers, so updates and balances
  * are always live.
  */
-const OFFLINE = '/offline.html';
-const CACHE = 'pj-offline-v1';
+const OFFLINE = '/offline'; // Pages serves offline.html here (no redirect)
+const CACHE = 'pj-offline-v2';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll([OFFLINE, '/icon-192.png'])).then(() => self.skipWaiting()));
