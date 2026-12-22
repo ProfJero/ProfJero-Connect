@@ -594,6 +594,23 @@ await step('in production a sandbox key never answers the check; the endpoint is
   assert.equal((await call('POST', '/public/data/check-number', { body: { recipientNumber: '0241230009' } })).status, 400);
 });
 
+await step('admin "Check an MTN number": fresh answer, reason when it can\'t run; customers are refused', async () => {
+  cloud.ordermart.approvals.set('0241239001', 'approved');
+  await call('POST', '/public/data/check-number', { body: { recipientNumber: '0241239001', bundleId: 'mtn_1gb' }, headers: { 'CF-Connecting-IP': '10.9.9.9' } });
+  cloud.ordermart.approvals.set('0241239001', 'not_approved');
+  const before = prechecks();
+  const r = await call('POST', '/admin/providers/data/routing/check-number', { token: root, body: { phone: '0241239001' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual([r.body.status, r.body.unavailableReason], ['not_approved', null]);
+  assert.equal(prechecks(), before + 1, 'admin check skips the cache');
+  await routing({ mtnPrecheck: false });
+  const off = await call('POST', '/admin/providers/data/routing/check-number', { token: root, body: { phone: '0241239001' } });
+  assert.equal(off.body.status, 'not_checked');
+  assert.match(off.body.unavailableReason, /switched off/);
+  await routing({ mtnPrecheck: true });
+  assert.equal((await call('POST', '/admin/providers/data/routing/check-number', { token: nextBuyer(), body: { phone: '0241239001' } })).status, 403);
+});
+
 // =====================================================================
 section('Admin');
 // =====================================================================

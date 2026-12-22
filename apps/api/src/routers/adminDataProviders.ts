@@ -22,6 +22,7 @@ import {
   syncProviderPrices,
 } from '../services/dataRouting';
 import { resetAlertsCache } from '../services/alerts';
+import { adminNumberCheck } from '../services/numberCheck';
 import type { AuthVariables, Env } from '../types/env';
 
 /**
@@ -174,6 +175,18 @@ adminDataProvidersRouter.put('/mapping', OPERATORS, async (c) => {
   await setMappingOverride(c.env, bundleId, provider, code, actorOf(c));
   clearRoutingMemo();
   return c.json({ ok: true });
+});
+
+/**
+ * POST /check-number { phone } — support tool: can this MTN number receive
+ * data? Asks OrderMart's number check (free, nothing ordered); bypasses
+ * the cache so the answer is current. Also says why a check can't run.
+ */
+adminDataProvidersRouter.post('/check-number', requireRole('super_admin', 'admin', 'support'), async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { phone?: unknown } | null;
+  const phone = typeof body?.phone === 'string' ? body.phone.slice(0, 20) : '';
+  if (!phone) throw new HTTPException(400, { message: 'Enter a phone number.' });
+  return c.json(await adminNumberCheck(c.env, phone));
 });
 
 adminDataProvidersRouter.get('/refunds-due', requireRole('super_admin', 'admin', 'finance', 'support', 'viewer'), async (c) => {

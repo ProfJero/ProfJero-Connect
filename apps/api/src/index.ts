@@ -62,6 +62,7 @@ app.route('/v1', v1Router);
 app.route('/admin', adminRouter);
 app.route('/customer', customerRouter);
 app.route('/webhooks', webhooksRouter);
+
 app.route('/monitor', monitorPublicRouter);
 app.route('/public', publicDataRouter);
 app.route('/', healthRouter);

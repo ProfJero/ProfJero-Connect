@@ -47,12 +47,17 @@ function isMtn(network: string | null | undefined): boolean {
   return canonicalNetwork(network ?? '') === 'MTN';
 }
 
-/** Can the check run right now? A sandbox key answers nothing real, so not in production. */
-async function checkAvailable(env: Env): Promise<boolean> {
+/** Why the check can't run right now (null: it can). A sandbox key answers nothing real, so not in production. */
+async function unavailableReason(env: Env): Promise<string | null> {
   const { dataRouting } = await getSettings(env);
-  if (!dataRouting.mtnPrecheck || !ordermart.configured(env)) return false;
-  if (ordermart.testMode(env) && env.ENVIRONMENT === 'production') return false;
-  return !(await getProviderGuardState(env, 'ordermart')).open;
+  if (!dataRouting.mtnPrecheck) return 'The MTN number check is switched off (Data providers → settings).';
+  if (!ordermart.configured(env)) return 'ORDERMART_API_KEY is not set on the API.';
+  if (ordermart.testMode(env) && env.ENVIRONMENT === 'production') return 'OrderMart has a test key: test keys check nothing real.';
+  if ((await getProviderGuardState(env, 'ordermart')).open) return 'Requests to OrderMart are paused (Data providers → Resume).';
+  return null;
+}
+async function checkAvailable(env: Env): Promise<boolean> {
+  return (await unavailableReason(env)) === null;
 }
 
 function shape(status: NumberCheckStatus, policy: NumberCheck['policy'], checkedAt: string | null): NumberCheck {
@@ -76,7 +81,7 @@ function shape(status: NumberCheckStatus, policy: NumberCheck['policy'], checked
  * "not approved" (used at payment time, so a number approved minutes ago
  * isn't turned away).
  */
-export async function checkNumberForNetwork(env: Env, rawPhone: string, network: string | null, opts: { trigger?: string } = {}): Promise<NumberCheck> {
+export async function checkNumberForNetwork(env: Env, rawPhone: string, network: string | null, opts: { trigger?: string; fresh?: boolean } = {}): Promise<NumberCheck> {
   const { dataRouting } = await getSettings(env);
   const policy = dataRouting.mtnNotApprovedPolicy;
   const phone = normalizePhone(rawPhone);
@@ -85,7 +90,7 @@ export async function checkNumberForNetwork(env: Env, rawPhone: string, network:
 
   const cached = await firestoreGetDoc(env, 'numberPrechecks', phone).catch(() => null);
   const c = cached?.data as { status?: string; checkedAt?: string } | undefined;
-  if (c?.status && c.checkedAt && TTL_MS[c.status] && Date.now() - Date.parse(c.checkedAt) < TTL_MS[c.status]) {
+  if (!opts.fresh && c?.status && c.checkedAt && TTL_MS[c.status] && Date.now() - Date.parse(c.checkedAt) < TTL_MS[c.status]) {
     return shape(c.status as NumberCheckStatus, policy, c.checkedAt);
   }
   if (!(await checkAvailable(env))) return shape('not_checked', policy, null);
@@ -125,4 +130,11 @@ export async function requireNumberCanReceive(env: Env, phone: string, network: 
     if (!acceptDeliveryRisk) throw new DomainError(NOT_APPROVED_WARNING_MESSAGE, 409, 'number_not_approved_confirm');
   }
   return { status: r.status, checkedAt: r.checkedAt, acceptedRisk: r.status === 'not_approved' };
+}
+
+/** Admin support tool: a fresh check, with the reason when it can't run. */
+export async function adminNumberCheck(env: Env, phone: string): Promise<NumberCheck & { unavailableReason: string | null }> {
+  const reason = await unavailableReason(env);
+  const r = await checkNumberForNetwork(env, phone, 'MTN', { trigger: 'admin-check', fresh: true });
+  return { ...r, unavailableReason: r.status === 'not_checked' ? reason ?? 'OrderMart did not answer the check. Try again shortly.' : null };
 }
