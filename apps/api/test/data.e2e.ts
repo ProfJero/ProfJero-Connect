@@ -25,6 +25,25 @@ await call('PUT', '/admin/settings/security', {
 });
 h.reset();
 
+/** Merge into Settings → Payments (the PUT replaces the whole section). */
+async function setPayments(patch: Record<string, unknown>) {
+  const cur = await call('GET', '/admin/settings', { token: root });
+  const r = await call('PUT', '/admin/settings/payments', { token: root, body: { ...cur.body.settings.payments, ...patch } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+}
+/** Fresh provider guard: circuit closed, no failures, a full request budget. */
+function resetGuard() {
+  cloud.put('systemStatus/dataProvider', { open: false, consecutiveFailures: 0, minute: '', minuteCount: 0 });
+}
+/** Pretend the order's last provider request was `minutes` ago (and its backoff is over). */
+function age(orderId: string, minutes = 16) {
+  const past = new Date(Date.now() - minutes * 60_000).toISOString();
+  cloud.put(`dataOrders/${orderId}`, { ...cloud.get(`dataOrders/${orderId}`)!, lastAttemptAt: past, nextRetryAt: past, providerCheckedAt: past, updatedAt: past });
+}
+// The older suites below run many orders in one minute: give them room.
+// The protections themselves are tested in "Protecting the provider account".
+await setPayments({ dataProviderMaxPerMinute: 120, dataCircuitThreshold: 20 });
+
 let seq = 0;
 const ikey = () => `data-${Date.now()}-${++seq}-xxxx`;
 /** Gateway webhook; by default for exactly what the checkout was initialised with. */
@@ -37,6 +56,7 @@ const esi = await h.signUp('esi', 'esi@example.com', 'Esi Ventures');
 const kojo = await h.signUp('kojo', 'kojo@example.com', 'Kojo Stores');
 
 async function buy(token: string, bundleId = 'mtn_1gb', recipientNumber = '0241234567') {
+  cloud.put('systemStatus/dataProvider', { ...(cloud.get('systemStatus/dataProvider') ?? {}), minute: '', minuteCount: 0 });
   const r = await call('POST', '/customer/data/orders', { token, headers: { 'Idempotency-Key': ikey() }, body: { bundleId, recipientNumber } });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   return r.body as { order: { id: string; amountGhs: number }; checkoutUrl: string };
@@ -225,7 +245,7 @@ await step('a failed charge marks the order unpaid with a clear message', async 
 section('Failures and refunds');
 // =====================================================================
 
-await step('provider refuses the order → ON HOLD, not refunded; operator alerted; buyer told it is delayed', async () => {
+await step('provider wallet too low ("insufficient balance") → ON HOLD, not refunded; operator alerted; buyer told it is delayed', async () => {
   // Admin alert emails go to this address.
   const n = await call('GET', '/admin/settings', { token: root });
   await call('PUT', '/admin/settings/notifications', { token: root, body: { ...n.body.settings.notifications, adminAlertEmails: ['ops@profjero.example'] } });
@@ -241,7 +261,7 @@ await step('provider refuses the order → ON HOLD, not refunded; operator alert
   assert.ok(!/insufficient|wallet balance|elitedata/i.test(JSON.stringify(got.body)), 'provider wording stays internal');
   assert.equal(cloud.refunds.length, refundsBefore, 'no instant refund');
   const stored = cloud.get(`dataOrders/${order.id}`)!;
-  assert.equal(stored.holdReason, 'provider_refused');
+  assert.equal(stored.holdReason, 'provider_balance');
   const paidAt = new Date(String(stored.paymentConfirmedAt)).getTime();
   assert.equal(new Date(String(stored.holdUntil)).getTime(), paidAt + 24 * 3600_000, 'refund deadline = payment + 24 h');
   // Operator emailed with the details; the bell shows it; the buyer is told.
@@ -262,8 +282,13 @@ await step('provider refuses the order → ON HOLD, not refunded; operator alert
 });
 
 await step('retry after the provider is fixed: delivered on a new attempt, bought exactly once more', async () => {
-  const held = cloud.list('dataOrders').find((d) => d.data.orderStatus === 'on_hold' && d.data.holdReason === 'provider_refused')!;
+  const held = cloud.list('dataOrders').find((d) => d.data.orderStatus === 'on_hold' && d.data.holdReason === 'provider_balance')!;
   cloud.dataProvider.mode = 'delivered';
+  // Never twice within 15 minutes of the last request.
+  const tooSoon = await call('POST', `/admin/providers/data/orders/${held.id}/retry`, { token: root, body: {} });
+  assert.equal(tooSoon.status, 409);
+  assert.match(tooSoon.body.error.message, /less than 15 minutes/);
+  age(held.id);
   const before = cloud.dataProvider.purchases.length;
   const r = await call('POST', `/admin/providers/data/orders/${held.id}/retry`, { token: root, body: {} });
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -311,6 +336,7 @@ await step('admins see orders needing review in the bell and can retry, mark del
   assert.ok(first.providerError);
 
   cloud.dataProvider.mode = 'delivered';
+  age(first.id);
   const retried = await call('POST', `/admin/providers/data/orders/${first.id}/retry`, { token: root, body: {} });
   assert.equal(retried.body.order.orderStatus, 'delivered', JSON.stringify(retried.body));
   const marked = await call('POST', `/admin/providers/data/orders/${second.id}/mark-delivered`, { token: root, body: {} });
@@ -385,12 +411,12 @@ await step('provider webhook: forged or unconfirmed failures never trigger a ref
   assert.equal(w.status, 200);
   assert.equal(cloud.refunds.length, refundsBefore, 'not refunded on the webhook alone');
   assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'processing');
-  // When the provider confirms the failure, the order goes on hold (no refund yet).
+  // When the provider's API confirms the rejection, it is final: refunded at once.
   cloud.dataProvider.orders.get(pid)!.status = 'REJECTED';
+  age(order.id);
   await providerWebhook({ orderId: Number(pid), status: 'REJECTED' });
-  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'on_hold');
-  assert.equal(cloud.get(`dataOrders/${order.id}`)!.holdReason, 'delivery_failed');
-  assert.equal(cloud.refunds.length, refundsBefore);
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'refunded');
+  assert.deepEqual(cloud.refunds.slice(refundsBefore), [order.id]);
   const unknown = await providerWebhook({ orderId: 1, status: 'DELIVERED' });
   assert.equal(unknown.status, 200);
   assert.equal(unknown.body.matched, false);
@@ -407,6 +433,7 @@ await step('a lost reply is found on the provider by our reference and cleared a
   const purchases = cloud.dataProvider.purchases.length;
   // Retry from admin must not buy again: the provider already has it.
   cloud.dataProvider.mode = 'live';
+  age(order.id);
   const retry = await call('POST', `/admin/providers/data/orders/${order.id}/retry`, { token: root, body: {} });
   assert.equal(retry.status, 409, JSON.stringify(retry.body));
   assert.equal(cloud.dataProvider.purchases.length, purchases, 'not bought twice');
@@ -428,31 +455,39 @@ await step('provider wallet empty (402) → on hold; auto-retried once the balan
   assert.equal(cloud.get(`dataOrders/${order.id}`)!.holdReason, 'provider_balance');
   const list = await call('GET', '/admin/providers/data/orders?status=on_hold', { token: root });
   const row = list.body.orders.find((x: { id: string }) => x.id === order.id);
-  assert.match(row.issue, /Provider wallet too low\. Auto-refund in \d+h \d+m/);
+  assert.match(row.issue, /Provider wallet too low\. Next try \d\d:\d\d\. Auto-refund in \d+h \d+m/);
   // Provider topped up (the fake balance is GH₵500): the job retries it.
   cloud.dataProvider.mode = 'live';
   const { processHeldOrders } = await import('../src/services/dataOrders');
+  // Backoff: not before 15 minutes.
+  assert.equal((await processHeldOrders(h.env)).retried, 0);
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'on_hold');
+  age(order.id);
   const r = await processHeldOrders(h.env);
   assert.ok(r.retried >= 1, JSON.stringify(r));
   assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'processing', 'with the provider again');
   cloud.dataProvider.mode = 'processing';
 });
 
-await step('a failed delivery is retried only after the provider confirms the last attempt failed', async () => {
+await step('a rejection confirmed by the provider is final: refunded, never sent again, the number blocked for 24 h', async () => {
   cloud.dataProvider.mode = 'live';
   const { order } = await buy(efua, 'mtn_1gb', '0241117777');
   await paidWebhook(order.id);
   const pid = String(cloud.get(`dataOrders/${order.id}`)!.providerOrderId);
-  // The webhook says rejected; the provider's API agrees → on hold.
   cloud.dataProvider.orders.get(pid)!.status = 'REJECTED';
-  await providerWebhook({ orderId: Number(pid), status: 'REJECTED' });
-  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'on_hold');
-  // ...but by retry time the provider actually delivered it: no second purchase.
-  cloud.dataProvider.orders.get(pid)!.status = 'DELIVERED';
+  age(order.id);
+  await reconcileDataOrders(h.env);
+  const o = cloud.get(`dataOrders/${order.id}`)!;
+  assert.equal(o.orderStatus, 'refunded');
+  assert.ok(o.rejectedAt);
   const before = cloud.dataProvider.purchases.length;
+  age(order.id, 120);
   const r = await call('POST', `/admin/providers/data/orders/${order.id}/retry`, { token: root, body: {} });
-  assert.equal(r.body.order.orderStatus, 'delivered');
-  assert.equal(cloud.dataProvider.purchases.length, before, 'not bought twice');
+  assert.equal(r.status, 409);
+  assert.equal(cloud.dataProvider.purchases.length, before, 'never re-sent');
+  const again = await call('POST', '/customer/data/orders', { token: yaw, headers: { 'Idempotency-Key': ikey() }, body: { bundleId: 'mtn_1gb', recipientNumber: '0241117777' } });
+  assert.equal(again.status, 409, 'no new checkout to a number rejected in the last 24 h');
+  assert.match(again.body.error.message, /rejected this number in the last 24 hours/);
   cloud.dataProvider.mode = 'processing';
 });
 
@@ -462,7 +497,7 @@ await step('held orders are refunded automatically when the hold time runs out (
   await paidWebhook(order.id);
   assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'on_hold');
   const { processHeldOrders } = await import('../src/services/dataOrders');
-  // Not yet due: nothing happens (provider_refused isn't auto-retried).
+  // Not yet due: nothing happens (the retry backoff hasn't passed).
   const refundsBefore = cloud.refunds.length;
   await processHeldOrders(h.env);
   assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'on_hold');
@@ -486,6 +521,7 @@ await step('bulk retry / refund on the held queue; a refund and a retry racing n
   const b = await buy(efua, 'mtn_1gb', '0241119902');
   const c2 = await buy(efua, 'mtn_1gb', '0241119903');
   for (const x of [a, b, c2]) await paidWebhook(x.order.id);
+  for (const x of [a, b, c2]) age(x.order.id);
   cloud.dataProvider.mode = 'delivered';
   const bulkRetry = await call('POST', '/admin/providers/data/orders/bulk', { token: root, body: { action: 'retry', ids: [a.order.id] } });
   assert.equal(bulkRetry.body.done, 1, JSON.stringify(bulkRetry.body));
@@ -566,6 +602,11 @@ await step('a guest can see bundles and buy without signing in; email is optiona
   await paidWebhook(b.body.order.id);
   const pid = String(cloud.get(`dataOrders/${b.body.order.id}`)!.providerOrderId);
   cloud.dataProvider.orders.get(pid)!.status = 'DELIVERED';
+  // An open order page polls often: the provider is asked at most every 2 minutes per order.
+  const asked = cloud.dataProvider.requests.length;
+  for (let i = 0; i < 4; i++) await call('POST', `/public/data/orders/${b.body.order.id}/refresh`, {});
+  assert.equal(cloud.dataProvider.requests.length, asked, 'no provider request within 2 minutes of the last check');
+  age(b.body.order.id, 3);
   const r = await call('POST', `/public/data/orders/${b.body.order.id}/refresh`, {});
   assert.equal(r.body.order.orderStatus, 'delivered');
   assert.ok(cloud.emails.some((e) => (Array.isArray(e.to) ? e.to : [e.to]).includes('kwame@example.com') && /delivered/i.test(e.subject)));
@@ -675,6 +716,270 @@ await step('the data bundle report counts every delivered order with its real pr
   assert.ok(Math.abs(r.body.data.profitGhs - (expected - lost)) <= 0.02, `${r.body.data.profitGhs} vs ${expected - lost}`);
   assert.ok(r.body.data.refundLossGhs > 0);
   assert.ok(r.body.data.byNetwork.some((n: { network: string }) => n.network === 'MTN'));
+});
+
+// =====================================================================
+section('Protecting the provider account');
+// =====================================================================
+
+const { processHeldOrders: runHeld } = await import('../src/services/dataOrders');
+const kofi = await h.signUp('kofi', 'kofi@example.com', 'Kofi Traders');
+const abena = await h.signUp('abena', 'abena@example.com', 'Abena Shop');
+const buyers = [kofi, abena, esi, kojo, ama, yaw];
+let buyerTurn = 0;
+/** Each account may start 10 checkouts a minute: this section runs many in one minute. */
+function clearCheckoutLimits() {
+  for (const d of cloud.list('rateLimits')) if (String(d.data.key).startsWith('dataorder:')) cloud.put(`rateLimits/${d.id}`, { ...d.data, count: 0 });
+}
+/** Buy + pay; spreads orders over accounts. */
+async function paidOrder(number: string) {
+  clearCheckoutLimits();
+  const { order } = await buy(buyers[buyerTurn++ % buyers.length], 'mtn_1gb', number);
+  await paidWebhook(order.id);
+  return order.id;
+}
+const purchasesTo = (number: string) => cloud.dataProvider.purchases.filter((p) => p.recipientNumber === number).length;
+await setPayments({ dataProviderMaxPerMinute: 20, dataCircuitThreshold: 3, dataMaxRetries: 3, dataAutoRetryOnBalance: true });
+
+await step('a rejected number is final: refunded at once with the reason, sent exactly once, never retried', async () => {
+  resetGuard();
+  cloud.dataProvider.mode = 'rejectNumber';
+  const refundsBefore = cloud.refunds.length;
+  const id = await paidOrder('0551000001');
+  const o = cloud.get(`dataOrders/${id}`)!;
+  assert.equal(o.orderStatus, 'refunded');
+  assert.deepEqual(cloud.refunds.slice(refundsBefore), [id]);
+  assert.equal(purchasesTo('0551000001'), 0, 'refused requests are not recorded as purchases by the fake');
+  const sent = cloud.list('providerCalls').filter((c) => c.data.orderId === id && c.data.kind === 'purchase');
+  assert.equal(sent.length, 1, 'one purchase request');
+  assert.equal(sent[0].data.outcome, 'rejected');
+  // Customer sees a plain reason; admin sees the provider's words.
+  const got = await call('GET', `/customer/data/orders/${id}`, { token: kofi });
+  assert.match(got.body.order.message, /not valid/);
+  assert.match(got.body.order.message, /refunded in full/);
+  const admin = await call('GET', '/admin/providers/data/orders?status=refunded', { token: root });
+  assert.match(admin.body.orders.find((x: { id: string }) => x.id === id).providerError, /Invalid recipient number/);
+  // Never again: not manually, not by the cron.
+  age(id, 120);
+  cloud.dataProvider.mode = 'delivered';
+  assert.equal((await call('POST', `/admin/providers/data/orders/${id}/retry`, { token: root, body: {} })).status, 409);
+  await runHeld(h.env);
+  assert.equal(cloud.list('providerCalls').filter((c) => c.data.orderId === id && c.data.kind === 'purchase').length, 1);
+  // "Not eligible" gets its own wording.
+  cloud.dataProvider.mode = 'notEligible';
+  const id2 = await paidOrder('0551000002');
+  const got2 = await call('GET', `/public/data/orders/${id2}`, {});
+  assert.equal(got2.body.order.orderStatus, 'refunded');
+  assert.match(got2.body.order.message, /not eligible/);
+});
+
+await step('a number rejected in the last 24 h gets no new order (customer, guest) and no request', async () => {
+  resetGuard();
+  const r = await call('POST', '/customer/data/orders', { token: abena, headers: { 'Idempotency-Key': ikey() }, body: { bundleId: 'mtn_1gb', recipientNumber: '0551000001' } });
+  assert.equal(r.status, 409);
+  const g = await guestBuy({ bundleId: 'mtn_1gb', recipientNumber: '055 100 0001' }, ikey(), '10.9.7.1');
+  assert.equal(g.status, 409);
+  // An order paid before the rejection is refunded without asking the provider.
+  cloud.dataProvider.mode = 'noFunds';
+  const held = await paidOrder('0551000003');
+  assert.equal(cloud.get(`dataOrders/${held}`)!.orderStatus, 'on_hold');
+  cloud.put('dataRejectedNumbers/233551000003', { number: '233551000003', reason: 'Invalid recipient number', rejectedAt: new Date().toISOString(), orderId: 'x' });
+  age(held);
+  cloud.dataProvider.mode = 'delivered';
+  const before = cloud.dataProvider.requests.filter((x) => x.startsWith('POST')).length;
+  await runHeld(h.env);
+  assert.equal(cloud.dataProvider.requests.filter((x) => x.startsWith('POST')).length, before, 'not retried to a rejected number');
+  const manual = await call('POST', `/admin/providers/data/orders/${held}/retry`, { token: root, body: {} });
+  assert.equal(manual.status, 409);
+  assert.match(manual.body.error.message, /rejected .* in the last 24 hours/);
+  // After 24 h the block lifts.
+  cloud.put('dataRejectedNumbers/233551000003', { ...cloud.get('dataRejectedNumbers/233551000003')!, rejectedAt: new Date(Date.now() - 25 * 3600_000).toISOString() });
+  await runHeld(h.env);
+  assert.equal(cloud.get(`dataOrders/${held}`)!.orderStatus, 'delivered');
+});
+
+await step('older holds that were rejections (delivery_failed / provider_refused) are refunded, never retried', async () => {
+  resetGuard();
+  cloud.dataProvider.mode = 'noFunds';
+  const a = await paidOrder('0551000004');
+  const b = await paidOrder('0551000005');
+  const c3 = await paidOrder('0551000006');
+  cloud.put(`dataOrders/${a}`, { ...cloud.get(`dataOrders/${a}`)!, holdReason: 'provider_refused', holdDetail: 'Provider refused: Invalid number' });
+  cloud.put(`dataOrders/${b}`, { ...cloud.get(`dataOrders/${b}`)!, holdReason: 'provider_refused', holdDetail: 'Provider account problem (API key or suspended account).' });
+  cloud.put(`dataOrders/${c3}`, { ...cloud.get(`dataOrders/${c3}`)!, holdReason: 'provider_balance' });
+  for (const x of [a, b, c3]) age(x);
+  cloud.dataProvider.mode = 'delivered';
+  const asked = cloud.dataProvider.requests.length;
+  // Auto-retry off: the old rejection is still refunded; nothing is sent.
+  await setPayments({ dataAutoRetryOnBalance: false });
+  await runHeld(h.env);
+  assert.equal(cloud.get(`dataOrders/${a}`)!.orderStatus, 'refunded');
+  assert.equal(cloud.get(`dataOrders/${b}`)!.orderStatus, 'on_hold', 'account problems are temporary');
+  assert.equal(cloud.get(`dataOrders/${c3}`)!.orderStatus, 'on_hold');
+  assert.equal(cloud.dataProvider.requests.length, asked, 'no request at all with auto-retry off');
+  await setPayments({ dataAutoRetryOnBalance: true });
+  await runHeld(h.env);
+  assert.equal(cloud.get(`dataOrders/${b}`)!.orderStatus, 'delivered');
+  assert.equal(cloud.get(`dataOrders/${c3}`)!.orderStatus, 'delivered');
+});
+
+await step('temporary failures: at most 3 retries, 15 min → 1 h → 3 h apart, never twice in 15 min; then refunded', async () => {
+  resetGuard();
+  cloud.dataProvider.mode = 'noFunds';
+  const id = await paidOrder('0551000007');
+  const gapMin = () => Math.round((new Date(String(cloud.get(`dataOrders/${id}`)!.nextRetryAt)).getTime() - Date.now()) / 60_000);
+  assert.equal(gapMin(), 15);
+  const sent = () => cloud.list('providerCalls').filter((c) => c.data.orderId === id && c.data.kind === 'purchase').length;
+  // Due only after the backoff.
+  await runHeld(h.env);
+  assert.equal(sent(), 1);
+  for (const [n, expectGap] of [[2, 60], [3, 180], [4, 180]] as const) {
+    // Manual retry inside 15 minutes is refused too.
+    assert.equal((await call('POST', `/admin/providers/data/orders/${id}/retry`, { token: root, body: {} })).status, 409);
+    age(id);
+    await runHeld(h.env);
+    assert.equal(sent(), n, `attempt ${n}`);
+    if (n < 4) assert.equal(gapMin(), expectGap, `gap before retry ${n}`);
+  }
+  // 1 + 3 retries sent: no more requests; refunded.
+  age(id);
+  const refundsBefore = cloud.refunds.length;
+  await runHeld(h.env);
+  assert.equal(sent(), 4);
+  assert.equal(cloud.get(`dataOrders/${id}`)!.orderStatus, 'refunded');
+  assert.deepEqual(cloud.refunds.slice(refundsBefore), [id]);
+  assert.match(String(cloud.get(`dataOrders/${id}`)!.providerError), /after 3 retries/);
+});
+
+await step('global limit: no more than N provider requests a minute; the rest wait quietly and go out next minute', async () => {
+  resetGuard();
+  await setPayments({ dataProviderMaxPerMinute: 2 });
+  cloud.dataProvider.mode = 'processing';
+  const emailsBefore = cloud.emails.length;
+  // buy() refills the budget, so pay three orders after creating them.
+  const ids: string[] = [];
+  clearCheckoutLimits();
+  for (const n of ['0551000011', '0551000012', '0551000013']) {
+    const { order } = await buy(buyers[buyerTurn++ % buyers.length], 'mtn_1gb', n);
+    ids.push(order.id);
+  }
+  resetGuard();
+  for (const id of ids) await paidWebhook(id);
+  const statuses = ids.map((id) => cloud.get(`dataOrders/${id}`)!.orderStatus);
+  assert.deepEqual(statuses, ['processing', 'processing', 'on_hold']);
+  assert.equal(cloud.get(`dataOrders/${ids[2]}`)!.holdReason, 'provider_busy');
+  assert.equal(cloud.list('providerCalls').filter((c) => ids.includes(String(c.data.orderId)) && c.data.kind === 'purchase').length, 2);
+  assert.ok(!cloud.emails.slice(emailsBefore).some((e) => /on hold|delayed/i.test(e.subject)), 'a minute\'s wait alerts nobody');
+  assert.ok(!cloud.list('notifications').some((x) => x.id.endsWith(`data_held__${ids[2]}`)));
+  // Next minute.
+  resetGuard();
+  cloud.put(`dataOrders/${ids[2]}`, { ...cloud.get(`dataOrders/${ids[2]}`)!, nextRetryAt: new Date(Date.now() - 1000).toISOString() });
+  await runHeld(h.env);
+  assert.equal(cloud.get(`dataOrders/${ids[2]}`)!.orderStatus, 'processing');
+  await setPayments({ dataProviderMaxPerMinute: 20 });
+});
+
+await step('circuit breaker: 3 rejections in a row stop every request, pause sales, alert the admin; resume restarts', async () => {
+  resetGuard();
+  clearCheckoutLimits();
+  // Checkout started before the trouble; paid while requests are stopped (below).
+  const { order } = await buy(abena, 'mtn_1gb', '0551000025');
+  cloud.dataProvider.mode = 'rejectNumber';
+  const emailsBefore = cloud.emails.length;
+  for (const n of ['0551000021', '0551000022', '0551000023']) await paidOrder(n);
+  const st = await call('GET', '/admin/providers/data/provider/status', { token: root });
+  assert.equal(st.body.guard.open, true, JSON.stringify(st.body));
+  assert.match(st.body.guard.openReason, /3 orders in a row/);
+  assert.ok(cloud.emails.slice(emailsBefore).some((e) => /Data provider requests stopped/.test(e.subject)), 'admin emailed');
+  const bell = await call('GET', '/admin/alerts', { token: root });
+  assert.ok(bell.body.alerts.some((a: { type: string; severity: string }) => a.type === 'data_provider_paused' && a.severity === 'error'));
+  // Sales paused for everyone.
+  const cat = await call('GET', '/public/data/bundles', {});
+  assert.equal(cat.body.checkoutEnabled, false);
+  assert.equal(cat.body.checkoutMessage, 'Data purchases are temporarily paused. Please try again later.');
+  const blocked = await guestBuy({ bundleId: 'mtn_1gb', recipientNumber: '0551000024' }, ikey(), '10.9.7.2');
+  assert.equal(blocked.status, 503);
+  assert.match(blocked.body.error.message, /Data purchases are temporarily paused/);
+  // An order paid just before waits on hold; nothing is sent while stopped.
+  cloud.dataProvider.mode = 'delivered';
+  const asked = cloud.dataProvider.requests.length;
+  await paidWebhook(order.id);
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'on_hold');
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.holdReason, 'provider_paused');
+  age(order.id);
+  await reconcileDataOrders(h.env);
+  await runHeld(h.env);
+  const manual = await call('POST', `/admin/providers/data/orders/${order.id}/retry`, { token: root, body: {} });
+  assert.equal(manual.status, 503);
+  assert.equal(cloud.dataProvider.requests.length, asked, 'no provider request at all while stopped');
+  // Only admins resume.
+  assert.equal((await call('POST', '/admin/providers/data/provider/resume', { token: viewer, body: {} })).status, 403);
+  const resumed = await call('POST', '/admin/providers/data/provider/resume', { token: root, body: {} });
+  assert.equal(resumed.body.guard.open, false);
+  assert.equal(resumed.body.guard.consecutiveFailures, 0);
+  assert.equal((await call('GET', '/public/data/bundles', {})).body.checkoutEnabled, true);
+  await runHeld(h.env);
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'delivered');
+});
+
+await step('an account problem (403) or a rate-limit reply (429) stops requests at once', async () => {
+  for (const mode of ['locked', 'throttled'] as const) {
+    resetGuard();
+    cloud.dataProvider.mode = mode;
+    const id = await paidOrder(mode === 'locked' ? '0551000031' : '0551000032');
+    const o = cloud.get(`dataOrders/${id}`)!;
+    assert.equal(o.orderStatus, 'on_hold', mode);
+    assert.equal(o.holdReason, 'provider_paused', mode);
+    assert.equal(cloud.get('systemStatus/dataProvider')!.open, true, `${mode}: stopped after one reply`);
+    assert.ok(!cloud.get('dataRejectedNumbers/' + o.recipientNumber), `${mode}: the number is not blamed`);
+  }
+  // An admin can also stop requests by hand.
+  resetGuard();
+  const paused = await call('POST', '/admin/providers/data/provider/pause', { token: root, body: {} });
+  assert.equal(paused.body.guard.open, true);
+  await call('POST', '/admin/providers/data/provider/resume', { token: root, body: {} });
+});
+
+await step('admin switch pauses data sales: customers see "Data purchases are temporarily paused"', async () => {
+  resetGuard();
+  assert.equal((await call('PUT', '/admin/providers/data/sales', { token: viewer, body: { paused: true } })).status, 403);
+  const on = await call('PUT', '/admin/providers/data/sales', { token: root, body: { paused: true } });
+  assert.equal(on.status, 200, JSON.stringify(on.body));
+  assert.equal(on.body.sales.paused, true);
+  for (const path of ['/public/data/bundles']) {
+    const cat = await call('GET', path, {});
+    assert.equal(cat.body.checkoutEnabled, false);
+    assert.match(cat.body.checkoutMessage, /Data purchases are temporarily paused/);
+  }
+  const cust = await call('GET', '/customer/data/bundles', { token: abena });
+  assert.equal(cust.body.checkoutEnabled, false);
+  const r = await call('POST', '/customer/data/orders', { token: abena, headers: { 'Idempotency-Key': ikey() }, body: { bundleId: 'mtn_1gb', recipientNumber: '0241234567' } });
+  assert.equal(r.status, 503);
+  assert.match(r.body.error.message, /Data purchases are temporarily paused/);
+  const g = await guestBuy({ bundleId: 'mtn_1gb', recipientNumber: '0551000041' }, ikey(), '10.9.7.3');
+  assert.equal(g.status, 503);
+  // A custom message, then back on.
+  await call('PUT', '/admin/providers/data/sales', { token: root, body: { paused: true, message: 'Data is paused until 6pm.' } });
+  assert.equal((await call('GET', '/public/data/bundles', {})).body.checkoutMessage, 'Data is paused until 6pm.');
+  const off = await call('PUT', '/admin/providers/data/sales', { token: root, body: { paused: false } });
+  assert.equal(off.body.sales.paused, false);
+  assert.equal((await call('GET', '/public/data/bundles', {})).body.checkoutEnabled, true);
+  // SMS top-ups are unaffected by the data switch.
+  assert.equal((await call('GET', '/admin/settings', { token: root })).body.settings.payments.customerTopupsEnabled, true);
+});
+
+await step('every provider request is logged; admins see who, what, the reply and why', async () => {
+  const act = await call('GET', '/admin/providers/data/provider/activity?hours=24', { token: root });
+  assert.equal(act.status, 200, JSON.stringify(act.body));
+  assert.ok(act.body.logged.total > 0);
+  assert.ok(act.body.logged.byKind.purchase > 0);
+  const row = act.body.logged.calls.find((c: { kind: string; outcome: string }) => c.kind === 'purchase' && c.outcome === 'rejected');
+  assert.ok(row.orderId && row.recipient && row.trigger, JSON.stringify(row));
+  assert.ok(act.body.reconstructed.orders.some((o: { autoRetries: number }) => o.autoRetries > 0));
+  assert.equal((await call('GET', '/admin/providers/data/provider/activity', { token: kofi })).status, 403);
+  assert.equal((await call('GET', '/admin/providers/data/provider/activity', {})).status, 401);
+  // The diagnostic copy only answers while its one-off secret exists.
+  assert.equal((await call('GET', '/webhooks/diag/data-activity', {})).status, 404);
 });
 
 finish('Data bundles suite');

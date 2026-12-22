@@ -5,6 +5,7 @@ import { customerAppBaseUrl } from '../../lib/origins';
 import { durableLimit } from '../../lib/rateLimit';
 import { getCustomerCatalog } from '../../services/dataService';
 import { refreshDataOrder, startDataCheckout, toCustomerOrder } from '../../services/dataOrders';
+import { dataSalesStatus } from '../../services/dataProviderGuard';
 import { getOrder, listOrdersForProject } from '../../repositories/dataOrders';
 import { getSettings } from '../../services/settings';
 import { parseBody, parseLimit, requireIdempotencyKey, scopedId } from './helpers';
@@ -18,14 +19,13 @@ const router = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 /** GET /customer/data/bundles — what can be bought right now. */
 router.get('/data/bundles', async (c) => {
-  const bundles = await getCustomerCatalog(c.env);
-  const { payments } = await getSettings(c.env);
+  const [bundles, sales] = await Promise.all([getCustomerCatalog(c.env), dataSalesStatus(c.env)]);
   const networks = [...new Set(bundles.map((b) => canonicalNetwork(b.network) ?? b.network))];
   return c.json({
     bundles: bundles.map((b) => ({ ...b, networkKey: canonicalNetwork(b.network) ?? b.network })),
     networks,
-    checkoutEnabled: payments.customerTopupsEnabled,
-    checkoutMessage: payments.customerTopupsEnabled ? null : payments.topupsDisabledMessage,
+    checkoutEnabled: !sales.paused,
+    checkoutMessage: sales.message,
   });
 });
 
@@ -40,11 +40,8 @@ router.post('/data/orders', async (c) => {
   const body = await parseBody(c, CreateDataOrderInputSchema);
 
   const { payments } = await getSettings(c.env);
-  if (!payments.customerTopupsEnabled) {
-    throw new HTTPException(503, {
-      message: payments.topupsDisabledMessage ?? 'Payments are temporarily unavailable. Please try again later.',
-    });
-  }
+  const sales = await dataSalesStatus(c.env);
+  if (sales.paused) throw new HTTPException(503, { message: sales.message ?? 'Data purchases are temporarily paused.' });
   const orderId = await scopedId('pjd_', projectId, key);
   if (!(await getOrder(c.env, orderId))) {
     await durableLimit(c.env, `dataorder:${projectId}`, 10, 60, 'checkout attempts');

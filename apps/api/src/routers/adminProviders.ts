@@ -54,6 +54,16 @@ import {
 } from '../services/dataOrders';
 import { firestoreBatchGet } from '../lib/firestore';
 import { DomainError } from '../lib/domainError';
+import { getSettings as loadSettings, writeSettingsSection } from '../services/settings';
+import {
+  ProviderBlockedError,
+  getProviderGuardState,
+  pauseProvider,
+  providerCallsThisMinute,
+  resumeProvider,
+} from '../services/dataProviderGuard';
+import { providerActivity } from '../services/dataProviderActivity';
+import { resetAlertsCache } from '../services/alerts';
 
 export const adminProvidersRouter = new Hono<{
   Bindings: Env;
@@ -289,8 +299,21 @@ export function orderIssue(o: DataOrder): string | null {
     const left = o.holdUntil ? Math.max(0, new Date(o.holdUntil).getTime() - Date.now()) : null;
     const h = left !== null ? Math.floor(left / 3600_000) : null;
     const m = left !== null ? Math.floor((left % 3600_000) / 60_000) : null;
-    const reason = o.holdReason === 'provider_balance' ? 'Provider wallet too low' : o.holdReason === 'delivery_failed' ? 'Network could not deliver' : 'Provider refused';
-    return `${reason}. Auto-refund in ${h !== null ? `${h}h ${m}m` : 'the hold window'} unless retried.`;
+    const reason = {
+      provider_balance: 'Provider wallet too low',
+      delivery_failed: 'Network rejected it (refunded at the next check)',
+      provider_refused: 'Provider refused',
+      provider_paused: 'Provider requests stopped — resume the provider',
+      provider_busy: 'Waiting for a free request slot',
+    }[o.holdReason ?? 'provider_refused'];
+    const next = o.nextRetryAt && new Date(o.nextRetryAt).getTime() > Date.now()
+      ? ` Next try ${new Date(o.nextRetryAt).toLocaleTimeString('en-GB', { timeZone: 'Africa/Accra', hour: '2-digit', minute: '2-digit' })}.`
+      : '';
+    return `${reason}.${next} Auto-refund in ${h !== null ? `${h}h ${m}m` : 'the hold window'} unless delivered.`;
+  }
+  if (o.rejectedAt) {
+    const e = (o.providerError ?? '').replace(/^Provider rejected:\s*/i, '');
+    return `Rejected by the provider${e ? `: ${e.slice(0, 80)}` : ''} — refunded, never re-sent.`;
   }
   if (o.refundError) return 'Refund failed at the payment gateway — refund it from the gateway dashboard.';
   const e = o.providerError ?? '';
@@ -366,14 +389,72 @@ async function orderAction(c: Context<{ Bindings: Env; Variables: AuthVariables 
     return c.json({ order: toAdminOrder(order, names, fees) });
   } catch (err) {
     if (err instanceof DomainError) throw new HTTPException(err.status as 400, { message: err.message });
+    if (err instanceof ProviderBlockedError) throw new HTTPException(503, { message: err.message });
     throw err;
   }
 }
 
-// Check the gateway / provider for the latest status.
+// Check the gateway / provider for the latest status (an admin check skips the 2-minute gap).
 adminProvidersRouter.post('/data/orders/:orderId/refresh', requireRole('super_admin', 'admin', 'finance', 'support'), (c) =>
-  orderAction(c, refreshDataOrder),
+  orderAction(c, (env, id) => refreshDataOrder(env, id, {}, { force: true, trigger: `admin:${c.get('admin').email ?? c.get('admin').uid}` })),
 );
+
+// ─────────────────────────────────────────────────────────────────────
+// Provider protection: circuit breaker, request limit, sales pause, activity
+// ─────────────────────────────────────────────────────────────────────
+
+async function providerStatusBody(env: Env) {
+  const [guard, { payments }, thisMinute] = await Promise.all([getProviderGuardState(env), loadSettings(env), providerCallsThisMinute(env)]);
+  return {
+    guard,
+    sales: { paused: payments.dataSalesPaused || guard.open, pausedByAdmin: payments.dataSalesPaused, message: payments.dataSalesPausedMessage },
+    limits: {
+      maxPerMinute: payments.dataProviderMaxPerMinute,
+      usedThisMinute: thisMinute,
+      maxRetries: payments.dataMaxRetries,
+      circuitThreshold: payments.dataCircuitThreshold,
+      autoRetry: payments.dataAutoRetryOnBalance,
+    },
+  };
+}
+
+// --- GET /admin/providers/data/provider/status ---
+adminProvidersRouter.get('/data/provider/status', requireRole('super_admin', 'admin', 'finance', 'support', 'viewer'), async (c) =>
+  c.json(await providerStatusBody(c.env)),
+);
+// --- POST /admin/providers/data/provider/resume — close the circuit breaker ---
+adminProvidersRouter.post('/data/provider/resume', requireRole('super_admin', 'admin'), async (c) => {
+  const admin = c.get('admin');
+  await resumeProvider(c.env, `admin:${admin.email ?? admin.uid}`);
+  resetAlertsCache();
+  return c.json(await providerStatusBody(c.env));
+});
+// --- POST /admin/providers/data/provider/pause — stop all provider requests now ---
+adminProvidersRouter.post('/data/provider/pause', requireRole('super_admin', 'admin'), async (c) => {
+  const admin = c.get('admin');
+  await pauseProvider(c.env, `Paused by ${admin.email ?? admin.uid}.`);
+  resetAlertsCache();
+  return c.json(await providerStatusBody(c.env));
+});
+// --- PUT /admin/providers/data/sales { paused, message? } — pause new data orders ---
+adminProvidersRouter.put('/data/sales', requireRole('super_admin', 'admin'), async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { paused?: unknown; message?: unknown } | null;
+  if (typeof body?.paused !== 'boolean') throw new HTTPException(400, { message: 'paused must be true or false.' });
+  const message = typeof body.message === 'string' ? body.message.trim().slice(0, 200) || null : undefined;
+  const { payments } = await loadSettings(c.env);
+  const admin = c.get('admin');
+  await writeSettingsSection(c.env, 'payments', {
+    ...payments,
+    dataSalesPaused: body.paused,
+    ...(message !== undefined ? { dataSalesPausedMessage: message } : {}),
+  }, `admin:${admin.uid}`);
+  return c.json(await providerStatusBody(c.env));
+});
+// --- GET /admin/providers/data/provider/activity?hours=24 ---
+adminProvidersRouter.get('/data/provider/activity', requireRole('super_admin', 'admin', 'finance', 'support'), async (c) => {
+  const hours = Math.min(Math.max(Number(c.req.query('hours') ?? 24) || 24, 1), 168);
+  return c.json(await providerActivity(c.env, hours));
+});
 // Re-submit after an unknown outcome (operator confirmed it wasn't delivered).
 adminProvidersRouter.post('/data/orders/:orderId/retry', requireRole('super_admin', 'admin'), (c) =>
   orderAction(c, (env, id) => retryDataOrder(env, id, `admin:${c.get('admin').email ?? c.get('admin').uid}`)),

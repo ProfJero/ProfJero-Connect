@@ -200,7 +200,7 @@ export function PaymentsSection(props: SectionProps<PaymentSettings>) {
         </div>
         <div className="pt-3 mt-1 border-t border-slate-100">
           <h4 className="text-xs font-bold text-slate-900">Data orders that can't be delivered</h4>
-          <p className="text-[11px] text-slate-600 mt-0.5">When the data provider's balance is too low or a delivery fails, a paid order is put on hold instead of being refunded. You're alerted at once; retry it after topping up, or refund it. It is refunded automatically when the hold time runs out.</p>
+          <p className="text-[11px] text-slate-600 mt-0.5">When the data provider's wallet is too low or its requests are stopped, a paid order is put on hold instead of being refunded. A rejection by the provider (invalid or ineligible number, for example) is final: refunded at once and never sent again. Held orders are refunded automatically when the hold time runs out.</p>
           <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
             <Field label="Hold time before automatic refund (hours)" htmlFor="p-hold" hint="Counted from payment. 1–168 hours.">
               <NumberInput id="p-hold" min={1} max={168} disabled={ro} value={v.dataHoldHours ?? 24} onChange={(n) => draft.set('dataHoldHours', n ?? 24)} />
@@ -208,11 +208,39 @@ export function PaymentsSection(props: SectionProps<PaymentSettings>) {
             <Toggle
               id="p-autoretry"
               label="Retry held orders automatically"
-              description="Every 15 minutes, once the provider balance covers them, held orders are retried oldest first."
+              description="Every 15 minutes, once the provider balance covers them, held orders are retried oldest first — within the limits below."
               checked={v.dataAutoRetryOnBalance ?? true}
               disabled={ro}
               onChange={(b) => draft.set('dataAutoRetryOnBalance', b)}
             />
+          </div>
+          <p className="text-xs font-semibold text-slate-900 mt-4">Protect the provider account</p>
+          <p className="text-[11px] text-slate-600 mt-0.5">Limits on what is sent to the data provider. Retries of one order are at least 15 minutes apart (then 1 h, then 3 h), and a number the provider rejected gets nothing for 24 hours.</p>
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+            <Field label="Retries per order" htmlFor="p-retries" hint="0–3. Only for temporary problems; rejections are never retried.">
+              <NumberInput id="p-retries" min={0} max={3} disabled={ro} value={v.dataMaxRetries ?? 3} onChange={(n) => draft.set('dataMaxRetries', n ?? 3)} />
+            </Field>
+            <Field label="Provider requests per minute" htmlFor="p-rpm" hint="All requests: purchases, status checks, balance. 1–120.">
+              <NumberInput id="p-rpm" min={1} max={120} disabled={ro} value={v.dataProviderMaxPerMinute ?? 20} onChange={(n) => draft.set('dataProviderMaxPerMinute', n ?? 20)} />
+            </Field>
+            <Field label="Stop after failures in a row" htmlFor="p-circuit" hint="Rejected or failed orders in a row before every request stops until you resume. 2–20.">
+              <NumberInput id="p-circuit" min={2} max={20} disabled={ro} value={v.dataCircuitThreshold ?? 3} onChange={(n) => draft.set('dataCircuitThreshold', n ?? 3)} />
+            </Field>
+          </div>
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+            <Toggle
+              id="p-datapause"
+              label="Pause data bundle sales"
+              description="Customers can't start a data purchase. Orders already paid still finish. SMS top-ups are not affected."
+              checked={v.dataSalesPaused ?? false}
+              disabled={ro}
+              onChange={(b) => draft.set('dataSalesPaused', b)}
+            />
+            <Field label="Message while data sales are paused" htmlFor="p-datapause-msg" hint="Blank: “Data purchases are temporarily paused. Please try again later.”">
+              <input id="p-datapause-msg" type="text" maxLength={200} disabled={ro} value={v.dataSalesPausedMessage ?? ''}
+                onChange={(e) => draft.set('dataSalesPausedMessage', e.target.value.trim() ? e.target.value : null)}
+                className={inputCls} />
+            </Field>
           </div>
         </div>
         <SaveBar dirty={draft.dirty} saving={props.saving} onReset={draft.reset} message={message} disabled={ro} />

@@ -8,6 +8,7 @@ import { listProviderRecords } from '../repositories/providers';
 import { getSettings } from './settings';
 import { getJobRuns } from './systemStatus';
 import { getEmailHealth } from './mailer';
+import { getProviderGuardState } from './dataProviderGuard';
 import type { Env } from '../types/env';
 
 /**
@@ -42,7 +43,7 @@ export async function computeAlerts(env: Env, seenAt: string | null): Promise<Ad
 
 async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>> {
   const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
-  const [settings, pendingAssign, pendingValues, wallets, projects, providers, failedPayments, unknownRecords, newCustomers, jobs, reviewOrders, heldOrders, emailHealth, pendingPayments] =
+  const [settings, pendingAssign, pendingValues, wallets, projects, providers, failedPayments, unknownRecords, newCustomers, jobs, reviewOrders, heldOrders, emailHealth, pendingPayments, dataGuard] =
     await Promise.all([
       getSettings(env),
       listPendingAssignments(env),
@@ -58,6 +59,7 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       firestoreQuery(env, 'dataOrders', [{ field: 'orderStatus', op: 'EQUAL', value: 'on_hold' }], { limit: 50 }),
       getEmailHealth(env),
       firestoreQuery(env, 'payments', [{ field: 'status', op: 'EQUAL', value: 'pending' }]),
+      getProviderGuardState(env),
     ]);
 
   const names = new Map(projects.map((p) => [p.id, p.name]));
@@ -141,6 +143,20 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       link: '/payments',
       count: recentFailed.length,
       latestAt: newest(recentFailed.map((d) => String(d.data.createdAt))),
+    });
+  }
+
+  // Data provider requests stopped by the circuit breaker (or by hand).
+  if (dataGuard.open) {
+    alerts.push({
+      id: 'data_provider_paused',
+      type: 'data_provider_paused',
+      severity: 'error',
+      title: 'Data provider requests are stopped',
+      body: `${dataGuard.openReason ?? 'Stopped.'} New data purchases are paused and nothing is sent to the provider. Fix the provider problem, then click "Resume provider" in Data Orders.`,
+      link: '/providers/data/orders',
+      count: 1,
+      latestAt: dataGuard.openedAt ?? new Date().toISOString(),
     });
   }
 

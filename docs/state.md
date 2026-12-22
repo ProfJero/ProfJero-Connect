@@ -1472,3 +1472,12 @@ legacy (no longer used for checkout).
 - Custom-amount examples use the server's integer maths (package bands: exact units/price).
 - The worker is now bundled with esbuild in the Vite plugin (it imports pricingRender.js).
 - Linked from sign-in, sign-up, footer, legal pages; in sitemap and robots. The service charge is not mentioned on the page.
+
+## Data provider protection (after the EliteDataGH spam lock)
+- Cause: held orders whose delivery the provider had *rejected* (holdReason `delivery_failed`) were auto-retried every 15 min with a new reference until the 24 h hold ended; open order pages also asked the provider for status on every poll (up to 3 requests each).
+- Now: any provider rejection (4xx other than 401/402/403/408/429, or a REJECTED/FAILED status) is final — refunded at once, reason shown, number blocked 24 h (`dataRejectedNumbers`), never re-sent (manual or automatic). Old `delivery_failed` / `provider_refused` holds are refunded by the next cron run.
+- Temporary failures (wallet low, paused, busy) retry at most `payments.dataMaxRetries` (default 3) times, 15 min → 1 h → 3 h apart, never within 15 min of the last request; then refunded.
+- `services/dataProviderGuard.ts`: global limit `payments.dataProviderMaxPerMinute` (default 20, all request kinds) and a circuit breaker in `systemStatus/dataProvider` (opens after `dataCircuitThreshold` failures in a row, or at once on 401/403/429; alerts by email/SMS/bell; admin resumes). Open circuit pauses data sales.
+- `payments.dataSalesPaused` + message: admin switch (Data Orders page or Settings → Payments).
+- Every provider request is logged in `providerCalls`; Data Orders → "Provider activity (last 24 h)".
+- Customer status polls ask the provider at most once per order every 2 minutes.

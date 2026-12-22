@@ -11,6 +11,7 @@ import { apiFetch } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, timeAgo } from '../../lib/datetime';
 import { cn } from '../../lib/utils';
+import { ProviderGuardPanel } from './ProviderGuardPanel';
 
 type OrderStatus = 'pending_payment' | 'payment_confirmed' | 'processing' | 'on_hold' | 'delivered' | 'failed' | 'refunded';
 
@@ -42,7 +43,8 @@ interface AdminDataOrder {
   refundError: string | null;
   refundedAt: string | null;
   providerCheckedAt?: string | null;
-  holdReason?: 'provider_balance' | 'provider_refused' | 'delivery_failed' | null;
+  holdReason?: 'provider_balance' | 'provider_refused' | 'delivery_failed' | 'provider_paused' | 'provider_busy' | null;
+  rejectedAt?: string | null;
   holdUntil?: string | null;
   heldAt?: string | null;
   attempts?: number;
@@ -93,6 +95,13 @@ const phone = (n: string) => {
 const profitOf = (o: AdminDataOrder) => o.profitGhs ?? o.marginGhs;
 
 type Action = 'refresh' | 'retry' | 'mark-delivered' | 'refund';
+
+/** Provider rejections are final: never offered for retry (refund only). */
+function isRejected(o: AdminDataOrder): boolean {
+  if (o.rejectedAt) return true;
+  if (o.orderStatus !== 'on_hold') return false;
+  return o.holdReason === 'delivery_failed' || (o.holdReason === 'provider_refused' && !/account problem/i.test(o.providerError ?? ''));
+}
 
 export function DataOrdersPage() {
   const { user } = useAuth();
@@ -205,6 +214,8 @@ export function DataOrdersPage() {
           </Link>
         </div>
       </div>
+
+      <ProviderGuardPanel canControl={can.retry} onChange={reload} />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <Stat icon={ListChecks} label="Orders shown" value={String(orders.length)} />
@@ -365,7 +376,7 @@ export function DataOrdersPage() {
                                 {isBusy('refresh') ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />} Check
                               </button>
                             )}
-                            {can.retry && paid && ((o.needsReview && !o.providerOrderId) || o.orderStatus === 'on_hold') && !closed && (
+                            {can.retry && paid && ((o.needsReview && !o.providerOrderId) || o.orderStatus === 'on_hold') && !closed && !isRejected(o) && (
                               <button type="button" disabled={busy !== null} onClick={() => act(o, 'retry')} className={cn(btn, 'border-blue-300 bg-white text-blue-800 hover:bg-blue-50')}>
                                 {isBusy('retry') ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />} {o.orderStatus === 'on_hold' ? 'Retry' : 'Resend'}
                               </button>

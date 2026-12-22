@@ -334,6 +334,33 @@ test.describe('customer app', () => {
     await expect(page.getByText('No orders here yet')).toBeVisible();
   });
 
+  test('data orders: admins pause data sales and stop/resume provider requests; customers see the pause', async ({ page, context }) => {
+    await adminLogin(page);
+    await page.goto(`${ADMIN_URL}/providers/data/orders`);
+    await expect(page.getByText('Data sales are open')).toBeVisible();
+    await expect(page.getByText(/provider requests used this minute/)).toBeVisible();
+    // Pause sales (default message).
+    page.once('dialog', (d) => d.accept('Data purchases are temporarily paused. Please try again later.'));
+    await page.getByRole('button', { name: 'Pause data sales' }).click();
+    await expect(page.getByText('Data sales are paused')).toBeVisible();
+    const buyer = await context.newPage();
+    await buyer.goto(`${CUSTOMER_URL}/data`);
+    await expect(buyer.getByRole('alert').filter({ hasText: 'Data purchases are temporarily paused' })).toBeVisible();
+    await buyer.close();
+    await page.getByRole('button', { name: 'Resume data sales' }).click();
+    await expect(page.getByText('Data sales are open')).toBeVisible();
+    // Stop every provider request, then resume.
+    page.once('dialog', (d) => d.accept());
+    await page.getByRole('button', { name: 'Stop provider requests' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Provider requests are stopped' })).toBeVisible();
+    page.once('dialog', (d) => d.accept());
+    await page.getByRole('button', { name: 'Resume provider' }).click();
+    await expect(page.getByText('Provider requests are stopped')).toHaveCount(0);
+    // The request log opens on demand.
+    await page.getByRole('button', { name: /Provider activity/ }).click();
+    await expect(page.getByText(/requests logged/)).toBeVisible();
+  });
+
   test('SMS top-up opens the payment window inside a ProfJero-branded frame (no amount or charge shown by us)', async ({ page }) => {
     // Stand-in for the gateway's in-page window: records what was on screen, then is closed.
     await page.route('https://js.paystack.co/**', (route) =>
