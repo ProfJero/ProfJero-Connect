@@ -200,6 +200,7 @@ export async function availableProviders(env: Env): Promise<DataProviderId[]> {
   const out: DataProviderId[] = [];
   for (const id of dataRouting.priority) {
     if (!dataRouting.providers[id].enabled || !DATA_PROVIDERS[id].configured(env)) continue;
+    if (DATA_PROVIDERS[id].testMode(env) && env.ENVIRONMENT === 'production') continue;
     if ((await getProviderGuardState(env, id)).open) continue;
     out.push(id);
   }

@@ -163,6 +163,8 @@ export async function chooseProviders(env: Env, order: DataOrder, skip: Set<Data
     if (skip.has(id)) { c.reason = 'Did not take the order just now'; continue; }
     if (!s.providers[id].enabled) { c.reason = 'Switched off'; continue; }
     if (!DATA_PROVIDERS[id].configured(env)) { c.reason = 'No API key configured'; continue; }
+    // A sandbox key only simulates orders: real customers would pay and get nothing.
+    if (DATA_PROVIDERS[id].testMode(env) && env.ENVIRONMENT === 'production') { c.reason = 'Test key: never used for real orders'; continue; }
     const guard = await getProviderGuardState(env, id);
     if (guard.open) { c.reason = `Circuit open: ${guard.openReason ?? 'paused'}`; continue; }
     if (!tried.includes(id) && tried.length >= s.maxProvidersPerOrder) { c.reason = `Already tried ${tried.length} provider(s) (limit ${s.maxProvidersPerOrder})`; continue; }
