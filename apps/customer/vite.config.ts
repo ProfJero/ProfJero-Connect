@@ -134,7 +134,22 @@ async function buildHomeScript(minify: boolean): Promise<string> {
 }
 
 // https://vite.dev/config/
+/**
+ * Cloudflare builds must never ship a local API address (it would show in
+ * the API docs and break the app). Fails the build instead.
+ */
+function noLocalhostOnCloudflare(mode: string) {
+  if (!process.env.CF_PAGES) return
+  const env = loadEnv(mode, process.cwd(), '')
+  for (const key of ['VITE_API_URL', 'VITE_PUBLIC_API_URL', 'VITE_SITE_URL']) {
+    if (/localhost|127\.0\.0\.1|0\.0\.0\.0/i.test(env[key] ?? '')) {
+      throw new Error(`${key} points at a local address (${env[key]}). Set the real address in the Pages project settings.`)
+    }
+  }
+}
+
 export default defineConfig(({ mode }) => {
+  noLocalhostOnCloudflare(mode)
   const v = appVersion()
   return {
   plugins: [react(), siteUrl(mode), v.plugin, legalPages(mode)],

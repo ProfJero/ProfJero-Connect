@@ -114,6 +114,7 @@ html:not(.js) .panel-h{position:static;width:auto;height:auto;clip:auto;font-siz
 .dc-net{font-size:12px;font-weight:800;padding:3px 9px;border-radius:6px;background:#eef3fb;color:#14223f;justify-self:start}.dc-net.mtn{background:#ffcc00;color:#1a1a1a}.dc-net.telecel{background:#e60000;color:#fff}.dc-net.airteltigo{background:#0033a0;color:#fff}
 .dc-size{font-weight:700;margin-top:6px}.dc-to{font-size:13px;color:#5b6884}
 .dc-ok{display:inline-flex;gap:6px;align-items:center;margin-top:8px;font-size:13px;font-weight:700;padding:4px 10px;border-radius:999px;background:#e7f8ef;color:#0b7a43;justify-self:start}
+.dc-soon{background:#eef3fb;color:#1d3b74}
 .rate-chip{background:#0b1730;color:#fff;border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:10px 14px;font-size:13px;box-shadow:0 20px 40px -16px rgba(0,0,0,.6)}.rate-chip strong{display:block;font-size:20px;letter-spacing:-.01em}
 .qb{background:var(--card);color:var(--text);border-radius:22px;padding:24px;box-shadow:0 40px 90px -30px rgba(0,0,0,.6);border:1px solid var(--line)}
 .qb h2{font-size:20px;margin:0 0 14px;letter-spacing:-.01em}
@@ -346,7 +347,7 @@ export function renderHomePage(opts: { apiUrl: string; siteUrl: string; publicAp
         <div class="bubble">Reminder: our end-of-year sale starts on Friday. See you there!</div>
         <div class="phone-foot">Delivered</div>
       </div>
-      <div class="dcard" aria-hidden="true" data-live="hero-card" data-pending><span class="dc-size">Data bundles</span><span class="dc-ok">Delivered in minutes</span></div>
+      <div class="dcard" aria-hidden="true" data-live="hero-card" data-pending><span class="dc-size">Data bundles</span><span class="dc-ok">Usually delivered in minutes</span></div>
       </div>
     </div>
   </div>

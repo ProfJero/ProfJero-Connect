@@ -144,6 +144,8 @@ await step('home data prices: tabs per network, 6 shown on phones then "See all"
   assert.match(pjHomeQbOptions({ bundles }), /<optgroup label="Telecel"><option value="t1" data-net="Telecel" data-price="47.5">10GB · GH₵47\.50/);
   assert.match(pjHomeHeroCard({ bundles }), /MTN<\/span><span class="dc-amt">GH₵24\.00/, 'the hero card shows a real 5GB price');
   assert.doesNotMatch(pjHomeHeroCard({ bundles: [] }), /GH₵/, 'no made-up price when nothing is on sale');
+  assert.match(pjHomeHeroCard({ bundles: [] }), /Back soon/);
+  assert.doesNotMatch(pjHomeHeroCard({ bundles: [] }), /Delivered/, 'no delivered badge when nothing is on sale');
 });
 
 await step('home SMS packages, testimonials and stats: Growth recommended, nothing shown unless set, text escaped', async () => {

@@ -538,6 +538,14 @@ test.describe('customer app', () => {
     await expect(page.locator('#data .bundle').first()).toBeVisible();
     expect(await page.content()).not.toMatch(/service charge|2%/i);
     expect(await axeViolations(page, 'home light')).toEqual([]);
+    // Fade-ins end at full opacity, and are skipped with reduced motion.
+    const opacity = () => page.locator('#data-h').evaluate((e) => { let o = 1; for (let n: Element | null = e; n; n = n.parentElement) o *= +getComputedStyle(n).opacity; return o; });
+    await page.locator('#data-h').scrollIntoViewIfNeeded();
+    await expect.poll(opacity).toBe(1);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.reload();
+    expect(await opacity()).toBe(1);
+    // (Reduced motion stays on so the scans below see final colours, not a fade in progress.)
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.reload();
     await expect(page.locator('#data .bundle').first()).toBeVisible();

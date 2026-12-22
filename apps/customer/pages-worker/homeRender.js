@@ -129,7 +129,7 @@ export function pjHomeHeroCard(catalog) {
     });
   });
   if (!pick && groups[0]) pick = { n: groups[0].network, b: groups[0].bundles[Math.min(2, groups[0].bundles.length - 1)] };
-  if (!pick) return '<span class="dc-net">Data</span><span class="dc-size">Bundles back soon</span><span class="dc-ok">Delivered in minutes</span>';
+  if (!pick) return '<span class="dc-net">Data</span><span class="dc-size">Data bundles</span><span class="dc-ok dc-soon">Back soon</span>';
   return '<span class="dc-row"><span class="dc-net ' + netSlug(pick.n) + '">' + pjEsc(pick.n) + '</span><span class="dc-amt">' + pjMoney(pick.b.sellPriceGhs) + '</span></span>' +
     '<span class="dc-size">' + pjEsc(pick.b.size) + ' data bundle</span><span class="dc-to">To 024 ••• 4567</span>' +
     '<span class="dc-ok"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Delivered</span>';
