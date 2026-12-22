@@ -327,3 +327,12 @@ webhooksRouter.post('/diag/provider-test', async (c) => {
   console.log(`[diag] provider test from ${body.senderId}`);
   return c.json(await runProviderSendTest(c.env, { senderId: body.senderId, recipient: body.recipient, message: body.message }));
 });
+webhooksRouter.get('/diag/data-activity', async (c) => {
+  const token = c.env.DIAG_TOKEN;
+  if (!token || token.length < 32 || !timingSafeEqual(c.req.header('X-Diag-Token') ?? '', token)) {
+    return c.json({ ok: false, reason: 'not_found' }, 404);
+  }
+  const { providerActivity } = await import('../services/dataProviderActivity');
+  const hours = Math.min(Math.max(Number(c.req.query('hours') ?? 26) || 26, 1), 168);
+  return c.json(await providerActivity(c.env, hours));
+});

@@ -10,6 +10,18 @@ import type { DataHoldReason } from '@profjero/shared';
 import { DomainError } from '../lib/domainError';
 import { isValidNormalizedPhone, normalizePhone } from '../lib/phone';
 import { count } from '../lib/monitor';
+import {
+  ProviderBlockedError,
+  acquireProviderSlot,
+  getProviderGuardState,
+  logProviderCall,
+  markRejectedNumber,
+  recentRejection,
+  recordPurchaseOutcome,
+  requireProviderSlot,
+  type ProviderCallKind,
+  type PurchaseOutcome,
+} from './dataProviderGuard';
 import { emailAddress, notifyProject, type NotifyArgs } from './notifications';
 import { notifyAdmins } from './adminNotify';
 import type { Env } from '../types/env';
@@ -101,12 +113,16 @@ function customerMessage(o: DataOrder): string | null {
       const by = o.holdUntil ? new Date(o.holdUntil).toLocaleString('en-GB', { timeZone: 'Africa/Accra', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : null;
       return `Delivery delayed. We'll deliver your bundle or refund you automatically${by ? ` by ${by}` : ' within 24 hours'}.`;
     }
-    case 'failed':
+    case 'failed': {
+      const why = o.rejectionReason ? `${o.rejectionReason} ` : 'The bundle could not be delivered. ';
       return o.refundError
-        ? 'The bundle could not be delivered. Your refund is being processed by our team.'
-        : 'The bundle could not be delivered. A full refund is on its way.';
+        ? `${why}Your refund is being processed by our team.`
+        : `${why}A full refund is on its way.`;
+    }
     case 'refunded':
-      return 'The bundle could not be delivered, so your payment was refunded in full. Mobile money refunds can take 1–3 working days.';
+      return o.rejectionReason
+        ? `${o.rejectionReason} Your payment was refunded in full. Mobile money refunds can take 1–3 working days.`
+        : 'The bundle could not be delivered, so your payment was refunded in full. Mobile money refunds can take 1–3 working days.';
     default:
       return null;
   }
@@ -146,6 +162,11 @@ export async function startDataCheckout(
     }
     if (!existing.checkoutUrl) throw new DomainError('This checkout could not be started. Please try again.', 409);
     return { order: existing, checkoutUrl: existing.checkoutUrl, accessCode: existing.accessCode ?? null };
+  }
+
+  // Don't take money for a number the network just rejected: it would only be refunded.
+  if (await recentRejection(env, recipient)) {
+    throw new DomainError('The network rejected this number in the last 24 hours, so we can\'t send it a bundle right now. Check the number, or try again tomorrow.', 409);
   }
 
   const bundle = await getBundle(env, args.bundleId);
@@ -194,6 +215,7 @@ export async function startDataCheckout(
     accessCode: init.accessCode || null,
     guest: args.guest === true,
     providerCheckedAt: null,
+    purchaseCalls: 0,
     paymentReference: args.orderId,
     paymentStatus: 'pending',
     orderStatus: 'pending_payment',
@@ -274,11 +296,35 @@ export async function markDataPaymentUnsuccessful(env: Env, orderId: string, sta
   await updateOrder(env, orderId, { paymentStatus: status });
 }
 
+/** Gaps before automatic retries 1, 2 and 3 of a temporary failure. */
+const RETRY_BACKOFF_MIN = [15, 60, 180];
+/** Never two purchase requests for one order closer than this. */
+const MIN_RETRY_GAP_MS = 15 * 60_000;
+/** Status checks a customer's open order page can trigger: one per order per this long. */
+const STATUS_CHECK_GAP_MS = 2 * 60_000;
+
+/** Purchase requests already sent for an order (older orders: from attempts). */
+function purchaseCallsOf(o: DataOrder): number {
+  if (typeof o.purchaseCalls === 'number') return o.purchaseCalls;
+  if (!o.providerSubmittedAt) return 0;
+  return Math.max(1, o.attempts ?? 1);
+}
+
+/** Older holds that were provider rejections: final now, never retried. */
+function isFinalHold(o: DataOrder): boolean {
+  if (o.rejectedAt) return true;
+  if (o.holdReason === 'delivery_failed') return true;
+  if (o.holdReason === 'provider_refused') return !/account problem/i.test(o.holdDetail ?? o.providerError ?? '');
+  return false;
+}
+
 /**
  * Hand a paid order to the provider. Claimed in a transaction (sets
  * providerSubmittedAt) so it is submitted at most once, whoever calls.
+ * Never sent when the number was rejected in the last 24 h, while provider
+ * requests are paused, or beyond the per-minute limit (then it waits on hold).
  */
-async function submitToProvider(env: Env, orderId: string, opts: { force?: boolean } = {}): Promise<DataOrder> {
+async function submitToProvider(env: Env, orderId: string, opts: { force?: boolean; trigger?: string } = {}): Promise<DataOrder> {
   const claimed = await runTransaction(env, async (txn) => {
     const doc = await txn.get('dataOrders', orderId);
     if (!doc) return false;
@@ -295,18 +341,46 @@ async function submitToProvider(env: Env, orderId: string, opts: { force?: boole
   });
   const order = (await getOrder(env, orderId))!;
   if (!claimed) return order;
-  return purchaseAttempt(env, order);
+  const rejected = await recentRejection(env, order.recipientNumber);
+  if (rejected) return refundWithoutSending(env, order, rejected);
+  const slot = await acquireProviderSlot(env);
+  if (!slot.ok) {
+    return slot.reason === 'paused'
+      ? holdOrder(env, orderId, 'provider_paused', 'Provider requests are paused (circuit breaker). Not sent.', { adminQuiet: true })
+      : holdOrder(env, orderId, 'provider_busy', 'Provider request limit reached for this minute. Sending shortly.', { quiet: true, nextRetryAt: new Date(Date.now() + 60_000).toISOString() });
+  }
+  return purchaseAttempt(env, order, opts.trigger ?? 'checkout');
+}
+
+/** How a refused purchase request should be handled. */
+export function classifyPurchaseError(err: unknown): { kind: Exclude<PurchaseOutcome, 'accepted'>; status: number | null; message: string; blameNumber: boolean } {
+  const message = (err instanceof EliteDataError ? err.providerMessage : err instanceof Error ? err.message : String(err)).slice(0, 200);
+  if (!(err instanceof EliteDataError)) return { kind: 'unknown', status: null, message, blameNumber: false };
+  const s = err.status;
+  if (s === 402 || /insufficient (wallet )?(balance|fund)|low (wallet )?balance|top ?up your wallet/i.test(message)) return { kind: 'balance', status: s, message, blameNumber: false };
+  if (s === 401 || s === 403) return { kind: 'account', status: s, message, blameNumber: false };
+  if (s === 429) return { kind: 'throttled', status: s, message, blameNumber: false };
+  if (s === 408 || s >= 500) return { kind: 'unknown', status: s, message, blameNumber: false };
+  // Any other 4xx: the provider rejected this order. Final.
+  return { kind: 'rejected', status: s, message, blameNumber: s !== 404 };
 }
 
 /**
- * One delivery attempt with the provider for an order already claimed as
- * "processing". Refusals and failed deliveries put the order ON HOLD (not
- * refunded): it is retried, or refunded once the hold window ends. A lost
- * answer is flagged for review (it may have gone through).
+ * One purchase request for an order already claimed as "processing".
+ * - accepted → processing / delivered;
+ * - rejected (invalid number, not eligible, …) → final: refunded at once,
+ *   the number is blocked for 24 h, never sent again;
+ * - provider wallet low → on hold, retried with backoff;
+ * - account problem / rate-limited → circuit opens, on hold until resumed;
+ * - lost answer → flagged for review (it may have gone through).
  */
-async function purchaseAttempt(env: Env, order: DataOrder): Promise<DataOrder> {
+async function purchaseAttempt(env: Env, order: DataOrder, trigger: string): Promise<DataOrder> {
   const orderId = order.id;
+  // Older orders have no purchaseCalls: attempts was already bumped by the retry claim.
+  const calls = (order.purchaseCalls ?? Math.max(0, (order.attempts ?? 1) - 1)) + 1;
+  await updateOrder(env, orderId, { purchaseCalls: calls, lastAttemptAt: new Date().toISOString(), nextRetryAt: null });
   const t0 = Date.now();
+  const logBase = { kind: 'purchase' as const, orderId, recipient: order.recipientNumber, attempt: calls, trigger };
   try {
     const res = await elitedata.purchaseBundle(env, {
       bundleId: order.bundleId,
@@ -315,6 +389,7 @@ async function purchaseAttempt(env: Env, order: DataOrder): Promise<DataOrder> {
     });
     count({ data_prov_calls: 1, data_prov_ms: Date.now() - t0 });
     const status = mapProviderStatus(res.status);
+    await logProviderCall(env, { ...logBase, httpStatus: 200, outcome: status === 'failed' ? 'rejected' : 'accepted', message: res.status ?? null, ms: Date.now() - t0 });
     // Accepted. If the reply had no order id we still know it by our own
     // reference; the status checks look it up that way.
     await updateOrder(env, orderId, {
@@ -323,28 +398,65 @@ async function purchaseAttempt(env: Env, order: DataOrder): Promise<DataOrder> {
       providerError: null,
       providerCheckedAt: new Date().toISOString(),
     });
+    if (status === 'failed') {
+      await recordPurchaseOutcome(env, 'rejected', `${orderId}: ${res.status}`);
+      return rejectOrder(env, orderId, `Network reported "${res.status}"`, true);
+    }
+    await recordPurchaseOutcome(env, 'accepted', orderId);
     if (status === 'delivered') return finishDelivered(env, orderId);
-    if (status === 'failed') return holdOrder(env, orderId, 'delivery_failed', `Network refused the order (${res.status}).`);
     return (await getOrder(env, orderId))!;
   } catch (err) {
     count({ data_prov_calls: 1, data_prov_ms: Date.now() - t0, data_prov_err: 1 });
-    const message = (err instanceof EliteDataError ? err.providerMessage : err instanceof Error ? err.message : String(err)).slice(0, 200);
-    // A 4xx means the provider refused the request: nothing was bought.
-    if (err instanceof EliteDataError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
-      return holdOrder(env, orderId, err.status === 402 ? 'provider_balance' : 'provider_refused', providerRefusal(err.status, message));
+    const c = classifyPurchaseError(err);
+    await logProviderCall(env, { ...logBase, httpStatus: c.status, outcome: c.kind, message: c.message, ms: Date.now() - t0 });
+    await recordPurchaseOutcome(env, c.kind, `${orderId}: ${c.message}`);
+    switch (c.kind) {
+      case 'rejected':
+        return rejectOrder(env, orderId, c.status === 404 ? 'Bundle no longer offered by the provider' : c.message, c.blameNumber);
+      case 'balance':
+        return holdOrder(env, orderId, 'provider_balance', 'Provider wallet balance too low.');
+      case 'account':
+        return holdOrder(env, orderId, 'provider_paused', `Provider account problem (${c.status}): ${c.message}. Provider requests paused.`, { adminQuiet: true });
+      case 'throttled':
+        return holdOrder(env, orderId, 'provider_paused', `Provider rate-limited us (429): ${c.message}. Provider requests paused.`, { adminQuiet: true });
+      default:
+        // Lost answer: it may have gone through. The status checks look it
+        // up on the provider by our reference and clear this by themselves.
+        await updateOrder(env, orderId, { needsReview: true, providerError: `No reply from provider: ${c.message}` });
+        return (await getOrder(env, orderId))!;
     }
-    // Lost answer: it may have gone through. The status checks look it up
-    // on the provider by our reference and clear this by themselves.
-    await updateOrder(env, orderId, { needsReview: true, providerError: `No reply from provider: ${message}` });
-    return (await getOrder(env, orderId))!;
   }
 }
 
-function providerRefusal(status: number, message: string): string {
-  if (status === 402) return 'Provider wallet balance too low.';
-  if (status === 404) return 'Bundle no longer offered by the provider.';
-  if (status === 401 || status === 403) return 'Provider account problem (API key or suspended account).';
-  return `Provider refused: ${message}`;
+/** What the buyer is told when the network rejects an order. */
+export function customerRejectionReason(providerMessage: string): string {
+  const m = providerMessage.toLowerCase();
+  if (/eligib/.test(m)) return 'The network says this number is not eligible for this bundle.';
+  if (/(invalid|not valid|incorrect|wrong|unknown)/.test(m) && /(number|recipient|msisdn|phone)/.test(m)) return 'The network says this number is not valid.';
+  if (/bundle/.test(m) && /(not (found|exist|available|offered)|no longer)/.test(m)) return 'This bundle is not available from the network right now.';
+  if (/(port|different network|wrong network|not on)/.test(m)) return 'The number does not seem to be on this network.';
+  return 'The network rejected this order.';
+}
+
+/**
+ * The provider rejected the order: final. Blocks the number for 24 h,
+ * refunds in full straight away and shows the reason. Never retried.
+ */
+async function rejectOrder(env: Env, orderId: string, providerMessage: string, blameNumber: boolean): Promise<DataOrder> {
+  const order = (await getOrder(env, orderId))!;
+  const reason = customerRejectionReason(providerMessage);
+  if (blameNumber) await markRejectedNumber(env, order.recipientNumber, orderId, providerMessage);
+  await updateOrder(env, orderId, { rejectedAt: new Date().toISOString(), rejectionReason: reason, nextRetryAt: null });
+  await logOrderEvent(env, orderId, 'rejected', `Provider rejected: ${providerMessage}`);
+  return failAndRefund(env, orderId, `Provider rejected: ${providerMessage}`);
+}
+
+/** The number was rejected in the last 24 h: refund without asking the provider again. */
+async function refundWithoutSending(env: Env, order: DataOrder, rejected: { rejectedAt: string; reason: string }): Promise<DataOrder> {
+  const reason = 'The network rejected this number recently, so the bundle was not sent. Please check the number.';
+  await updateOrder(env, order.id, { rejectedAt: new Date().toISOString(), rejectionReason: reason, nextRetryAt: null });
+  await logOrderEvent(env, order.id, 'rejected', `Not sent: the provider rejected ${localNumber(order.recipientNumber)} at ${rejected.rejectedAt} (${rejected.reason}).`);
+  return failAndRefund(env, order.id, `Not sent: number rejected by the provider in the last 24 hours (${rejected.reason}).`);
 }
 
 /** EliteData expects the local 0XXXXXXXXX format. */
@@ -461,7 +573,7 @@ export async function refundOrder(env: Env, orderId: string): Promise<DataOrder>
     type: 'payment',
     severity: 'warning',
     title: 'Data bundle refunded',
-    body: `${order.bundleLabel} to ${displayNumber(order.recipientNumber)} could not be delivered, so your payment was refunded in full.`,
+    body: `${order.bundleLabel} to ${displayNumber(order.recipientNumber)} could not be delivered${order.rejectionReason ? ` (${order.rejectionReason.replace(/\.$/, '')})` : ''}, so your payment was refunded in full.`,
     link: `/services/data/orders/${orderId}`,
     email: true,
   });
@@ -483,31 +595,66 @@ interface CheckCache {
 }
 
 /**
+ * One gated, logged request to the provider (status, recent list, balance).
+ * Throws ProviderBlockedError when paused or over the per-minute limit.
+ */
+async function providerRead<T>(env: Env, kind: ProviderCallKind, order: DataOrder | null, trigger: string, fn: () => Promise<T>): Promise<T> {
+  await requireProviderSlot(env);
+  const t0 = Date.now();
+  const base = { kind, orderId: order?.id ?? null, recipient: order?.recipientNumber ?? null, attempt: null, trigger };
+  try {
+    const r = await fn();
+    await logProviderCall(env, { ...base, httpStatus: 200, outcome: 'ok', message: null, ms: Date.now() - t0 });
+    return r;
+  } catch (err) {
+    // The account is locked or we're being rate-limited: stop every request.
+    if (err instanceof EliteDataError && [401, 403, 429].includes(err.status)) {
+      await recordPurchaseOutcome(env, err.status === 429 ? 'throttled' : 'account', `${err.status} on ${kind}: ${err.providerMessage}`);
+    }
+    await logProviderCall(env, {
+      ...base,
+      httpStatus: err instanceof EliteDataError ? err.status : null,
+      outcome: 'error',
+      message: (err instanceof EliteDataError ? err.providerMessage : err instanceof Error ? err.message : String(err)).slice(0, 200),
+      ms: Date.now() - t0,
+    });
+    throw err;
+  }
+}
+
+/**
  * Find our order on the provider. Uses its order id when we have one,
  * otherwise our reference (clientReference), then its recent-orders list.
- * Returns null when the provider can't be reached or doesn't know it.
+ * Returns null when the provider doesn't know it; throws when it can't be
+ * asked (never treat "couldn't ask" as "not there").
  */
-async function findOnProvider(env: Env, order: DataOrder, cache: CheckCache = {}): Promise<EliteDataOrder | null> {
+async function findOnProvider(env: Env, order: DataOrder, trigger: string, cache: CheckCache = {}): Promise<EliteDataOrder | null> {
   if (order.providerOrderId) {
-    const byId = await elitedata.getOrder(env, order.providerOrderId);
+    const byId = await providerRead(env, 'status', order, trigger, () => elitedata.getOrder(env, order.providerOrderId!));
     if (byId) return byId;
   }
-  const byRef = await elitedata.getOrder(env, order.providerReference).catch(() => null);
+  const byRef = await providerRead(env, 'status', order, trigger, () => elitedata.getOrder(env, order.providerReference)).catch((err) => {
+    if (err instanceof ProviderBlockedError) throw err;
+    return null; // The provider may not accept our reference as an id: fall back to its recent list.
+  });
   if (byRef && byRef.clientReference === order.providerReference) return byRef;
-  if (cache.recent === undefined) cache.recent = await elitedata.listRecentOrders(env).catch(() => null);
+  if (cache.recent === undefined) cache.recent = await providerRead(env, 'recent', null, trigger, () => elitedata.listRecentOrders(env));
   return cache.recent?.find((o) => o.clientReference === order.providerReference) ?? null;
 }
 
 /**
  * Ask the provider about a submitted order and apply what it says.
  * Clears an "unknown outcome" flag once the provider confirms it has the
- * order. Returns the provider's mapped status, or null if it couldn't say.
+ * order. A failed/rejected status is final: refunded, never re-sent.
+ * Returns the mapped status, or null if it couldn't say. Rethrows
+ * ProviderBlockedError so batch callers can stop.
  */
-async function checkWithProvider(env: Env, order: DataOrder, cache: CheckCache = {}): Promise<'delivered' | 'failed' | 'processing' | null> {
+async function checkWithProvider(env: Env, order: DataOrder, trigger: string, cache: CheckCache = {}): Promise<'delivered' | 'failed' | 'processing' | null> {
   let p: EliteDataOrder | null;
   try {
-    p = await findOnProvider(env, order, cache);
+    p = await findOnProvider(env, order, trigger, cache);
   } catch (err) {
+    if (err instanceof ProviderBlockedError) throw err;
     console.error(`[data] status check for ${order.id} failed:`, err);
     return null;
   }
@@ -525,15 +672,20 @@ async function checkWithProvider(env: Env, order: DataOrder, cache: CheckCache =
     ...(order.needsReview && !order.refundError && order.paymentStatus === 'paid' ? { needsReview: false, providerError: null } : {}),
   });
   if (status === 'delivered') await finishDelivered(env, order.id);
-  else if (status === 'failed') await holdOrder(env, order.id, 'delivery_failed', `Network reported "${p.status}".`);
+  else if (status === 'failed') {
+    await recordPurchaseOutcome(env, 'rejected', `${order.id}: ${p.status}`);
+    await rejectOrder(env, order.id, `Network reported "${p.status}"`, true);
+  }
   return status;
 }
 
 /**
  * Bring one order up to date: confirm an unpaid checkout with the gateway,
- * or ask the provider about a submitted one. Safe to call repeatedly.
+ * or ask the provider about a submitted one. Safe to call repeatedly: the
+ * provider is asked about one order at most every 2 minutes (open order
+ * pages poll often), unless `force` (admin).
  */
-export async function refreshDataOrder(env: Env, orderId: string, cache: CheckCache = {}): Promise<DataOrder> {
+export async function refreshDataOrder(env: Env, orderId: string, cache: CheckCache = {}, opts: { force?: boolean; trigger?: string } = {}): Promise<DataOrder> {
   const order = await getOrder(env, orderId);
   if (!order) throw new DomainError('Order not found.', 404);
 
@@ -548,11 +700,18 @@ export async function refreshDataOrder(env: Env, orderId: string, cache: CheckCa
   }
 
   if (order.orderStatus === 'payment_confirmed' && !order.providerSubmittedAt) {
-    return submitToProvider(env, orderId);
+    return submitToProvider(env, orderId, { trigger: opts.trigger ?? 'status-check' });
   }
 
   if (order.orderStatus === 'processing' && order.providerSubmittedAt) {
-    await checkWithProvider(env, order, cache);
+    const recent = order.providerCheckedAt && Date.now() - new Date(order.providerCheckedAt).getTime() < STATUS_CHECK_GAP_MS;
+    if (recent && !opts.force) return order;
+    try {
+      await checkWithProvider(env, order, opts.trigger ?? 'status-check', cache);
+    } catch (err) {
+      if (!(err instanceof ProviderBlockedError)) throw err;
+      if (opts.force) throw new DomainError(err.reason === 'paused' ? 'Provider requests are paused. Resume the provider first.' : 'Provider request limit reached. Try again in a minute.', 503);
+    }
   }
   return (await getOrder(env, orderId))!;
 }
@@ -571,7 +730,7 @@ export async function handleProviderWebhook(
   const ref = body.apiReference ?? body.clientReference ?? body.reference ?? null;
   const providerId = body.orderId ?? body.id ?? null;
   let order: DataOrder | null = null;
-  if (ref && isDataOrderReference(ref)) order = await getOrder(env, ref);
+  if (ref && isDataOrderReference(ref)) order = await getOrder(env, ref.replace(/-r\d+$/, ''));
   if (!order && providerId) order = await getOrderByProviderOrderId(env, providerId);
   if (!order && ref) order = await getOrderByReference(env, ref);
   if (!order) return { matched: false };
@@ -582,7 +741,12 @@ export async function handleProviderWebhook(
   }
   if (order.orderStatus !== 'processing') return { matched: true, orderId: order.id, orderStatus: order.orderStatus };
 
-  const confirmed = await checkWithProvider(env, order);
+  let confirmed: Awaited<ReturnType<typeof checkWithProvider>> = null;
+  try {
+    confirmed = await checkWithProvider(env, order, 'provider-webhook');
+  } catch (err) {
+    if (!(err instanceof ProviderBlockedError)) throw err;
+  }
   const hint = mapProviderStatus(body.status);
   if (confirmed === null || confirmed === 'processing') {
     if (hint === 'delivered' && confirmed === null) {
@@ -602,20 +766,30 @@ export async function handleProviderWebhook(
 
 /**
  * Cron: ask the provider about orders still pending (oldest first),
- * including ones whose submission reply was lost.
+ * including ones whose submission reply was lost. Stops as soon as the
+ * provider is paused or the per-minute budget is spent.
  */
 export async function reconcileDataOrders(env: Env, limit = 25): Promise<{ checked: number; delivered: number; failed: number }> {
+  if ((await getProviderGuardState(env)).open) return { checked: 0, delivered: 0, failed: 0 };
   const pending = await listOrdersPendingReconciliation(env, 2, limit);
   let delivered = 0;
   let failed = 0;
+  let checked = 0;
   const cache: CheckCache = {};
   for (const o of pending) {
     if (o.refundError) continue;
-    const after = await refreshDataOrder(env, o.id, cache);
+    try {
+      await checkWithProvider(env, o, 'cron:reconcile', cache);
+    } catch (err) {
+      if (err instanceof ProviderBlockedError) break;
+      throw err;
+    }
+    checked++;
+    const after = (await getOrder(env, o.id))!;
     if (after.orderStatus === 'delivered') delivered++;
     if (after.orderStatus === 'failed' || after.orderStatus === 'refunded') failed++;
   }
-  return { checked: pending.length, delivered, failed };
+  return { checked, delivered, failed };
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -623,8 +797,36 @@ export async function reconcileDataOrders(env: Env, limit = 25): Promise<{ check
 // ─────────────────────────────────────────────────────────────────────
 
 /**
+ * Why an order may not be sent to the provider again right now (null = it
+ * may). Applies to automatic and manual retries alike.
+ */
+async function retryBlocker(env: Env, order: DataOrder): Promise<{ message: string; status: number } | null> {
+  if (order.rejectedAt || (order.orderStatus === 'on_hold' && isFinalHold(order))) {
+    return { message: 'The provider rejected this order, so it is never sent again. Refund it instead.', status: 409 };
+  }
+  const { payments } = await getSettings(env);
+  const calls = purchaseCallsOf(order);
+  if (calls > payments.dataMaxRetries) {
+    return { message: `This order was already sent ${calls} times (limit: ${payments.dataMaxRetries} retries). Refund it instead.`, status: 409 };
+  }
+  if (order.lastAttemptAt) {
+    const wait = new Date(order.lastAttemptAt).getTime() + MIN_RETRY_GAP_MS - Date.now();
+    if (wait > 0) return { message: `This order was sent less than 15 minutes ago. Try again in ${Math.ceil(wait / 60_000)} min.`, status: 409 };
+  }
+  const rejected = await recentRejection(env, order.recipientNumber);
+  if (rejected) {
+    return { message: `The provider rejected ${localNumber(order.recipientNumber)} in the last 24 hours (${rejected.reason}), so nothing is sent to it. Refund instead.`, status: 409 };
+  }
+  if ((await getProviderGuardState(env)).open) {
+    return { message: 'Provider requests are paused. Resume the provider in Data Orders first.', status: 503 };
+  }
+  return null;
+}
+
+/**
  * Re-submit an order: a held one (after a top-up, say), or one whose first
  * submission outcome was unknown (operator checked it wasn't delivered).
+ * Rejected orders are never re-sent.
  */
 export async function retryDataOrder(env: Env, orderId: string, actor = 'admin'): Promise<DataOrder> {
   const order = await getOrder(env, orderId);
@@ -634,18 +836,27 @@ export async function retryDataOrder(env: Env, orderId: string, actor = 'admin')
   if (order.orderStatus === 'delivered' || order.orderStatus === 'refunded') {
     throw new DomainError(`This order is already ${order.orderStatus}.`, 409);
   }
+  if (order.orderStatus === 'failed') throw new DomainError('This order failed and is being refunded, so it is not sent again.', 409);
   if (order.providerOrderId && order.orderStatus === 'processing') {
     throw new DomainError('The provider already accepted this order. Refresh its status instead.', 409);
   }
+  const blocker = await retryBlocker(env, order);
+  if (blocker) throw new DomainError(blocker.message, blocker.status);
   // Never buy twice: if the provider turns out to have it, follow that.
   if (order.providerSubmittedAt) {
-    const found = await findOnProvider(env, order).catch(() => null);
+    let found: EliteDataOrder | null;
+    try {
+      found = await findOnProvider(env, order, actor);
+    } catch {
+      throw new DomainError('Could not check with the provider whether it already has this order, so it was not sent again. Try again shortly.', 503);
+    }
     if (found) {
-      await checkWithProvider(env, order);
+      await checkWithProvider(env, order, actor).catch(() => null);
       throw new DomainError('The provider already has this order, so it was not sent again. Its status has been updated.', 409);
     }
   }
-  return submitToProvider(env, orderId, { force: true });
+  await logOrderEvent(env, orderId, 'retry', 'Sent again after an unknown outcome.', actor);
+  return submitToProvider(env, orderId, { force: true, trigger: actor });
 }
 
 export async function markDataOrderDelivered(env: Env, orderId: string): Promise<DataOrder> {
@@ -662,9 +873,15 @@ export async function refundDataOrderByAdmin(env: Env, orderId: string, actor = 
   if (order.orderStatus === 'delivered') throw new DomainError('This order was delivered; refund it from the payment gateway dashboard if you must.', 409);
   if (order.orderStatus === 'refunded') return order;
   if (order.paymentStatus !== 'paid') throw new DomainError('Only paid orders can be refunded.', 409);
-  // Before refunding an accepted order, make sure the network didn't deliver it.
-  if (order.providerOrderId || order.providerSubmittedAt) {
-    const delivered = await deliveredOnProvider(env, order);
+  // Before refunding an order the provider accepted (or may have, after a
+  // lost reply), make sure the network didn't deliver it.
+  if (lastAttemptMayDeliver(order) || order.needsReview) {
+    let delivered: Awaited<ReturnType<typeof deliveredOnProvider>>;
+    try {
+      delivered = await deliveredOnProvider(env, order, actor);
+    } catch {
+      throw new DomainError('Could not check with the provider whether this order was delivered, so it was not refunded. Check the provider dashboard, or try again once provider requests are resumed.', 503);
+    }
     if (delivered === 'delivered') {
       await finishDelivered(env, orderId);
       throw new DomainError('The provider reports this bundle as delivered, so it was not refunded. Its status has been updated.', 409);
@@ -694,16 +911,37 @@ const HOLD_LABEL: Record<DataHoldReason, string> = {
   provider_balance: 'Data provider wallet balance too low',
   provider_refused: 'Data provider refused the order',
   delivery_failed: 'Network could not deliver the bundle',
+  provider_paused: 'Data provider requests are paused',
+  provider_busy: 'Waiting for a free provider request slot',
 };
 
+/** Earliest next automatic retry for a temporary failure, from the attempts made so far. */
+function backoffAfter(o: DataOrder, from = Date.now()): string {
+  const retriesDone = Math.max(0, purchaseCallsOf(o) - 1);
+  const minutes = RETRY_BACKOFF_MIN[Math.min(retriesDone, RETRY_BACKOFF_MIN.length - 1)];
+  return new Date(from + minutes * 60_000).toISOString();
+}
+
 /**
- * Put a paid order on hold instead of refunding it. The hold window
- * (Settings → Payments, default 24 h) runs from payment; the operator is
- * alerted at once and the buyer told the delivery is delayed.
+ * Put a paid order on hold instead of refunding it (temporary problems
+ * only). The hold window (Settings → Payments, default 24 h) runs from
+ * payment; the operator is alerted and the buyer told the delivery is
+ * delayed, unless `quiet` (a minute's wait for a request slot) or
+ * `adminQuiet` (the circuit breaker already alerted the operator).
  */
-export async function holdOrder(env: Env, orderId: string, reason: DataHoldReason, detail: string): Promise<DataOrder> {
+export async function holdOrder(
+  env: Env,
+  orderId: string,
+  reason: DataHoldReason,
+  detail: string,
+  opts: { quiet?: boolean; adminQuiet?: boolean; nextRetryAt?: string | null } = {},
+): Promise<DataOrder> {
   const { payments } = await getSettings(env);
   const now = new Date();
+  const current = await getOrder(env, orderId);
+  const nextRetryAt = opts.nextRetryAt !== undefined
+    ? opts.nextRetryAt
+    : reason === 'provider_balance' && current ? backoffAfter(current) : null;
   const result = await runTransaction(env, async (txn) => {
     const doc = await txn.get('dataOrders', orderId);
     if (!doc) return null;
@@ -720,25 +958,29 @@ export async function holdOrder(env: Env, orderId: string, reason: DataHoldReaso
         holdDetail: detail.slice(0, 300),
         heldAt: (doc.data.heldAt as string | null) ?? now.toISOString(),
         holdUntil,
+        nextRetryAt,
         providerError: detail.slice(0, 500),
         needsReview: false,
         updatedAt: now.toISOString(),
       },
-      updateFieldPaths: ['orderStatus', 'holdReason', 'holdDetail', 'heldAt', 'holdUntil', 'providerError', 'needsReview', 'updatedAt'],
+      updateFieldPaths: ['orderStatus', 'holdReason', 'holdDetail', 'heldAt', 'holdUntil', 'nextRetryAt', 'providerError', 'needsReview', 'updatedAt'],
       precondition: doc.updateTime ? { updateTime: doc.updateTime } : { exists: true },
     });
     return { firstHold, holdUntil };
   });
   const order = (await getOrder(env, orderId))!;
   if (!result) return order;
+  if (opts.quiet) return order;
   count({ data_held: 1 });
   await logOrderEvent(env, orderId, 'on_hold', `${HOLD_LABEL[reason]}: ${detail}`);
   if (result.firstHold) {
     const amount = ((order.amountPesewas ?? 0) / 100).toFixed(2);
-    const who = order.guest ? `guest${order.customerEmail ? ` (${order.customerEmail})` : ''}` : `project ${order.projectId}`;
-    const text = `A paid data order is ON HOLD (not delivered yet).\n\nOrder: ${order.id}\nBundle: ${order.bundleLabel} (${order.network})\nTo: ${displayNumber(order.recipientNumber)}\nAmount: GH₵${amount}\nCustomer: ${who}\nReason: ${HOLD_LABEL[reason]} — ${detail}\n\nIt will be refunded automatically at ${new Date(result.holdUntil).toUTCString()} unless delivered first. Retry or refund it in admin → Data Orders → On hold.`;
-    await notifyAdmins(env, 'emailOnDataOrderHeld', `Data order on hold: ${order.bundleLabel} to ${displayNumber(order.recipientNumber)}`, text);
-    await notifyAdminsBySms(env, `ProfJero: data order on hold - ${order.bundleLabel} to ${displayNumber(order.recipientNumber)}, GHS ${amount}. ${HOLD_LABEL[reason]}. Auto-refund in ${payments.dataHoldHours}h.`);
+    if (!opts.adminQuiet) {
+      const who = order.guest ? `guest${order.customerEmail ? ` (${order.customerEmail})` : ''}` : `project ${order.projectId}`;
+      const text = `A paid data order is ON HOLD (not delivered yet).\n\nOrder: ${order.id}\nBundle: ${order.bundleLabel} (${order.network})\nTo: ${displayNumber(order.recipientNumber)}\nAmount: GH₵${amount}\nCustomer: ${who}\nReason: ${HOLD_LABEL[reason]} — ${detail}\n\nIt will be refunded automatically at ${new Date(result.holdUntil).toUTCString()} unless delivered first. Retry or refund it in admin → Data Orders → On hold.`;
+      await notifyAdmins(env, 'emailOnDataOrderHeld', `Data order on hold: ${order.bundleLabel} to ${displayNumber(order.recipientNumber)}`, text);
+      await notifyAdminsBySms(env, `ProfJero: data order on hold - ${order.bundleLabel} to ${displayNumber(order.recipientNumber)}, GHS ${amount}. ${HOLD_LABEL[reason]}. Auto-refund in ${payments.dataHoldHours}h.`);
+    }
     await tellBuyer(env, order, {
       id: `data_held__${orderId}`,
       type: 'payment',
@@ -752,34 +994,38 @@ export async function holdOrder(env: Env, orderId: string, reason: DataHoldReaso
   return order;
 }
 
+/** Did the last attempt reach the provider in a way that could still deliver? Then it must be checked first. */
+function lastAttemptMayDeliver(o: DataOrder): boolean {
+  return Boolean(o.providerOrderId) || o.holdReason === 'delivery_failed';
+}
+
 /**
  * What the provider says about the order's current attempt:
  * delivered / failed / processing, 'unknown' when it has no record, and
  * throws if the provider can't be asked (never refund or retry blindly).
  */
-async function deliveredOnProvider(env: Env, order: DataOrder): Promise<'delivered' | 'failed' | 'processing' | 'unknown'> {
-  if (order.providerOrderId) {
-    const p = await elitedata.getOrder(env, order.providerOrderId);
-    return p ? mapProviderStatus(p.status) : 'unknown';
-  }
-  const p = await findOnProvider(env, order).catch(() => null);
+async function deliveredOnProvider(env: Env, order: DataOrder, trigger: string): Promise<'delivered' | 'failed' | 'processing' | 'unknown'> {
+  const p = await findOnProvider(env, order, trigger);
   return p ? mapProviderStatus(p.status) : 'unknown';
 }
 
 /**
- * Retry a held order. First asks the provider about the last attempt so a
- * bundle is never delivered twice; then claims the order (transaction) and
- * submits a new attempt with its own reference.
+ * Retry a held order (temporary problems only: provider wallet, paused,
+ * busy). Rejections are never retried. Checks the retry limit, the 15-min
+ * gap, the 24-h rejected-number block and the circuit breaker; asks the
+ * provider about the last attempt if it may still deliver; then claims
+ * the order and sends one new attempt with its own reference.
  */
 export async function retryHeldOrder(env: Env, orderId: string, actor = 'system'): Promise<DataOrder> {
   const order = await getOrder(env, orderId);
   if (!order) throw new DomainError('Order not found.', 404);
   if (order.orderStatus !== 'on_hold') throw new DomainError(`This order is ${order.orderStatus}, not on hold.`, 409);
-  // Was the last attempt accepted? Then the provider must say it failed.
-  if (order.holdReason === 'delivery_failed' || order.providerOrderId) {
+  const blocker = await retryBlocker(env, order);
+  if (blocker) throw new DomainError(blocker.message, blocker.status);
+  if (lastAttemptMayDeliver(order)) {
     let st: Awaited<ReturnType<typeof deliveredOnProvider>>;
     try {
-      st = await deliveredOnProvider(env, order);
+      st = await deliveredOnProvider(env, order, actor);
     } catch {
       throw new DomainError('Could not confirm the last attempt with the provider, so it was not retried. Try again shortly.', 503);
     }
@@ -789,6 +1035,10 @@ export async function retryHeldOrder(env: Env, orderId: string, actor = 'system'
       await logOrderEvent(env, orderId, 'resumed', 'Provider is still delivering the last attempt.', actor);
       return (await getOrder(env, orderId))!;
     }
+  }
+  const slot = await acquireProviderSlot(env);
+  if (!slot.ok) {
+    throw new DomainError(slot.reason === 'paused' ? 'Provider requests are paused. Resume the provider first.' : 'Provider request limit reached for this minute. Try again shortly.', slot.reason === 'paused' ? 503 : 429);
   }
   const attempt = (order.attempts ?? 1) + 1;
   const claimed = await runTransaction(env, async (txn) => {
@@ -813,13 +1063,22 @@ export async function retryHeldOrder(env: Env, orderId: string, actor = 'system'
   });
   if (!claimed) return (await getOrder(env, orderId))!;
   await logOrderEvent(env, orderId, 'retry', `Delivery attempt ${attempt}.`, actor);
-  return purchaseAttempt(env, (await getOrder(env, orderId))!);
+  return purchaseAttempt(env, (await getOrder(env, orderId))!, actor);
 }
 
+/** Most automatic retries in one cron run (the per-minute limit applies on top). */
+const MAX_AUTO_RETRIES_PER_RUN = 5;
+
 /**
- * Cron (every 15 min): refund held orders whose window has ended (after
- * checking the provider didn't deliver them), and — when enabled — retry
- * the others, oldest first, while the provider balance covers them.
+ * Cron (every 15 min):
+ * 1. refund held orders whose hold window ended, and older holds that
+ *    were provider rejections (now final) — after checking the provider
+ *    didn't deliver them where it might have;
+ * 2. when enabled and the provider isn't paused, retry temporary holds
+ *    that are due (backoff 15 min / 1 h / 3 h, at most N retries, never
+ *    within 15 min of the last attempt, never to a number rejected in the
+ *    last 24 h), oldest first, while the provider balance covers them.
+ *    An order out of retries is refunded.
  */
 export async function processHeldOrders(env: Env): Promise<{ held: number; retried: number; delivered: number; refunded: number }> {
   const held = await listHeldOrders(env);
@@ -829,46 +1088,65 @@ export async function processHeldOrders(env: Env): Promise<{ held: number; retri
   const now = Date.now();
   const waiting: DataOrder[] = [];
   for (const o of held) {
-    if (o.holdUntil && new Date(o.holdUntil).getTime() <= now) {
-      let st: Awaited<ReturnType<typeof deliveredOnProvider>> = 'unknown';
-      if (o.holdReason === 'delivery_failed' || o.providerOrderId) {
-        try {
-          st = await deliveredOnProvider(env, o);
-        } catch {
-          continue; // Can't confirm: try again next run rather than refund blindly.
-        }
-      }
-      if (st === 'delivered') {
-        await finishDelivered(env, o.id);
-        delivered++;
-        continue;
-      }
-      if (st === 'processing') continue;
-      const after = await failAndRefund(env, o.id, `Not delivered within ${payments.dataHoldHours} hours (${HOLD_LABEL[o.holdReason ?? 'provider_refused']}).`);
-      if (after.orderStatus === 'refunded' || after.orderStatus === 'failed') refunded++;
-    } else {
+    const expired = Boolean(o.holdUntil && new Date(o.holdUntil).getTime() <= now);
+    const final = isFinalHold(o);
+    const outOfRetries = !final && purchaseCallsOf(o) > payments.dataMaxRetries && o.holdReason !== 'provider_paused';
+    if (!expired && !final && !outOfRetries) {
       waiting.push(o);
+      continue;
     }
-  }
-  if (payments.dataAutoRetryOnBalance && waiting.length) {
-    const retryable = waiting.filter((o) => o.holdReason !== 'provider_refused');
-    let balance: number | null = null;
-    try {
-      balance = (await elitedata.getBalance(env)).balance;
-    } catch (err) {
-      console.error('[data] balance check for held orders failed:', err);
-    }
-    for (const o of retryable) {
-      if (balance === null || balance < o.providerCostGhs) break;
+    let st: Awaited<ReturnType<typeof deliveredOnProvider>> = 'unknown';
+    if (lastAttemptMayDeliver(o)) {
       try {
-        const after = await retryHeldOrder(env, o.id, 'system:auto-retry');
-        retried++;
-        if (after.orderStatus === 'delivered') delivered++;
-        if (after.orderStatus !== 'on_hold') balance -= o.providerCostGhs;
-        else if (after.holdReason === 'provider_balance') break;
-      } catch (err) {
-        console.error(`[data] auto-retry of ${o.id} failed:`, err);
+        st = await deliveredOnProvider(env, o, 'cron:held');
+      } catch {
+        continue; // Can't confirm: try again next run rather than refund blindly.
       }
+    }
+    if (st === 'delivered') {
+      await finishDelivered(env, o.id);
+      delivered++;
+      continue;
+    }
+    if (st === 'processing') continue;
+    let after: DataOrder;
+    if (final) {
+      after = await rejectOrder(env, o.id, o.holdDetail ?? o.providerError ?? 'Provider rejected the order', true);
+    } else if (outOfRetries) {
+      after = await failAndRefund(env, o.id, `Not delivered after ${payments.dataMaxRetries} retries (${HOLD_LABEL[o.holdReason ?? 'provider_balance']}).`);
+    } else {
+      after = await failAndRefund(env, o.id, `Not delivered within ${payments.dataHoldHours} hours (${HOLD_LABEL[o.holdReason ?? 'provider_balance']}).`);
+    }
+    if (after.orderStatus === 'refunded' || after.orderStatus === 'failed') refunded++;
+  }
+  if (!payments.dataAutoRetryOnBalance || waiting.length === 0) return { held: held.length, retried, delivered, refunded };
+  if ((await getProviderGuardState(env)).open) return { held: held.length, retried, delivered, refunded };
+
+  const due = waiting.filter((o) =>
+    (!o.nextRetryAt || new Date(o.nextRetryAt).getTime() <= now) &&
+    (!o.lastAttemptAt || new Date(o.lastAttemptAt).getTime() + MIN_RETRY_GAP_MS <= now));
+  if (due.length === 0) return { held: held.length, retried, delivered, refunded };
+
+  let balance: number | null = null;
+  try {
+    balance = (await providerRead(env, 'balance', null, 'cron:held', () => elitedata.getBalance(env))).balance;
+  } catch (err) {
+    console.error('[data] balance check for held orders failed:', err);
+    return { held: held.length, retried, delivered, refunded };
+  }
+  for (const o of due) {
+    if (retried >= MAX_AUTO_RETRIES_PER_RUN) break;
+    if (balance === null || balance < o.providerCostGhs) break;
+    if (await recentRejection(env, o.recipientNumber)) continue;
+    try {
+      const after = await retryHeldOrder(env, o.id, 'system:auto-retry');
+      retried++;
+      if (after.orderStatus === 'delivered') delivered++;
+      if (after.orderStatus !== 'on_hold') balance -= o.providerCostGhs;
+      else if (after.holdReason === 'provider_balance' || after.holdReason === 'provider_paused') break;
+    } catch (err) {
+      console.error(`[data] auto-retry of ${o.id} skipped:`, err instanceof Error ? err.message : err);
+      if (err instanceof DomainError && (err.status === 503 || err.status === 429)) break;
     }
   }
   return { held: held.length, retried, delivered, refunded };

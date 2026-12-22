@@ -128,7 +128,7 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
       {catalog.data && !catalog.data.checkoutEnabled && (
         <div role="alert" className="flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-px" strokeWidth={2} />
-          {catalog.data.checkoutMessage ?? 'Payments are paused right now. Please check back shortly.'}
+          {catalog.data.checkoutMessage ?? 'Data purchases are temporarily paused. Please try again later.'}
         </div>
       )}
 

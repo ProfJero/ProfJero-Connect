@@ -36,7 +36,12 @@ export const DataOrderStatusSchema = z.enum([
   'refunded',
 ]);
 
-export const DataHoldReasonSchema = z.enum(['provider_balance', 'provider_refused', 'delivery_failed']);
+/**
+ * provider_balance / provider_paused / provider_busy are temporary and
+ * retried. provider_refused / delivery_failed are only on older orders:
+ * provider rejections are now final and refunded at once.
+ */
+export const DataHoldReasonSchema = z.enum(['provider_balance', 'provider_refused', 'delivery_failed', 'provider_paused', 'provider_busy']);
 export type DataHoldReason = z.infer<typeof DataHoldReasonSchema>;
 export type DataOrderStatus = z.infer<typeof DataOrderStatusSchema>;
 
@@ -91,6 +96,15 @@ export const DataOrderSchema = z.object({
   holdUntil: z.string().nullable().optional(),
   /** Delivery attempts made (1 = the first submission). */
   attempts: z.number().int().nonnegative().optional(),
+  /** Purchase requests actually sent to the provider for this order. */
+  purchaseCalls: z.number().int().nonnegative().optional(),
+  lastAttemptAt: z.string().nullable().optional(),
+  /** Earliest time an automatic retry may run (backoff). */
+  nextRetryAt: z.string().nullable().optional(),
+  /** The provider rejected the order: final, never sent again. */
+  rejectedAt: z.string().nullable().optional(),
+  /** Customer-safe reason for a rejection. */
+  rejectionReason: z.string().nullable().optional(),
   /** Set when a refund is claimed (lock: a refunded order is never delivered). */
   refundClaimedAt: z.string().nullable().optional(),
   /** Hosted checkout link, kept so a retried request reopens the same checkout. */

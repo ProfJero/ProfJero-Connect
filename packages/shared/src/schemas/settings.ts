@@ -79,6 +79,15 @@ export const PaymentSettingsSchema = z.object({
   dataHoldHours: z.number().int().min(1).max(168).default(24),
   /** Retry held orders by themselves once the provider balance covers them (oldest first). */
   dataAutoRetryOnBalance: z.boolean().default(true),
+  /** Stop new data bundle orders (customers see dataSalesPausedMessage). Paid orders still finish. */
+  dataSalesPaused: z.boolean().default(false),
+  dataSalesPausedMessage: z.string().trim().max(200).nullable().default(null),
+  /** Retries of a temporary failure per order (provider rejections are never retried). */
+  dataMaxRetries: z.number().int().min(0).max(3).default(3),
+  /** Most requests of any kind sent to the data provider per minute. */
+  dataProviderMaxPerMinute: z.number().int().min(1).max(120).default(20),
+  /** Failed or rejected orders in a row that stop all provider sends until an admin resumes. */
+  dataCircuitThreshold: z.number().int().min(2).max(20).default(3),
 });
 export type PaymentSettings = z.infer<typeof PaymentSettingsSchema>;
 
@@ -161,6 +170,11 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
     providerDepositFeePercent: 3,
     dataHoldHours: 24,
     dataAutoRetryOnBalance: true,
+    dataSalesPaused: false,
+    dataSalesPausedMessage: null,
+    dataMaxRetries: 3,
+    dataProviderMaxPerMinute: 20,
+    dataCircuitThreshold: 3,
   },
   notifications: {
     adminAlertEmails: [],
@@ -248,6 +262,7 @@ export const AdminAlertSchema = z.object({
     'data_orders_review',
     'data_orders_held',
     'email_failing',
+    'data_provider_paused',
     'payments_pending',
   ]),
   severity: z.enum(['info', 'warning', 'error']),
