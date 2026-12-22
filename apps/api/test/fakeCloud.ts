@@ -444,6 +444,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     }
     if (url.hostname === 'elitedatagh.com') {
       dataProvider.requests.push(`${method} ${url.pathname}${url.search}`);
+      if (dataProvider.mode === 'locked') return json({ success: false, message: 'Your account is suspended' }, 403);
       if (url.pathname === '/api/v1/bundles') return json({ success: true, bundles: dataProvider.bundles });
       if (url.pathname === '/api/v1/balance') return json({ success: true, data: { username: 'pj', balance: dataProvider.balance, currency: 'GHS', status: 'active' } });
       if (url.pathname === '/api/v1/purchase' && method === 'POST') {
@@ -454,7 +455,6 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
         if (dataProvider.mode === 'noFunds') return json({ success: false, message: 'Insufficient funds' }, 402);
         if (dataProvider.mode === 'rejectNumber') return json({ success: false, message: 'Invalid recipient number' }, 400);
         if (dataProvider.mode === 'notEligible') return json({ success: false, message: 'Number is not eligible for this bundle' }, 422);
-        if (dataProvider.mode === 'locked') return json({ success: false, message: 'Your account is suspended' }, 403);
         if (dataProvider.mode === 'throttled') return json({ success: false, message: 'Too many requests' }, 429);
         dataProvider.purchases.push(body);
         if (dataProvider.mode === 'live' || dataProvider.mode === 'lostReply') {

@@ -933,6 +933,19 @@ await step('an account problem (403) or a rate-limit reply (429) stops requests 
     assert.equal(cloud.get('systemStatus/dataProvider')!.open, true, `${mode}: stopped after one reply`);
     assert.ok(!cloud.get('dataRejectedNumbers/' + o.recipientNumber), `${mode}: the number is not blamed`);
   }
+  // A locked account stops requests even when only status checks are running.
+  resetGuard();
+  cloud.dataProvider.mode = 'live';
+  const pending = await paidOrder('0551000033');
+  cloud.dataProvider.mode = 'locked';
+  age(pending);
+  await reconcileDataOrders(h.env);
+  assert.equal(cloud.get('systemStatus/dataProvider')!.open, true, 'a 403 on a status check stops requests');
+  const asked = cloud.dataProvider.requests.length;
+  age(pending);
+  await reconcileDataOrders(h.env);
+  assert.equal(cloud.dataProvider.requests.length, asked, 'nothing more is sent');
+  cloud.dataProvider.mode = 'processing';
   // An admin can also stop requests by hand.
   resetGuard();
   const paused = await call('POST', '/admin/providers/data/provider/pause', { token: root, body: {} });

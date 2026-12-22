@@ -607,6 +607,10 @@ async function providerRead<T>(env: Env, kind: ProviderCallKind, order: DataOrde
     await logProviderCall(env, { ...base, httpStatus: 200, outcome: 'ok', message: null, ms: Date.now() - t0 });
     return r;
   } catch (err) {
+    // The account is locked or we're being rate-limited: stop every request.
+    if (err instanceof EliteDataError && [401, 403, 429].includes(err.status)) {
+      await recordPurchaseOutcome(env, err.status === 429 ? 'throttled' : 'account', `${err.status} on ${kind}: ${err.providerMessage}`);
+    }
     await logProviderCall(env, {
       ...base,
       httpStatus: err instanceof EliteDataError ? err.status : null,
