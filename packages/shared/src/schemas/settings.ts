@@ -1,3 +1,4 @@
+import { tidyAddress } from '../lib/business';
 import { z } from 'zod';
 import { AdminRoleSchema, AdminStatusSchema } from './admin';
 import { ContentRulesSchema, DEFAULT_CONTENT_RULES } from '../lib/contentRules';
@@ -17,7 +18,7 @@ export const GeneralSettingsSchema = z.object({
   /** Customer-facing support contact (customer sidebar, emails, signup). */
   supportEmail: z.string().trim().email().max(200).nullable(),
   supportPhone: z.string().trim().max(30).nullable(),
-  address: z.string().trim().max(200).nullable(),
+  address: z.string().trim().max(200).transform((v) => tidyAddress(v)).nullable(),
   /** Registered business name; the platform name is the trading name. Shown on Terms, Privacy and the footer. */
   legalName: z.string().trim().min(1).max(120).default('ProfJero Digital Studio'),
   /** Business registration number. Empty = not shown anywhere; once set it appears on Terms, Privacy and the footer. */
@@ -263,6 +264,7 @@ export const AdminAlertSchema = z.object({
     'data_orders_held',
     'email_failing',
     'data_provider_paused',
+    'data_refunds_failed',
     'payments_pending',
   ]),
   severity: z.enum(['info', 'warning', 'error']),

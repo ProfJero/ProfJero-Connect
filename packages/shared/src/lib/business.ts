@@ -27,3 +27,8 @@ export const BUSINESS_DEFAULTS: BusinessDetails = {
 export function businessDisplayName(b: Pick<BusinessDetails, 'legalName' | 'tradingName'>): string {
   return b.legalName === b.tradingName ? b.legalName : `${b.legalName} (trading as ${b.tradingName})`;
 }
+
+/** "Cape Coast,Ghana" → "Cape Coast, Ghana": one space after each comma, single spaces, no trailing full stop. */
+export function tidyAddress(v: string): string {
+  return v.replace(/\s*,\s*/g, ', ').replace(/\s{2,}/g, ' ').trim().replace(/[,.\s]+$/, '');
+}

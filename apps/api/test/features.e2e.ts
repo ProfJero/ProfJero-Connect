@@ -1424,4 +1424,43 @@ await step('GET /public/business serves the business details, and the registrati
   assert.equal((await call('GET', '/public/business')).body.business.registrationNumber, null);
 });
 
+await step('an address saved without a space after the comma is tidied ("Cape Coast,Ghana" → "Cape Coast, Ghana")', async () => {
+  const root = await h.token('root', 'root@ops.example');
+  const cur = (await call('GET', '/admin/settings', { token: root })).body.settings.general;
+  const r = await call('PUT', '/admin/settings/general', { token: root, body: { ...cur, address: 'Cape Coast,Ghana' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal((await call('GET', '/admin/settings', { token: root })).body.settings.general.address, 'Cape Coast, Ghana');
+  assert.equal((await call('GET', '/public/business')).body.business.address, 'Cape Coast, Ghana');
+  await call('PUT', '/admin/settings/general', { token: root, body: cur });
+});
+
+await step('a changed sign-in email is copied into our records at the next request (old receipts untouched)', async () => {
+  const old = await h.signUp('mover', 'mover.old@example.com', 'Mover Ltd');
+  const me = await call('GET', '/customer/me', { token: old });
+  const projectId = me.body.customer.projectId;
+  assert.equal(cloud.get(`projects/${projectId}`)!.contactEmail, 'mover.old@example.com');
+  cloud.put('payments/pay_mover_old', { projectId, email: 'mover.old@example.com', status: 'success' });
+  // Unconfirmed new address: nothing changes.
+  const unverified = await h.token('mover', 'mover.new@example.com', { claims: { email_verified: false } });
+  await call('GET', '/customer/me', { token: unverified });
+  assert.equal(cloud.get('customers/mover')!.email, 'mover.old@example.com');
+  // Confirmed: the API uses it at once and updates the records.
+  const fresh = await h.token('mover', 'mover.new@example.com');
+  const r = await call('GET', '/customer/me', { token: fresh });
+  assert.equal(r.body.customer.email, 'mover.new@example.com');
+  await new Promise((res) => setTimeout(res, 50));
+  assert.equal(cloud.get('customers/mover')!.email, 'mover.new@example.com');
+  assert.equal(cloud.get('customers/mover')!.previousEmail, 'mover.old@example.com');
+  assert.equal(cloud.get(`projects/${projectId}`)!.contactEmail, 'mover.new@example.com');
+  assert.equal(cloud.get('payments/pay_mover_old')!.email, 'mover.old@example.com', 'old receipts keep the old address');
+  // Admins too.
+  const rootNew = await h.token('root', 'root.new@ops.example');
+  await call('GET', '/admin/me', { token: rootNew });
+  await new Promise((res) => setTimeout(res, 50));
+  assert.equal(cloud.get('admins/root')!.email, 'root.new@ops.example');
+  await h.token('root', 'root@ops.example').then((t) => call('GET', '/admin/me', { token: t }));
+  await new Promise((res) => setTimeout(res, 50));
+  assert.equal(cloud.get('admins/root')!.email, 'root@ops.example');
+});
+
 finish('Features suite');

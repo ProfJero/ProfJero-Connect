@@ -109,6 +109,8 @@ export const DataOrderSchema = z.object({
   refundMethod: z.enum(['gateway', 'manual']).nullable().optional(),
   refundNote: z.string().nullable().optional(),
   refundedBy: z.string().nullable().optional(),
+  /** When admins were last emailed that this order's refund failed. */
+  refundAlertedAt: z.string().nullable().optional(),
   /** Set when a refund is claimed (lock: a refunded order is never delivered). */
   refundClaimedAt: z.string().nullable().optional(),
   /** Hosted checkout link, kept so a retried request reopens the same checkout. */

@@ -146,7 +146,9 @@ async function fillBusiness(res, env) {
   const out = new HTMLRewriter()
     .on('[data-biz]', {
       element(el) {
-        const v = clean(b[el.getAttribute('data-biz')]);
+        const key = el.getAttribute('data-biz');
+        let v = clean(b[key]);
+        if (key === 'address') v = v.replace(/\s*,\s*/g, ', ');
         if (v) el.setInnerContent(v);
       },
     })

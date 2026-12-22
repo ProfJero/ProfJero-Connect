@@ -43,7 +43,7 @@ import type { AuthVariables, Env } from '../types/env';
 import { DATA_PROVIDER_ID, ensureDataProvider } from '../services/providerBalance';
 import type { Context } from 'hono';
 import type { DataOrder, DataOrderStatus } from '@profjero/shared';
-import { listAllOrders } from '../repositories/dataOrders';
+import { listAllOrders, listRefundsNeedingAction } from '../repositories/dataOrders';
 import {
   DATA_ORDER_STATUSES,
   GUEST_PROJECT_ID,
@@ -372,6 +372,11 @@ adminProvidersRouter.get('/data/orders', requireRole('super_admin', 'admin', 'fi
     throw new HTTPException(400, { message: 'Unknown status.' });
   }
   const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 50) || 50, 1), 200);
+  if (c.req.query('refunds') === '1') {
+    const owed = await listRefundsNeedingAction(c.env, limit);
+    const [n, f] = await Promise.all([projectNames(c.env, owed.map((o) => o.projectId)), feeModel(c.env)]);
+    return c.json({ orders: owed.map((o) => toAdminOrder(o, n, f)), nextCursor: null });
+  }
   const { orders, nextCursor } = await listAllOrders(c.env, {
     status: (status as DataOrderStatus) || undefined,
     needsReview: c.req.query('review') === '1',

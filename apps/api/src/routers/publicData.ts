@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { BUSINESS_DEFAULTS, GuestDataOrderInputSchema, canonicalNetwork, type BusinessDetails, type DataOrder, type TrackedDataOrder } from '@profjero/shared';
+import { BUSINESS_DEFAULTS, tidyAddress, GuestDataOrderInputSchema, canonicalNetwork, type BusinessDetails, type DataOrder, type TrackedDataOrder } from '@profjero/shared';
 import { customerAppBaseUrl } from '../lib/origins';
 import { durableLimit, memoryLimit } from '../lib/rateLimit';
 import { isValidNormalizedPhone, normalizePhone } from '../lib/phone';
@@ -45,7 +45,7 @@ router.get('/business', async (c) => {
   const b: BusinessDetails = {
     legalName: t(g.legalName) || BUSINESS_DEFAULTS.legalName,
     tradingName: t(g.platformName) || BUSINESS_DEFAULTS.tradingName,
-    address: t(g.address) || BUSINESS_DEFAULTS.address,
+    address: (g.address ? tidyAddress(g.address) : '') || BUSINESS_DEFAULTS.address,
     phone: t(g.supportPhone) || BUSINESS_DEFAULTS.phone,
     email: t(g.supportEmail) || BUSINESS_DEFAULTS.email,
     registrationNumber: t(g.registrationNumber),
