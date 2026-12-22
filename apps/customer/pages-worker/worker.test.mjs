@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import worker from './_worker.js';
 import { pjRenderSms, pjRenderData, pjEsc, pjRenderSummary } from './pricingRender.js';
+import { pjHomeData, pjHomeQbOptions, pjHomeSms, pjHomeTestimonials, pjHomeStats, pjHomeHeroCard, dataState, pjJson } from './homeRender.js';
 
 const seen = [];
 const API = {
@@ -117,6 +118,48 @@ await step('home price cards: lowest SMS rate and the cheapest bundle per networ
   assert.match(html, /MTN data<\/h3><p class="price">GH₵4\.80<\/p><p class="rate">from, for 1GB/);
   assert.match(html, /Telecel data/);
   assert.doesNotMatch(pjRenderSummary(null, { bundles: [] }), /<div class="cards">/);
+});
+
+await step('home data prices: tabs per network, 6 shown on phones then "See all", paused keeps prices, nothing on sale shows "back soon"', async () => {
+  const sizes = ['1GB', '2GB', '3GB', '4GB', '5GB', '6GB', '8GB', '10GB'];
+  const bundles = [
+    ...sizes.map((size, i) => ({ id: 'm' + i, network: 'MTN', networkKey: 'MTN', size, sellPriceGhs: 4.8 * (i + 1) })),
+    { id: 't1', network: 'Telecel', networkKey: 'Telecel', size: '10GB', sellPriceGhs: 47.5 },
+  ];
+  const open = pjHomeData({ bundles, checkoutEnabled: true });
+  assert.equal((open.match(/role="tab"/g) || []).length, 2);
+  assert.match(open, /aria-selected="true"[^>]*><i class="dot mtn"/);
+  assert.equal((open.match(/class="bundle more"/g) || []).length, 2, 'beyond 6 per network are "more"');
+  assert.match(open, /See all 8 MTN bundles/);
+  assert.match(open, /href="\/data\?network=MTN&amp;bundle=m0" aria-label="Buy MTN 1GB, GH₵4\.80"/);
+  assert.match(open, /GH₵4\.80 per GB/);
+  const paused = pjHomeData({ bundles, checkoutEnabled: false, checkoutMessage: 'Back <soon>' });
+  assert.match(paused, /Temporarily paused\.<\/strong> Back &lt;soon&gt;/);
+  assert.match(paused, /GH₵4\.80/);
+  assert.doesNotMatch(paused, /class="b-buy" href/);
+  assert.equal(dataState({ bundles, checkoutEnabled: false }), 'paused');
+  const none = pjHomeData({ bundles: [], checkoutEnabled: true });
+  assert.match(none, /Data sales are back soon/);
+  assert.equal(dataState({ bundles: [] }), 'soon');
+  assert.match(pjHomeQbOptions({ bundles }), /<optgroup label="Telecel"><option value="t1" data-net="Telecel" data-price="47.5">10GB · GH₵47\.50/);
+  assert.match(pjHomeHeroCard({ bundles }), /MTN<\/span><span class="dc-amt">GH₵24\.00/, 'the hero card shows a real 5GB price');
+  assert.doesNotMatch(pjHomeHeroCard({ bundles: [] }), /GH₵/, 'no made-up price when nothing is on sale');
+});
+
+await step('home SMS packages, testimonials and stats: Growth recommended, nothing shown unless set, text escaped', async () => {
+  const pricing = { services: [{ service: 'sms', active: true, packages: [
+    { id: 'a', name: 'Starter', priceGhs: 20, units: 500 }, { id: 'b', name: 'Growth', priceGhs: 100, units: 2750 }, { id: 'c', name: 'Enterprise Plus', priceGhs: 5000, units: 165000 },
+  ] }] };
+  const html = pjHomeSms(pricing);
+  assert.match(html, /class="pkg rec"><span class="tag rec">Recommended<\/span><h3 class="pkg-name">Growth/);
+  assert.match(html, /Best value<\/span><h3 class="pkg-name">Enterprise Plus/);
+  assert.doesNotMatch(html, /Most popular/);
+  assert.match(html, /href="\/wallet\/add-funds\?package=b"/);
+  assert.equal(pjHomeTestimonials({ testimonials: [] }), '');
+  assert.equal(pjHomeStats({ stats: null }), '');
+  assert.match(pjHomeTestimonials({ testimonials: [{ quote: '<b>Great</b>', name: 'Ama', role: null }] }), /“&lt;b&gt;Great&lt;\/b&gt;”/);
+  assert.match(pjHomeStats({ stats: { smsDelivered: 12500, bundlesDelivered: 340 } }), /12,500<\/strong><span>SMS delivered/);
+  assert.equal(pjJson({ a: '</script>' }), '{"a":"\\u003c/script>"}');
 });
 
 console.log(`\nPages worker: ${passed} passed, 0 failed.`);

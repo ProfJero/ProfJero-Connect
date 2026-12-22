@@ -1,3 +1,12 @@
+/* Inter, self-hosted (SIL Open Font License, public/fonts/INTER-LICENSE.txt). */
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/inter-var-latin.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -23,11 +32,6 @@ body {
   border-radius: 4px;
 }
 
-/* Login page handwriting accent */
-.handwritten-text {
-  font-family: 'Caveat', cursive;
-  transform: rotate(-3deg);
-}
 
 .swoosh-underline {
   position: relative;
@@ -41,4 +45,10 @@ body {
   height: 6px;
   border-bottom: 3px solid #00d2ff;
   border-radius: 50%;
+}
+/* Login page accent (was a handwriting font; Inter keeps the page to one font file). */
+.handwritten-text {
+  font-style: italic;
+  letter-spacing: -0.01em;
+  transform: rotate(-3deg);
 }

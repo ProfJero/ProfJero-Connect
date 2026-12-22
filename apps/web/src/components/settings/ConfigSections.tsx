@@ -115,6 +115,25 @@ export function GeneralSection(props: SectionProps<GeneralSettings>) {
             <input id="g-addr" maxLength={200} disabled={ro} value={v.address ?? ''} onChange={(e) => draft.set('address', e.target.value.trim() || null)} className={inputCls} />
           </Field>
         </div>
+        <div className="md:col-span-2 border-t border-slate-200 pt-4 mt-1">
+          <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Public home page</h3>
+        </div>
+        <Field label="WhatsApp number" htmlFor="g-wa" hint="For the “Chat on WhatsApp” link on the home page. Leave empty to use the support phone.">
+          <input id="g-wa" type="tel" maxLength={30} disabled={ro} value={v.whatsappNumber ?? ''} onChange={(e) => draft.set('whatsappNumber', e.target.value.trim() || null)} className={inputCls} placeholder="Same as support phone" />
+        </Field>
+        <div>
+          <Toggle
+            id="g-stats"
+            label="Show delivery numbers"
+            description="Adds a strip with the real number of SMS and data bundles delivered, counted from the database. Turn it on once the numbers look credible."
+            checked={Boolean(v.homeShowStats)}
+            disabled={ro}
+            onChange={(on) => draft.set('homeShowStats', on)}
+          />
+        </div>
+        <div className="md:col-span-2">
+          <TestimonialsEditor value={v.homeTestimonials ?? []} disabled={ro} onChange={(list) => draft.set('homeTestimonials', list)} />
+        </div>
         <div className="md:col-span-2">
           <SaveBar dirty={draft.dirty} saving={props.saving} onReset={draft.reset} message={message} disabled={ro} />
         </div>
@@ -360,5 +379,46 @@ export function SecuritySection(props: SectionProps<SecuritySettings>) {
         <SaveBar dirty={draft.dirty} saving={props.saving} onReset={draft.reset} message={message} disabled={ro} />
       </form>
     </SectionCard>
+  );
+}
+
+type Testimonial = GeneralSettings['homeTestimonials'][number];
+
+/** Real customer quotes only. The home page hides the section while the list is empty. */
+function TestimonialsEditor({ value, disabled, onChange }: { value: Testimonial[]; disabled: boolean; onChange: (v: Testimonial[]) => void }) {
+  const set = (i: number, patch: Partial<Testimonial>) => onChange(value.map((t, j) => (j === i ? { ...t, ...patch } : t)));
+  return (
+    <div>
+      <p className="block text-[11px] font-semibold text-slate-600 mb-1">Testimonials</p>
+      <p className="text-[11px] text-slate-500 mb-2 leading-snug">
+        Add only real quotes, with the customer’s permission. The section stays hidden on the home page until you add one. Up to 6.
+      </p>
+      <ul className="space-y-3">
+        {value.map((t, i) => (
+          <li key={i} className="rounded-lg border border-slate-200 p-3 grid grid-cols-1 md:grid-cols-2 gap-2">
+            <div className="md:col-span-2">
+              <label htmlFor={`t-q-${i}`} className="sr-only">Quote {i + 1}</label>
+              <textarea id={`t-q-${i}`} rows={2} maxLength={400} disabled={disabled} value={t.quote} onChange={(e) => set(i, { quote: e.target.value })} className={inputCls} placeholder="What the customer said" />
+            </div>
+            <div>
+              <label htmlFor={`t-n-${i}`} className="sr-only">Name {i + 1}</label>
+              <input id={`t-n-${i}`} maxLength={80} disabled={disabled} value={t.name} onChange={(e) => set(i, { name: e.target.value })} className={inputCls} placeholder="Name, e.g. Ama Mensah" />
+            </div>
+            <div className="flex gap-2">
+              <label htmlFor={`t-r-${i}`} className="sr-only">Role {i + 1}</label>
+              <input id={`t-r-${i}`} maxLength={80} disabled={disabled} value={t.role ?? ''} onChange={(e) => set(i, { role: e.target.value.trim() ? e.target.value : null })} className={inputCls} placeholder="Role or organisation (optional)" />
+              <button type="button" disabled={disabled} onClick={() => onChange(value.filter((_, j) => j !== i))} className="shrink-0 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                Remove
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {value.length < 6 && (
+        <button type="button" disabled={disabled} onClick={() => onChange([...value, { quote: '', name: '', role: null }])} className="mt-2 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">
+          Add testimonial
+        </button>
+      )}
+    </div>
   );
 }

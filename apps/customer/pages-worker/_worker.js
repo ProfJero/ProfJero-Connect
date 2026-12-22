@@ -32,6 +32,7 @@
 
 /** API areas reachable through the site. Anything else under /api stays with the site. */
 import { pjRenderSms, pjRenderData, pjRenderSummary } from './pricingRender.js';
+import { pjHomeData, pjHomeQbOptions, pjHomeHeroCard, pjHomeMinRate, pjHomeSms, pjHomeStats, pjHomeTestimonials, pjJson, dataState } from './homeRender.js';
 
 /** Google Search Console ownership file, served byte-for-byte (Pages would otherwise redirect *.html to the bare path). */
 const GOOGLE_VERIFICATION = { path: '/google86d60813283da0a7.html', body: 'google-site-verification: google86d60813283da0a7.html' };
@@ -75,7 +76,8 @@ export default {
     const page = publicPageKind(url.pathname);
     if (page && res.ok && (res.headers.get('content-type') || '').includes('text/html')) {
       let out = page === 'data' ? res : await fillBusiness(res, env, ctx);
-      if (page === 'pricing' || page === 'home' || page === 'data') out = await fillPricing(out, env);
+      if (page === 'home') out = await fillHome(out, env);
+      else if (page === 'pricing' || page === 'data') out = await fillPricing(out, env);
       return withSecurityHeaders(out);
     }
     return withSecurityHeaders(res);
@@ -209,6 +211,45 @@ async function fillPricing(res, env) {
         el.removeAttribute('data-pending');
       },
     })
+    .transform(res);
+  const final = new Response(out.body, out);
+  final.headers.set('Cache-Control', 'public, max-age=60');
+  return final;
+}
+
+/* ---------- the home page ---------- */
+
+async function fillHome(res, env) {
+  const [sms, data, home] = await Promise.all([apiJson(env, '/v1/pricing'), apiJson(env, '/public/data/bundles'), apiJson(env, '/public/home')]);
+  // Fills a slot and marks it done; with no value the page's script fetches it instead.
+  const slot = (value, render) => ({
+    element(el) {
+      if (!value) return;
+      el.setInnerContent(render(value), { html: true });
+      el.removeAttribute('data-pending');
+    },
+  });
+  const reveal = (render) => ({
+    element(el) {
+      const html = home ? render(home) : '';
+      if (!html) return;
+      el.setInnerContent(html, { html: true });
+      el.removeAttribute('hidden');
+    },
+  });
+  const out = new HTMLRewriter()
+    .on('[data-live="home-data"]', slot(data, pjHomeData))
+    .on('[data-live="qb-options"]', slot(data, pjHomeQbOptions))
+    .on('[data-live="qb"]', { element(el) { if (data) el.setAttribute('data-state', dataState(data)); } })
+    .on('[data-live="hero-card"]', slot(data, pjHomeHeroCard))
+    .on('[data-live="min-rate"]', slot(sms, (v) => pjHomeMinRate(v) || '—'))
+    .on('[data-live="home-sms"]', slot(sms, pjHomeSms))
+    .on('[data-live="json-pricing"]', slot(sms, pjJson))
+    .on('[data-live="json-catalog"]', slot(data, pjJson))
+    .on('[data-live="home-stats"]', reveal(pjHomeStats))
+    .on('[data-live="home-quotes"]', reveal(pjHomeTestimonials))
+    .on('[data-check]', { element(el) { if (home) el.removeAttribute('data-check'); } })
+    .on('a[data-wa]', { element(el) { if (home && home.whatsapp) el.setAttribute('href', 'https://wa.me/' + home.whatsapp); } })
     .transform(res);
   const final = new Response(out.body, out);
   final.headers.set('Cache-Control', 'public, max-age=60');

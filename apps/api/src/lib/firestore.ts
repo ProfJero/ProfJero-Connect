@@ -331,6 +331,28 @@ export interface QueryFilter {
   value: unknown;
 }
 
+/** Number of documents matching the filters (server-side count, no documents read). */
+export async function firestoreCount(env: Env, collection: string, filters: QueryFilter[]): Promise<number> {
+  const token = await getFirestoreAccessToken(env);
+  const url = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents:runAggregationQuery`;
+  const where =
+    filters.length === 0
+      ? undefined
+      : filters.length === 1
+        ? { fieldFilter: { field: { fieldPath: filters[0].field }, op: filters[0].op, value: encodeValue(filters[0].value) } }
+        : { compositeFilter: { op: 'AND', filters: filters.map((f) => ({ fieldFilter: { field: { fieldPath: f.field }, op: f.op, value: encodeValue(f.value) } })) } };
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      structuredAggregationQuery: { structuredQuery: { from: [{ collectionId: collection }], ...(where ? { where } : {}) }, aggregations: [{ alias: 'n', count: {} }] },
+    }),
+  });
+  if (!res.ok) throw new Error(`Firestore count failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
+  const rows = (await res.json()) as Array<{ result?: { aggregateFields?: { n?: { integerValue?: string } } } }>;
+  return Number(rows[0]?.result?.aggregateFields?.n?.integerValue ?? 0);
+}
+
 export async function firestoreQuery(
   env: Env,
   collection: string,

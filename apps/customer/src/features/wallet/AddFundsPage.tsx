@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Lock, ArrowRight, Info, Check, Package, ShieldCheck, Receipt } from 'lucide-react';
 import {
   PaymentMethodSelector,
@@ -39,8 +39,12 @@ export function AddFundsPage() {
   const tiers = useMemo(() => (sms ? buildSmsTiers(sms, sms.packages.map((p) => ({ ...p, active: true }))) : []), [sms]);
   const customAvailable = tiers.length > 0;
 
+  // ?package=<id> or ?amount=<GH₵> (links from the public home page) pre-select a choice.
+  const [params] = useSearchParams();
+  const wantedPackage = params.get('package');
+  const wantedAmount = params.get('amount');
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [customGhs, setCustomGhs] = useState('');
+  const [customGhs, setCustomGhs] = useState(() => (wantedAmount && /^\d{1,6}(\.\d{1,2})?$/.test(wantedAmount) ? wantedAmount : ''));
   const [method, setMethod] = useState<PaymentMethod['id']>('mobile_money');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +53,16 @@ export function AddFundsPage() {
   const keyRef = useRef<{ intent: string; key: string } | null>(null);
 
   // Default to the first package once the catalog loads.
-  const active: Selection | null = selection ?? (packages[0] ? { kind: 'package', pkg: packages[0] } : null);
+  const linkedPkg = wantedPackage ? packages.find((p) => p.id === wantedPackage) : undefined;
+  const active: Selection | null =
+    selection ??
+    (linkedPkg
+      ? { kind: 'package', pkg: linkedPkg }
+      : customGhs && !wantedPackage && wantedAmount
+        ? { kind: 'custom' }
+        : packages[0]
+          ? { kind: 'package', pkg: packages[0] }
+          : null);
 
   const custom = useMemo(() => {
     if (!sms || customGhs.trim() === '') return null;

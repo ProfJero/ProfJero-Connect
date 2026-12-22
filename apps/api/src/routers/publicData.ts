@@ -9,6 +9,7 @@ import { GUEST_PROJECT_ID, refreshDataOrder, startDataCheckout, toCustomerOrder 
 import { dataSalesStatus } from '../services/dataProviderGuard';
 import { getOrder, listOrdersForRecipient } from '../repositories/dataOrders';
 import { getSettings } from '../services/settings';
+import { firestoreCount } from '../lib/firestore';
 import { parseBody, requireIdempotencyKey, scopedId } from './customer/helpers';
 import type { AuthVariables, Env } from '../types/env';
 
@@ -52,6 +53,43 @@ router.get('/business', async (c) => {
   };
   c.header('Cache-Control', 'public, max-age=300');
   return c.json({ business: b });
+});
+
+let homeStatsCache: { value: { smsDelivered: number; bundlesDelivered: number }; expires: number } | null = null;
+
+/** Real totals, counted on the server and cached for an hour. */
+async function homeStats(env: Env) {
+  if (homeStatsCache && homeStatsCache.expires > Date.now()) return homeStatsCache.value;
+  const [smsDelivered, bundlesDelivered] = await Promise.all([
+    firestoreCount(env, 'smsRecords', [{ field: 'status', op: 'EQUAL', value: 'delivered' }]),
+    firestoreCount(env, 'dataOrders', [{ field: 'orderStatus', op: 'EQUAL', value: 'delivered' }]),
+  ]);
+  homeStatsCache = { value: { smsDelivered, bundlesDelivered }, expires: Date.now() + 3_600_000 };
+  return homeStatsCache.value;
+}
+
+/**
+ * GET /public/home — the home page's optional extras, all set in admin →
+ * Settings → General: the WhatsApp link, the stats strip (only when turned
+ * on) and real testimonials (empty = section hidden).
+ */
+router.get('/home', async (c) => {
+  const g = (await getSettings(c.env)).general;
+  let stats: { smsDelivered: number; bundlesDelivered: number } | null = null;
+  if (g.homeShowStats) {
+    try {
+      stats = await homeStats(c.env);
+    } catch (err) {
+      console.error('[public/home] stats failed:', err instanceof Error ? err.message : err);
+    }
+  }
+  const wa = (g.whatsappNumber || g.supportPhone || BUSINESS_DEFAULTS.phone).replace(/\D/g, '');
+  c.header('Cache-Control', 'public, max-age=300');
+  return c.json({
+    whatsapp: wa ? (wa.startsWith('0') ? '233' + wa.slice(1) : wa) : null,
+    stats,
+    testimonials: g.homeTestimonials ?? [],
+  });
 });
 
 /** GET /public/data/bundles — what can be bought right now. */

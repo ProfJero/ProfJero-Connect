@@ -25,6 +25,21 @@ export const GeneralSettingsSchema = z.object({
   registrationNumber: z.string().trim().max(60).nullable().default(null),
   /** IANA zone used for daily report boundaries in the admin UI. */
   timezone: z.string().trim().min(1).max(60),
+  /** WhatsApp number for the public "Chat on WhatsApp" link. Empty = use the support phone. */
+  whatsappNumber: z.string().trim().max(30).nullable().default(null),
+  /** Show the live "messages delivered / bundles delivered" strip on the home page. Off until the numbers look credible. */
+  homeShowStats: z.boolean().default(false),
+  /** Real customer testimonials. The home page section stays hidden while this is empty. */
+  homeTestimonials: z
+    .array(
+      z.object({
+        quote: z.string().trim().min(10).max(400),
+        name: z.string().trim().min(2).max(80),
+        role: z.string().trim().max(80).nullable().default(null),
+      }),
+    )
+    .max(6)
+    .default([]),
 });
 export type GeneralSettings = z.infer<typeof GeneralSettingsSchema>;
 
@@ -152,6 +167,9 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
     supportPhone: null,
     address: null,
     timezone: 'Africa/Accra',
+    whatsappNumber: null,
+    homeShowStats: false,
+    homeTestimonials: [],
   },
   sms: {
     starterUnits: 3,

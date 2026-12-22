@@ -228,6 +228,17 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
       return json({ transaction: `txn-${++autoId}` });
     }
 
+    if (url.pathname.endsWith(':runAggregationQuery')) {
+      const q = body.structuredAggregationQuery.structuredQuery;
+      const filters: FieldFilter[] = q.where?.fieldFilter
+        ? [q.where.fieldFilter]
+        : (q.where?.compositeFilter?.filters ?? []).map((f: { fieldFilter: FieldFilter }) => f.fieldFilter);
+      const n = collectionDocs(q.from[0].collectionId)
+        .map((r) => decodeFields(r.doc.fields))
+        .filter((d) => filters.every((f) => matches(d, f))).length;
+      return json([{ result: { aggregateFields: { n: { integerValue: String(n) } } }, readTime: now() }]);
+    }
+
     if (url.pathname.endsWith(':runQuery')) {
       const q = body.structuredQuery;
       const collection = q.from[0].collectionId;
