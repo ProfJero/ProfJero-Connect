@@ -12,6 +12,8 @@
  *  - /terms, /privacy → static page with the live business details
  *                 (Settings → General) written in on the server, so readers
  *                 without JavaScript also see the registration number.
+ *  - /pricing  → static page with the live SMS and data bundle prices
+ *                 written in on the server (pages-worker/pricingRender.js).
  *  - everything else → the static site, unchanged.
  *
  * `/api` itself (no /v1) is the customer app's API-keys page, so it is left
@@ -24,6 +26,8 @@
  */
 
 /** API areas reachable through the site. Anything else under /api stays with the site. */
+import { pjRenderSms, pjRenderData } from './pricingRender.js';
+
 const API_AREAS = ['v1', 'customer', 'public', 'monitor'];
 
 function isApiPath(path) {
@@ -51,17 +55,19 @@ export default {
     }
 
     const res = await env.ASSETS.fetch(request);
-    const legal = legalKind(url.pathname);
-    if (legal && res.ok && (res.headers.get('content-type') || '').includes('text/html')) {
-      return withSecurityHeaders(await fillBusiness(res, env, ctx));
+    const page = publicPageKind(url.pathname);
+    if (page && res.ok && (res.headers.get('content-type') || '').includes('text/html')) {
+      let out = await fillBusiness(res, env, ctx);
+      if (page === 'pricing') out = await fillPricing(out, env);
+      return withSecurityHeaders(out);
     }
     return withSecurityHeaders(res);
   },
 };
 
-function legalKind(path) {
+function publicPageKind(path) {
   const p = path.replace(/\/+$/, '').replace(/\.html$/, '');
-  return p === '/terms' || p === '/privacy' ? p.slice(1) : null;
+  return p === '/terms' || p === '/privacy' || p === '/pricing' ? p.slice(1) : null;
 }
 
 /** Forward to the API with the /api prefix removed. Method, headers and body pass through. */
@@ -141,6 +147,44 @@ async function fillBusiness(res, env) {
   const final = new Response(out.body, out);
   // Details can change in admin; don't let browsers keep a stale copy for long.
   final.headers.set('Cache-Control', 'public, max-age=300');
+  return final;
+}
+
+/* ---------- live prices on /pricing ---------- */
+
+const priceCache = new Map(); // path → { value, expires }
+
+async function apiJson(env, path) {
+  const hit = priceCache.get(path);
+  if (hit && hit.expires > Date.now()) return hit.value;
+  try {
+    const req = new Request('https://api.internal' + path);
+    const res = env.API ? await env.API.fetch(req) : env.API_ORIGIN ? await fetch(new URL(path, env.API_ORIGIN)) : null;
+    if (!res || !res.ok) return hit ? hit.value : null;
+    const value = await res.json();
+    // Short cache: an admin price change shows within a minute.
+    priceCache.set(path, { value, expires: Date.now() + 60_000 });
+    return value;
+  } catch {
+    return hit ? hit.value : null;
+  }
+}
+
+async function fillPricing(res, env) {
+  const [sms, data] = await Promise.all([apiJson(env, '/v1/pricing'), apiJson(env, '/public/data/bundles')]);
+  const fill = (render, value) => ({
+    element(el) {
+      if (!value) return; // the page's own script tries again in the browser
+      el.setInnerContent(render(value), { html: true });
+      el.removeAttribute('data-pending');
+    },
+  });
+  const out = new HTMLRewriter()
+    .on('[data-live="sms"]', fill(pjRenderSms, sms))
+    .on('[data-live="data"]', fill(pjRenderData, data))
+    .transform(res);
+  const final = new Response(out.body, out);
+  final.headers.set('Cache-Control', 'public, max-age=60');
   return final;
 }
 

@@ -1465,3 +1465,10 @@ legacy (no longer used for checkout).
 - The customer app calls its own origin: Pages env `VITE_API_URL=/api` (production and preview). The Pages worker forwards `/api/{v1,customer,public,monitor}/*`; `/api` (page), admin and webhook routes are not reachable through the site. The admin app and existing API clients still use workers.dev.
 - Pages preview deployments get the same public env vars as production (they talk to the live API through the binding; Firebase sign-in on preview hosts needs the host in Firebase's authorized domains).
 - API Worker branch previews: Workers Builds previews base config = root `/apps/api`, deploy `npx wrangler preview --env production`. `[env.production.previews.vars]` in wrangler.toml. Previews get no secrets and no crons, so they can't touch live data.
+
+## Task 5 — public /pricing (2026-12-22)
+- `apps/customer/legal/pricingPage.ts` builds `pricing.html` with the shared public layout (`renderPublicPage` in legalPages.ts, now also used by Terms/Privacy; nav and footer link Pricing).
+- Prices are never baked in: the Pages worker fills `[data-live="sms"]` and `[data-live="data"]` on the server from `/v1/pricing` and `/public/data/bundles` (60 s isolate cache) with `pages-worker/pricingRender.js`. If that fails, the same functions run in the browser (inlined via Function#toString).
+- Custom-amount examples use the server's integer maths (package bands: exact units/price).
+- The worker is now bundled with esbuild in the Vite plugin (it imports pricingRender.js).
+- Linked from sign-in, sign-up, footer, legal pages; in sitemap and robots. The service charge is not mentioned on the page.

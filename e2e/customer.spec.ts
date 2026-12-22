@@ -460,6 +460,29 @@ test.describe('customer app', () => {
     await expect(page.getByText('Link Users Ltd').first()).toBeVisible();
   });
 
+  test('pricing page: live SMS and data prices from the API, FAQ, and links from sign-in, sign-up and the footer', async ({ page }) => {
+    await page.goto(`${CUSTOMER_URL}/pricing`);
+    await expect(page.getByRole('heading', { level: 1, name: 'Pricing' })).toBeVisible();
+    // The dev server has no worker, so this also exercises the in-browser fallback.
+    const sms = page.locator('[data-live="sms"]');
+    await expect(sms.getByRole('heading', { name: 'Starter' })).toBeVisible();
+    await expect(sms).toContainText('500');
+    await expect(sms).toContainText('GH₵20.00');
+    await expect(sms.locator('table tbody tr').first()).toBeVisible();
+    await expect(page.locator('[data-live="data"] table').first()).toBeVisible();
+    await expect(page.getByText('1 unit = 1 SMS page to 1 recipient')).toBeVisible();
+    await expect(page.getByText('Failed messages are refunded')).toBeVisible();
+    await page.getByText('Do units expire?').click();
+    await expect(page.getByText('Units stay in your wallet until you use them.')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Create a free account' }).first()).toHaveAttribute('href', '/signup');
+    await expect(page.getByRole('link', { name: /^Buy data/ }).first()).toHaveAttribute('href', '/data');
+    expect(await page.content()).not.toMatch(/service charge|2%/i);
+    for (const path of ['/login', '/signup', '/data']) {
+      await page.goto(`${CUSTOMER_URL}${path}`);
+      await expect(page.locator('a[href="/pricing"]').first(), path).toBeVisible();
+    }
+  });
+
   test('terms and privacy are readable without JavaScript and show the registration number once set', async ({ browser, page }) => {
     const noJs = await browser.newContext({ javaScriptEnabled: false });
     const raw = await noJs.newPage();

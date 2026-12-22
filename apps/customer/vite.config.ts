@@ -1,7 +1,10 @@
-import react from '@vitejs/plugin-react'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import react from '@vitejs/plugin-react'
+import { build as esbuild } from 'esbuild'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import { LEGAL_KINDS, renderLegalPage } from './legal/legalPages.ts'
+import { renderPricingPage } from './legal/pricingPage.ts'
 
 /**
  * Social crawlers need absolute URLs in the share tags, so index.html uses
@@ -57,21 +60,31 @@ function legalPages(mode: string): Plugin {
   }
   return {
     name: 'legal-pages',
-    generateBundle() {
+    async generateBundle() {
       if (this.meta.watchMode) return
       for (const kind of LEGAL_KINDS) {
         this.emitFile({ type: 'asset', fileName: `${kind}.html`, source: renderLegalPage(kind, opts) })
       }
-      // Pages worker: /api/v1 proxy to the API Worker + server-filled legal pages.
-      this.emitFile({ type: 'asset', fileName: '_worker.js', source: readFileSync(new URL('./pages-worker/_worker.js', import.meta.url), 'utf8') })
+      this.emitFile({ type: 'asset', fileName: 'pricing.html', source: renderPricingPage(opts) })
+      // Pages worker (API proxy, server-filled legal and pricing pages), bundled into one file.
+      const out = await esbuild({
+        entryPoints: [fileURLToPath(new URL('./pages-worker/_worker.js', import.meta.url))],
+        bundle: true,
+        format: 'esm',
+        target: 'es2022',
+        platform: 'neutral',
+        write: false,
+        legalComments: 'none',
+      })
+      this.emitFile({ type: 'asset', fileName: '_worker.js', source: out.outputFiles[0].text })
     },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const path = (req.url ?? '').split('?')[0].replace(/\.html$/, '').replace(/\/+$/, '')
         const kind = LEGAL_KINDS.find((k: string) => path === `/${k}`)
-        if (!kind) return next()
+        if (!kind && path !== '/pricing') return next()
         res.setHeader('Content-Type', 'text/html; charset=utf-8')
-        res.end(renderLegalPage(kind, opts))
+        res.end(kind ? renderLegalPage(kind, opts) : renderPricingPage(opts))
       })
     },
   }
