@@ -34,6 +34,7 @@ const RULES: ActionRule[] = [
   { method: 'PUT', pattern: /^\/admin\/providers\/data\/routing\/mapping$/, action: 'Changed data package mapping', category: 'providers' },
   { method: 'POST', pattern: /^\/admin\/providers\/data\/routing\/performance\/refresh$/, action: 'Recomputed data provider performance', category: 'providers' },
   { method: 'POST', pattern: /^\/admin\/providers\/data\/routing\/check-number$/, action: 'Checked an MTN number', category: 'providers' },
+  { method: 'POST', pattern: /^\/admin\/providers\/data\/routing\/webhooks\/(\w+)\/check$/, action: 'Checked data provider webhook', category: 'providers' },
   { method: 'POST', pattern: /^\/admin\/providers\/data\/routing\/refunds-due\/([\w-]+)\/settle$/, action: 'Marked provider refund settled', category: 'providers' },
   { method: 'PUT', pattern: /^\/admin\/settings\/(\w+)$/, action: 'Updated settings', category: 'settings' },
   { method: 'POST', pattern: /^\/admin\/admins\/([^/]+)\/reset-link$/, action: 'Issued password reset link', category: 'team' },

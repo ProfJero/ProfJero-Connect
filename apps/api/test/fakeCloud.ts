@@ -83,6 +83,8 @@ export interface FakeCloud {
     /** Number check answers by local number (default approved); precheckDown: the check returns 500. */
     approvals: Map<string, 'approved' | 'not_approved'>;
     precheckDown: boolean;
+    /** Registered webhook (GET /webhook). */
+    webhook: { url: string; active: boolean; events: string[] } | null;
   };
   /** DataPlug / JustBuy (api.dataplug.store). No references: orders are found by phone, network, size and time. */
   dataplug: {
@@ -92,6 +94,7 @@ export interface FakeCloud {
     orders: Array<{ order_id: string; id: string; phone: string; network: string; size_gb: number; status: string; amount: number; created_at: string }>;
     purchases: Array<Record<string, unknown>>;
     requests: string[];
+    webhookUrl: string | null;
   };
   /** Amount (pesewas) each checkout was initialised with at the gateway, by reference. */
   gatewayAmounts: Map<string, number>;
@@ -190,6 +193,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     requests: [],
     approvals: new Map(),
     precheckDown: false,
+    webhook: null,
   };
   const dataplug: FakeCloud['dataplug'] = {
     mode: 'processing',
@@ -204,6 +208,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     orders: [],
     purchases: [],
     requests: [],
+    webhookUrl: null,
   };
   const refunds: string[] = [];
   const missingIndexes = new Set<string>();
@@ -598,6 +603,9 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
         if (om.mode === 'lostReply') return new Response('upstream timeout', { status: 504 });
         return json({ success: true, data: orderJson(o) }, 201);
       }
+      if (path === '/webhook' && method === 'GET') {
+        return om.webhook ? json({ success: true, data: { ...om.webhook, all_events: om.webhook.events } }) : err(404, 'NOT_FOUND', 'No webhook');
+      }
       if (path === '/numbers/precheck' && method === 'POST') {
         if (om.precheckDown) return err(500, 'INTERNAL_ERROR', 'Something went wrong');
         const body = JSON.parse(String(init.body));
@@ -621,6 +629,10 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
       const h = new Headers(init.headers as HeadersInit);
       if (!(h.get('Authorization') ?? '').startsWith('Bearer ')) return json({ success: false, error: 'Unauthorized' }, 401);
       if (path === '/get-balance') return json({ success: true, data: { balance: dp.balance } });
+      if (path === '/api-webhook-settings' && method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        if (body.action === 'get') return json({ success: true, data: { url: dp.webhookUrl, enabled: dp.webhookUrl !== null, secret: 'whsec_****' } });
+      }
       if (path === '/get-packages') return json({ success: true, data: dp.packages });
       if (path === '/purchase' && method === 'POST') {
         if (dp.mode === 'network') throw new TypeError('fetch failed: ECONNRESET');

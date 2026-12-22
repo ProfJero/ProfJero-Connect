@@ -221,3 +221,12 @@ export async function orderMartNumberCheck(env: Env, phone: string): Promise<{ s
           : 'not_checked';
   return { status, message: typeof err?.message === 'string' ? err.message.slice(0, 300) : null };
 }
+
+/** OrderMart's registered webhook (GET /webhook). Never includes the signing secret. */
+export async function orderMartWebhookSettings(env: Env): Promise<{ url: string | null; active: boolean | null; events: string[] }> {
+  const r = await jsonRequest(`${base(env)}/webhook`, { method: 'GET', headers: headers(env), timeoutMs: 8_000 });
+  if (r.status === 404) return { url: null, active: null, events: [] };
+  const d = (r.json?.data ?? null) as Record<string, unknown> | null;
+  if (r.status !== 200 || !d) throw new ProviderHttpError(r.status, `Webhook settings: ${errorOf(r).message}`, r.json);
+  return { url: str(d.url), active: typeof d.active === 'boolean' ? d.active : null, events: Array.isArray(d.events) ? d.events.map(String) : [] };
+}

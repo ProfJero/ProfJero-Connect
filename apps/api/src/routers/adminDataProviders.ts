@@ -23,6 +23,7 @@ import {
 } from '../services/dataRouting';
 import { resetAlertsCache } from '../services/alerts';
 import { adminNumberCheck } from '../services/numberCheck';
+import { checkProviderWebhook, webhookSetup } from '../services/webhookCheck';
 import { getProviderPerformance, refreshProviderPerformance, shadowReport } from '../services/routingPerformance';
 import type { AuthVariables, Env } from '../types/env';
 
@@ -214,6 +215,16 @@ adminDataProvidersRouter.get('/performance', READERS, async (c) => {
 adminDataProvidersRouter.post('/performance/refresh', OPERATORS, async (c) => {
   const rows = await refreshProviderPerformance(c.env);
   return c.json({ performance: rows });
+});
+
+/** GET /webhooks — the exact webhook address each provider must call (operators only: it contains the path token). */
+adminDataProvidersRouter.get('/webhooks', OPERATORS, (c) => c.json({ webhooks: webhookSetup(c.env) }));
+
+/** POST /webhooks/:provider/check — read the provider's registered webhook with our key and compare. No secrets returned. */
+adminDataProvidersRouter.post('/webhooks/:provider/check', OPERATORS, async (c) => {
+  const p = c.req.param('provider');
+  if (p !== 'ordermart' && p !== 'dataplug') throw new HTTPException(404, { message: 'Unknown provider.' });
+  return c.json(await checkProviderWebhook(c.env, p));
 });
 
 adminDataProvidersRouter.get('/refunds-due', requireRole('super_admin', 'admin', 'finance', 'support', 'viewer'), async (c) => {

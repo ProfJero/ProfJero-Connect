@@ -362,8 +362,104 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
           </div>
         )}
       </Card>
+      {canOperate && <WebhooksCard />}
       <NumberCheckCard />
     </div>
+  );
+}
+
+interface WebhookSetupRow { provider: 'ordermart' | 'dataplug'; expectedUrl: string | null; tokenSet: boolean; signingSecretSet: boolean }
+interface WebhookCheckResult {
+  provider: 'ordermart' | 'dataplug';
+  ok: boolean;
+  keyMode: 'live' | 'test' | 'none';
+  registered: boolean;
+  active: boolean | null;
+  events: string[];
+  registeredUrlMasked: string | null;
+  urlMatches: boolean | null;
+  differsAtChar: number | null;
+  signingSecretSet: boolean;
+  problems: string[];
+}
+
+/**
+ * The exact webhook address for each provider, to copy straight from here
+ * (never retype it or copy it from a message), and a live check of what the
+ * provider has saved. Secrets are never shown.
+ */
+function WebhooksCard() {
+  const { data, error } = useApi<{ webhooks: WebhookSetupRow[] }>('/admin/providers/data/routing/webhooks');
+  const [copied, setCopied] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [results, setResults] = useState<Record<string, WebhookCheckResult>>({});
+  const [err, setErr] = useState<string | null>(null);
+  const copy = async (p: string, url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(p);
+      window.setTimeout(() => setCopied(null), 2500);
+    } catch {
+      setErr('Copy failed: select the address and copy it by hand.');
+    }
+  };
+  const check = async (p: string) => {
+    setBusy(p); setErr(null);
+    try {
+      const r = await apiFetch<WebhookCheckResult>(`/admin/providers/data/routing/webhooks/${p}/check`, { method: 'POST', body: '{}' });
+      setResults((x) => ({ ...x, [p]: r }));
+    } catch (x) {
+      setErr(x instanceof Error ? x.message : String(x));
+    } finally {
+      setBusy(null);
+    }
+  };
+  if (error) return <ErrorNote text={error.message} />;
+  if (!data) return null;
+  return (
+    <Card className="p-4 space-y-4">
+      <div>
+        <h2 className="text-sm font-bold text-slate-900">Webhooks</h2>
+        <p className="text-xs text-slate-700">Copy each address with its Copy button and paste it into the provider&apos;s webhook settings. Don&apos;t retype it or copy it from a message: the last part is a secret and must match exactly.</p>
+      </div>
+      {data.webhooks.map((w) => {
+        const name = PROVIDER_LABEL[w.provider] ?? w.provider;
+        const r = results[w.provider];
+        return (
+          <div key={w.provider} className="space-y-2 border-t border-slate-200 pt-3 first:border-0 first:pt-0">
+            <h3 className="text-xs font-bold text-slate-900">{name}</h3>
+            {w.expectedUrl ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <input readOnly aria-label={`${name} webhook address`} value={w.expectedUrl} onFocus={(e) => e.currentTarget.select()} className={cn(input, 'font-mono text-[11px] flex-1 min-w-0')} />
+                <button type="button" onClick={() => copy(w.provider, w.expectedUrl!)} className={cn(btn, 'border-slate-300 bg-white text-slate-900 hover:bg-slate-50')}>{copied === w.provider ? 'Copied' : 'Copy'}</button>
+              </div>
+            ) : (
+              <p className="text-xs font-semibold text-rose-800">The webhook token isn&apos;t set on the API yet.</p>
+            )}
+            <p className="text-[11px] text-slate-700">Signing secret on the API: <strong className={w.signingSecretSet ? 'text-emerald-800' : 'text-rose-800'}>{w.signingSecretSet ? 'set' : 'not set'}</strong></p>
+            <button type="button" onClick={() => check(w.provider)} disabled={busy !== null} className={cn(btn, 'border-[#1565c0] bg-[#1565c0] text-white hover:bg-[#0d47a1]')}>
+              {busy === w.provider ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Check {name} webhook (live)
+            </button>
+            <div aria-live="polite">
+              {r && (
+                <div data-testid={`webhook-check-${w.provider}`} className={cn('rounded-lg border p-3 text-xs', r.ok ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-rose-300 bg-rose-50 text-rose-900')}>
+                  <p className="font-bold">{r.ok ? `${name} has the right address, switched on.` : `${name}'s webhook needs attention.`}</p>
+                  <ul className="mt-1 space-y-0.5">
+                    <li>Checked with the {r.keyMode} key</li>
+                    {r.registeredUrlMasked && <li>Saved at {name}: <span className="font-mono break-all">{r.registeredUrlMasked}</span></li>}
+                    {r.urlMatches !== null && <li>Address matches: <strong>{r.urlMatches ? 'yes' : `no (differs from character ${r.differsAtChar})`}</strong></li>}
+                    {r.active !== null && <li>Switched on: <strong>{r.active ? 'yes' : 'no'}</strong></li>}
+                    {r.events.length > 0 && <li>Events: {r.events.join(', ')}</li>}
+                    {r.problems.map((x) => <li key={x} className="font-semibold">{x}</li>)}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
+      <ErrorNote text={err} />
+    </Card>
   );
 }
 

@@ -695,6 +695,34 @@ await step('performance is worked out from real attempts; number problems are no
   await routing({ mode: 'priority' });
 });
 
+await step('webhooks: admin shows the exact address; the live check compares what the provider saved, never revealing secrets', async () => {
+  const setup = await call('GET', '/admin/providers/data/routing/webhooks', { token: root });
+  assert.equal(setup.status, 200);
+  const om = setup.body.webhooks.find((w: { provider: string }) => w.provider === 'ordermart');
+  assert.equal(om.expectedUrl, `https://profjero-sms-api-prod.amoakob947.workers.dev/webhooks/data/ordermart/${OM_TOKEN}`);
+  assert.equal(om.signingSecretSet, true);
+  assert.equal((await call('GET', '/admin/providers/data/routing/webhooks', { token: viewer })).status, 403, 'the address holds a secret token: operators only');
+
+  cloud.ordermart.webhook = null;
+  let r = await call('POST', '/admin/providers/data/routing/webhooks/ordermart/check', { token: root, body: {} });
+  assert.deepEqual([r.body.ok, r.body.registered], [false, false]);
+  cloud.ordermart.webhook = { url: om.expectedUrl.slice(0, -6) + 'XXXXXX', active: true, events: ['order.processing', 'order.delivered', 'order.failed', 'order.refunded', 'number.verified'] };
+  r = await call('POST', '/admin/providers/data/routing/webhooks/ordermart/check', { token: root, body: {} });
+  assert.deepEqual([r.body.ok, r.body.urlMatches, r.body.differsAtChar], [false, false, om.expectedUrl.length - 5]);
+  assert.match(r.body.problems.join(' '), /token is different/);
+  assert.ok(!JSON.stringify(r.body).includes(OM_TOKEN.slice(0, 10)), 'no token in the answer');
+  assert.ok(!JSON.stringify(r.body).includes(OM_SECRET), 'no secret in the answer');
+  cloud.ordermart.webhook.url = om.expectedUrl;
+  r = await call('POST', '/admin/providers/data/routing/webhooks/ordermart/check', { token: root, body: {} });
+  assert.deepEqual([r.body.ok, r.body.urlMatches, r.body.keyMode], [true, true, 'test'], JSON.stringify(r.body));
+
+  cloud.dataplug.webhookUrl = `https://profjeroconnect.pages.dev/webhooks/data/dataplug/${DP_TOKEN}`;
+  r = await call('POST', '/admin/providers/data/routing/webhooks/dataplug/check', { token: root, body: {} });
+  assert.deepEqual([r.body.ok, r.body.urlMatches], [false, false]);
+  assert.match(r.body.problems.join(' '), /different address/);
+  assert.equal((await call('POST', '/admin/providers/data/routing/webhooks/elitedata/check', { token: root, body: {} })).status, 404);
+});
+
 // =====================================================================
 section('Admin');
 // =====================================================================

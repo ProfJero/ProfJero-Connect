@@ -98,12 +98,12 @@ async function performanceRows(env: Env): Promise<ProviderPerformance[]> {
 /** Score each eligible provider for an order (lower = better), best first; ties keep priority order. */
 export async function scoreProviders(
   env: Env,
-  network: string,
+  network: string | null | undefined,
   eligible: Array<{ provider: DataProviderId; costGhs: number }>,
   s: DataRoutingSettings,
 ): Promise<RoutingScore[]> {
   const rows = await performanceRows(env);
-  const net = canonicalNetwork(network) ?? network;
+  const net = canonicalNetwork(network ?? '') ?? network ?? '?';
   return eligible
     .map((e, i) => {
       const p = rows.find((r) => r.provider === e.provider && r.network === net);
