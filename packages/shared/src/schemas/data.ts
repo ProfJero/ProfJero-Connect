@@ -105,6 +105,10 @@ export const DataOrderSchema = z.object({
   rejectedAt: z.string().nullable().optional(),
   /** Customer-safe reason for a rejection. */
   rejectionReason: z.string().nullable().optional(),
+  /** 'manual': the operator refunded outside the platform and recorded it. */
+  refundMethod: z.enum(['gateway', 'manual']).nullable().optional(),
+  refundNote: z.string().nullable().optional(),
+  refundedBy: z.string().nullable().optional(),
   /** Set when a refund is claimed (lock: a refunded order is never delivered). */
   refundClaimedAt: z.string().nullable().optional(),
   /** Hosted checkout link, kept so a retried request reopens the same checkout. */

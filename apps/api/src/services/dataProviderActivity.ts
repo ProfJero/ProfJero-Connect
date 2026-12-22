@@ -47,6 +47,7 @@ export async function providerActivity(env: Env, hours: number) {
         holdReason: o.holdReason ?? null,
         providerStatus: o.providerStatus ?? null,
         providerError: o.providerError ?? null,
+        refundError: o.refundError ?? null,
         attempts: o.attempts ?? null,
         purchaseRequests: (submittedInWindow ? 1 : 0) + retries.length,
         autoRetries: retries.filter((e) => e.actor.startsWith('system')).length,

@@ -366,6 +366,42 @@ await step('a refund the gateway refuses stays visible for review', async () => 
   assert.equal(r.body.order.orderStatus, 'refunded');
 });
 
+await step('an admin can record a refund made outside the platform, with a note and an audit entry', async () => {
+  cloud.dataProvider.mode = 'reject';
+  const { order } = await buy(yaw, 'mtn_1gb', '0241230001');
+  await paidWebhook(order.id);
+  cloud.refundMode = 'error';
+  await call('POST', `/admin/providers/data/orders/${order.id}/refund`, { token: root, body: {} });
+  cloud.refundMode = 'ok';
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'failed');
+  const refundsBefore = cloud.refunds.length;
+  // A note is required; viewers and support can't.
+  assert.equal((await call('POST', `/admin/providers/data/orders/${order.id}/mark-refunded`, { token: root, body: {} })).status, 400);
+  assert.equal((await call('POST', `/admin/providers/data/orders/${order.id}/mark-refunded`, { token: viewer, body: { note: 'x refunded' } })).status, 403);
+  const r = await call('POST', `/admin/providers/data/orders/${order.id}/mark-refunded`, { token: root, body: { note: 'Refunded via Paystack dashboard, 22 Dec' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.order.orderStatus, 'refunded');
+  assert.equal(r.body.order.refundMethod, 'manual');
+  assert.equal(r.body.order.refundNote, 'Refunded via Paystack dashboard, 22 Dec');
+  assert.equal(r.body.order.refundError, null);
+  assert.equal(cloud.refunds.length, refundsBefore, 'nothing sent to the gateway');
+  assert.ok(cloud.list('dataOrderEvents').some((e) => e.data.orderId === order.id && e.data.event === 'refunded_manually'));
+  const audit = cloud.list('auditLogs').find((d) => d.data.action === 'Marked data order refunded manually' && d.data.targetId === order.id);
+  assert.ok(audit, 'audited');
+  assert.equal((audit!.data.details as { note: string }).note, 'Refunded via Paystack dashboard, 22 Dec');
+  const got = await call('GET', `/customer/data/orders/${order.id}`, { token: yaw });
+  assert.equal(got.body.order.orderStatus, 'refunded');
+  // Not twice; never for an order the provider may still deliver.
+  assert.equal((await call('POST', `/admin/providers/data/orders/${order.id}/mark-refunded`, { token: root, body: { note: 'again' } })).status, 409);
+  cloud.dataProvider.mode = 'live';
+  const { order: live } = await buy(yaw, 'mtn_1gb', '0241230002');
+  await paidWebhook(live.id);
+  const blocked = await call('POST', `/admin/providers/data/orders/${live.id}/mark-refunded`, { token: root, body: { note: 'refunded by MoMo' } });
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.body.error.message, /may still deliver/);
+  cloud.dataProvider.mode = 'processing';
+});
+
 // =====================================================================
 section('Live provider replies and automatic status');
 // =====================================================================
