@@ -1,3 +1,4 @@
+import { syncEmailFromToken } from '../services/emailSync';
 import type { MiddlewareHandler } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { AdminSchema } from '@profjero/shared';
@@ -33,7 +34,7 @@ export const requireAuth: MiddlewareHandler<{
 
   const parsed = AdminSchema.safeParse({
     uid: verified.uid,
-    email: doc.data.email ?? verified.email ?? '',
+    email: syncEmailFromToken(c, 'admins', verified.uid, doc.data.email as string | undefined, verified),
     displayName: doc.data.displayName ?? null,
     role: doc.data.role,
     status: doc.data.status,

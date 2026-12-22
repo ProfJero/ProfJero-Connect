@@ -374,6 +374,23 @@ await step('an admin can record a refund made outside the platform, with a note 
   await call('POST', `/admin/providers/data/orders/${order.id}/refund`, { token: root, body: {} });
   cloud.refundMode = 'ok';
   assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'failed');
+  // A failed refund: one email to admins with order, phone and amount; a red alert; on the action list.
+  const mail = cloud.emails.filter((e) => /Refund failed/.test(e.subject) && e.text.includes(order.id));
+  assert.equal(mail.length, 1, 'one alert email');
+  assert.match(mail[0].text, /024 123 0001|0241230001/);
+  assert.match(mail[0].text, /GH₵\d+\.\d\d/);
+  assert.match(mail[0].text, /Gateway reply:/);
+  const alerts = await call('GET', '/admin/alerts', { token: root });
+  const refundAlert = alerts.body.alerts.find((a: { type: string }) => a.type === 'data_refunds_failed');
+  assert.ok(refundAlert, 'red alert shown');
+  assert.equal(refundAlert.severity, 'error');
+  const owed = await call('GET', '/admin/providers/data/orders?refunds=1', { token: root });
+  assert.ok(owed.body.orders.some((o: { id: string }) => o.id === order.id));
+  // Trying again while the gateway still refuses doesn't send a second email.
+  cloud.refundMode = 'error';
+  await call('POST', `/admin/providers/data/orders/${order.id}/refund`, { token: root, body: {} });
+  cloud.refundMode = 'ok';
+  assert.equal(cloud.emails.filter((e) => /Refund failed/.test(e.subject) && e.text.includes(order.id)).length, 1);
   const refundsBefore = cloud.refunds.length;
   // A note is required; viewers and support can't.
   assert.equal((await call('POST', `/admin/providers/data/orders/${order.id}/mark-refunded`, { token: root, body: {} })).status, 400);
@@ -391,6 +408,10 @@ await step('an admin can record a refund made outside the platform, with a note 
   assert.equal((audit!.data.details as { note: string }).note, 'Refunded via Paystack dashboard, 22 Dec');
   const got = await call('GET', `/customer/data/orders/${order.id}`, { token: yaw });
   assert.equal(got.body.order.orderStatus, 'refunded');
+  const after = await call('GET', '/admin/providers/data/orders?refunds=1', { token: root });
+  assert.ok(!after.body.orders.some((o: { id: string }) => o.id === order.id), 'off the action list');
+  const alertsAfter = await call('GET', '/admin/alerts', { token: root });
+  assert.ok(!alertsAfter.body.alerts.some((a: { type: string }) => a.type === 'data_refunds_failed'), 'alert cleared');
   // Not twice; never for an order the provider may still deliver.
   assert.equal((await call('POST', `/admin/providers/data/orders/${order.id}/mark-refunded`, { token: root, body: { note: 'again' } })).status, 409);
   cloud.dataProvider.mode = 'live';

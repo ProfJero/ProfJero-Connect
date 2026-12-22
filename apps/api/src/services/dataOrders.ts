@@ -24,6 +24,7 @@ import {
 } from './dataProviderGuard';
 import { emailAddress, notifyProject, type NotifyArgs } from './notifications';
 import { notifyAdmins } from './adminNotify';
+import { resetAlertsCache } from './alerts';
 import type { Env } from '../types/env';
 
 /**
@@ -554,7 +555,32 @@ export async function refundOrder(env: Env, orderId: string): Promise<DataOrder>
   }
   const res = await refundTransaction(env, order.paymentReference);
   if (!res.ok) {
-    await updateOrder(env, orderId, { orderStatus: 'failed', needsReview: true, refundError: res.status.slice(0, 300) });
+    const now = new Date().toISOString();
+    // One email per failure, not one per retry: again only if the reason changed or 12 hours passed.
+    const alert = order.refundError !== res.status.slice(0, 300) || !order.refundAlertedAt
+      || Date.parse(order.refundAlertedAt) < Date.now() - 12 * 3600_000;
+    await updateOrder(env, orderId, {
+      orderStatus: 'failed',
+      needsReview: true,
+      refundError: res.status.slice(0, 300),
+      ...(alert ? { refundAlertedAt: now } : {}),
+    });
+    await logOrderEvent(env, orderId, 'refund_failed', res.status.slice(0, 300));
+    resetAlertsCache();
+    if (alert) {
+      const amount = `GH₵${((order.amountPesewas ?? Math.round(order.sellPriceGhs * 100)) / 100).toFixed(2)}`;
+      await notifyAdmins(
+        env,
+        'emailOnIncidents',
+        `Refund failed: ${amount} for ${displayNumber(order.recipientNumber)}`,
+        `The payment gateway refused the refund for data order ${orderId}.\n\n`
+          + `Bundle: ${order.bundleLabel} to ${displayNumber(order.recipientNumber)}\n`
+          + `Customer phone: ${displayNumber(order.recipientNumber)}${order.customerEmail ? ` · ${order.customerEmail}` : ''}${order.projectId ? ` · account ${order.projectId}` : ' · guest order'}\n`
+          + `Amount: ${amount} (payment ${order.paymentReference})\n`
+          + `Gateway reply: ${res.status.slice(0, 300)}\n\n`
+          + 'The customer has not been refunded yet. In admin → Data Orders → Refunds needing action, click Refund to try again (for example after topping up your Paystack balance), or Mark refunded if you paid them back another way.',
+      );
+    }
     await tellBuyer(env, order, {
       id: `data_failed__${orderId}`,
       type: 'payment',
@@ -567,6 +593,7 @@ export async function refundOrder(env: Env, orderId: string): Promise<DataOrder>
   }
   const now = new Date().toISOString();
   await updateOrder(env, orderId, { orderStatus: 'refunded', refundedAt: now, refundError: null, needsReview: false });
+  if (order.refundError) resetAlertsCache();
   count({ data_refunded: 1 });
   await tellBuyer(env, order, {
     id: `data_refunded__${orderId}`,
@@ -929,6 +956,7 @@ export async function markDataOrderRefundedManually(env: Env, orderId: string, n
     refundedBy: actor,
   });
   await logOrderEvent(env, orderId, 'refunded_manually', clean.slice(0, 300), actor);
+  resetAlertsCache();
   count({ data_refunded: 1 });
   await tellBuyer(env, order, {
     id: `data_refunded__${orderId}`,

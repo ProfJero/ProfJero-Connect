@@ -56,6 +56,7 @@ function parse(id: string, d: Record<string, unknown>): DataOrder {
     refundMethod: (d.refundMethod as 'gateway' | 'manual' | null) ?? null,
     refundNote: (d.refundNote as string | null) ?? null,
     refundedBy: (d.refundedBy as string | null) ?? null,
+    refundAlertedAt: (d.refundAlertedAt as string | null) ?? null,
     refundClaimedAt: (d.refundClaimedAt as string | null) ?? null,
     checkoutUrl: (d.checkoutUrl as string | null) ?? null,
     customerEmail: (d.customerEmail as string | null) ?? null,
@@ -167,6 +168,20 @@ export async function listOrdersPendingReconciliation(
  * Every project's orders, newest first (admin). Optional status filter.
  * Requires composite index: dataOrders(orderStatus ASC, createdAt DESC).
  */
+/**
+ * Paid orders whose refund failed at the gateway and still need someone to
+ * act (refund again, or record a refund made outside the platform).
+ * Single-field query (no extra index); newest first.
+ */
+export async function listRefundsNeedingAction(env: Env, limit = 100): Promise<DataOrder[]> {
+  const docs = await firestoreQuery(env, COLLECTION, [{ field: 'orderStatus', op: 'EQUAL', value: 'failed' }], { limit: 300 });
+  return docs
+    .map((d) => parse(d.id, d.data))
+    .filter((o) => o.paymentStatus === 'paid' && Boolean(o.refundError))
+    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+    .slice(0, limit);
+}
+
 export async function listAllOrders(
   env: Env,
   opts: { status?: DataOrderStatus; needsReview?: boolean; limit?: number; before?: string } = {},

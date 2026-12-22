@@ -1,3 +1,4 @@
+import { listRefundsNeedingAction } from '../repositories/dataOrders';
 import { detectIncidents } from './monitoring';
 import type { AdminAlert } from '@profjero/shared';
 import { firestoreQuery } from '../lib/firestore';
@@ -43,7 +44,7 @@ export async function computeAlerts(env: Env, seenAt: string | null): Promise<Ad
 
 async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>> {
   const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
-  const [settings, pendingAssign, pendingValues, wallets, projects, providers, failedPayments, unknownRecords, newCustomers, jobs, reviewOrders, heldOrders, emailHealth, pendingPayments, dataGuard] =
+  const [settings, pendingAssign, pendingValues, wallets, projects, providers, failedPayments, unknownRecords, newCustomers, jobs, reviewOrders, heldOrders, emailHealth, pendingPayments, dataGuard, failedRefunds] =
     await Promise.all([
       getSettings(env),
       listPendingAssignments(env),
@@ -60,6 +61,7 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       getEmailHealth(env),
       firestoreQuery(env, 'payments', [{ field: 'status', op: 'EQUAL', value: 'pending' }]),
       getProviderGuardState(env),
+      listRefundsNeedingAction(env, 50),
     ]);
 
   const names = new Map(projects.map((p) => [p.id, p.name]));
@@ -147,6 +149,22 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
   }
 
   // Data provider requests stopped by the circuit breaker (or by hand).
+  // A customer is owed money the gateway would not pay back: stays until refunded or marked refunded.
+  if (failedRefunds.length > 0) {
+    const total = failedRefunds.reduce((n, o) => n + (o.amountPesewas ?? Math.round(o.sellPriceGhs * 100)), 0) / 100;
+    const first = failedRefunds[0];
+    alerts.push({
+      id: 'data_refunds_failed',
+      type: 'data_refunds_failed',
+      severity: 'error',
+      title: `${plural(failedRefunds.length, 'refund')} need${failedRefunds.length === 1 ? 's' : ''} action (GH₵${total.toFixed(2)})`,
+      body: `The payment gateway refused ${failedRefunds.length === 1 ? 'a refund' : 'these refunds'}${first.refundError ? ` ("${first.refundError}")` : ''}. Refund again once the gateway balance covers it, or mark refunded if you paid the customer another way.`,
+      link: '/providers/data/orders?filter=refunds',
+      count: failedRefunds.length,
+      latestAt: newest(failedRefunds.map((o) => o.updatedAt)),
+    });
+  }
+
   if (dataGuard.open) {
     alerts.push({
       id: 'data_provider_paused',
@@ -209,16 +227,18 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
   }
 
   const stuckCutoff = new Date(Date.now() - 60 * 60_000).toISOString();
-  if (reviewOrders.length > 0) {
+  const refundIds = new Set(failedRefunds.map((o) => o.id));
+  const otherReview = reviewOrders.filter((d) => !refundIds.has(d.id));
+  if (otherReview.length > 0) {
     alerts.push({
       id: 'data_orders_review',
       type: 'data_orders_review',
       severity: 'error',
-      title: `${plural(reviewOrders.length, 'paid data order')} need${reviewOrders.length === 1 ? 's' : ''} attention`,
+      title: `${plural(otherReview.length, 'paid data order')} need${otherReview.length === 1 ? 's' : ''} attention`,
       body: 'The customer paid but delivery or the refund is unconfirmed. Check the provider, then retry, mark delivered or refund.',
       link: '/providers/data/orders?review=1',
-      count: reviewOrders.length,
-      latestAt: newest(reviewOrders.map((d) => String(d.data.updatedAt))),
+      count: otherReview.length,
+      latestAt: newest(otherReview.map((d) => String(d.data.updatedAt))),
     });
   }
 

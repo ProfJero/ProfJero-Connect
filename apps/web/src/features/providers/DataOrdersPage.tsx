@@ -60,6 +60,7 @@ const FILTERS: Array<{ id: string; label: string; query: string }> = [
   { id: 'all', label: 'All', query: '' },
   { id: 'on_hold', label: 'On hold', query: 'status=on_hold' },
   { id: 'review', label: 'Needs attention', query: 'review=1' },
+  { id: 'refunds', label: 'Refunds needing action', query: 'refunds=1' },
   { id: 'processing', label: 'Pending', query: 'status=processing' },
   { id: 'delivered', label: 'Delivered', query: 'status=delivered' },
   { id: 'failed', label: 'Failed', query: 'status=failed' },
@@ -256,7 +257,7 @@ export function DataOrdersPage() {
               className={cn(
                 'px-3 py-1.5 rounded-lg text-xs font-semibold border transition',
                 f.id === filterId
-                  ? f.id === 'review' ? 'bg-rose-600 border-rose-600 text-white' : 'bg-[#1976d2] border-[#1976d2] text-white'
+                  ? f.id === 'review' || f.id === 'refunds' ? 'bg-rose-600 border-rose-600 text-white' : 'bg-[#1976d2] border-[#1976d2] text-white'
                   : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50',
               )}
             >
@@ -310,8 +311,8 @@ export function DataOrdersPage() {
         <Card className="p-10 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-slate-500" /></Card>
       ) : orders.length === 0 ? (
         <Card className="p-12 text-center">
-          {filterId === 'review' ? <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto mb-3" strokeWidth={1.5} /> : <Clock className="w-10 h-10 text-slate-400 mx-auto mb-3" strokeWidth={1.5} />}
-          <p className="text-sm font-semibold text-slate-800">{filterId === 'review' ? 'Nothing needs attention' : q ? 'No orders match your search' : 'No orders here yet'}</p>
+          {filterId === 'review' || filterId === 'refunds' ? <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto mb-3" strokeWidth={1.5} /> : <Clock className="w-10 h-10 text-slate-400 mx-auto mb-3" strokeWidth={1.5} />}
+          <p className="text-sm font-semibold text-slate-800">{filterId === 'refunds' ? 'No refunds need action' : filterId === 'review' ? 'Nothing needs attention' : q ? 'No orders match your search' : 'No orders here yet'}</p>
           <p className="text-xs text-slate-600 mt-1">Orders appear as soon as customers start a data checkout.</p>
         </Card>
       ) : (

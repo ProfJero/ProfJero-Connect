@@ -1,3 +1,4 @@
+import { syncEmailFromToken } from '../services/emailSync';
 import type { MiddlewareHandler } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { CustomerSchema } from '@profjero/shared';
@@ -82,7 +83,7 @@ export const customerAuth: MiddlewareHandler<{
 
   const parsed = CustomerSchema.safeParse({
     uid: verified.uid,
-    email: doc.data.email ?? verified.email ?? '',
+    email: syncEmailFromToken(c, 'customers', verified.uid, doc.data.email as string | undefined, verified, doc.data.projectId as string | undefined),
     displayName: doc.data.displayName ?? null,
     phone: doc.data.phone ?? null,
     organisationName: doc.data.organisationName ?? null,
