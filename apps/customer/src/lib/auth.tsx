@@ -317,6 +317,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsub = onAuthStateChanged(firebaseAuth, async (fbUser) => {
       // Never show one person's cached data to the next.
       invalidateApiCache();
+      // Lets the public home page send signed-in visitors on to the app.
+      // Holds no account data.
+      try {
+        if (fbUser) localStorage.setItem('pj_signed_in', '1');
+        else localStorage.removeItem('pj_signed_in');
+      } catch {
+        /* storage blocked */
+      }
       await loadCustomer(fbUser);
       if (mountedRef.current) setIsReady(true);
     });

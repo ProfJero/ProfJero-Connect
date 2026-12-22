@@ -10,6 +10,7 @@
 # Security: no other site may show these pages inside a frame (stops
 # clickjacking); no camera/microphone/location access is ever needed.
 /*
+  X-Robots-Tag: noindex, nofollow
   X-Frame-Options: DENY
   Content-Security-Policy: frame-ancestors 'none'
   Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()

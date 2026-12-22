@@ -14,6 +14,11 @@
  *                 without JavaScript also see the registration number.
  *  - /pricing  → static page with the live SMS and data bundle prices
  *                 written in on the server (pages-worker/pricingRender.js).
+ *  - /         → the public home page (home.html), with live prices and
+ *                 business details written in on the server.
+ *  - /data     → data.html (the app's page with a pre-rendered summary);
+ *                 its bundle table is filled on the server.
+ *  - /google…html → the Search Console verification file, exactly.
  *  - everything else → the static site, unchanged.
  *
  * `/api` itself (no /v1) is the customer app's API-keys page, so it is left
@@ -26,7 +31,10 @@
  */
 
 /** API areas reachable through the site. Anything else under /api stays with the site. */
-import { pjRenderSms, pjRenderData } from './pricingRender.js';
+import { pjRenderSms, pjRenderData, pjRenderSummary } from './pricingRender.js';
+
+/** Google Search Console ownership file, served byte-for-byte (Pages would otherwise redirect *.html to the bare path). */
+const GOOGLE_VERIFICATION = { path: '/google86d60813283da0a7.html', body: 'google-site-verification: google86d60813283da0a7.html' };
 
 const API_AREAS = ['v1', 'customer', 'public', 'monitor'];
 
@@ -53,12 +61,21 @@ export default {
     if (isApiPath(url.pathname)) {
       return proxyToApi(request, url, env);
     }
+    if (url.pathname === GOOGLE_VERIFICATION.path) {
+      return withSecurityHeaders(new Response(GOOGLE_VERIFICATION.body, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=3600' } }));
+    }
+    // One address for the home page.
+    if (url.pathname === '/home' || url.pathname === '/home.html') {
+      return Response.redirect(url.origin + '/' + url.search, 301);
+    }
 
-    const res = await env.ASSETS.fetch(request);
+    const res = url.pathname === '/'
+      ? await env.ASSETS.fetch(new Request(url.origin + '/home', request))
+      : await env.ASSETS.fetch(request);
     const page = publicPageKind(url.pathname);
     if (page && res.ok && (res.headers.get('content-type') || '').includes('text/html')) {
-      let out = await fillBusiness(res, env, ctx);
-      if (page === 'pricing') out = await fillPricing(out, env);
+      let out = page === 'data' ? res : await fillBusiness(res, env, ctx);
+      if (page === 'pricing' || page === 'home' || page === 'data') out = await fillPricing(out, env);
       return withSecurityHeaders(out);
     }
     return withSecurityHeaders(res);
@@ -66,8 +83,9 @@ export default {
 };
 
 function publicPageKind(path) {
+  if (path === '/') return 'home';
   const p = path.replace(/\/+$/, '').replace(/\.html$/, '');
-  return p === '/terms' || p === '/privacy' || p === '/pricing' ? p.slice(1) : null;
+  return p === '/terms' || p === '/privacy' || p === '/pricing' || p === '/data' ? p.slice(1) : null;
 }
 
 /** Forward to the API with the /api prefix removed. Method, headers and body pass through. */
@@ -182,6 +200,13 @@ async function fillPricing(res, env) {
   const out = new HTMLRewriter()
     .on('[data-live="sms"]', fill(pjRenderSms, sms))
     .on('[data-live="data"]', fill(pjRenderData, data))
+    .on('[data-live="summary"]', {
+      element(el) {
+        if (!sms && !data) return;
+        el.setInnerContent(pjRenderSummary(sms, data), { html: true });
+        el.removeAttribute('data-pending');
+      },
+    })
     .transform(res);
   const final = new Response(out.body, out);
   final.headers.set('Cache-Control', 'public, max-age=60');
