@@ -189,8 +189,8 @@ await step('price sync stores each provider\'s packages and the comparison maps 
   const r = await call('POST', '/admin/providers/data/routing/providers/ordermart/sync', { token: root });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   await call('POST', '/admin/providers/data/routing/providers/dataplug/sync', { token: root });
-  assert.equal(cloud.get('providerPackages/ordermart')!.packages.length, 4);
-  assert.equal(cloud.get('providerPackages/dataplug')!.packages.length, 5);
+  assert.equal((cloud.get('providerPackages/ordermart')!.packages as unknown[]).length, 4);
+  assert.equal((cloud.get('providerPackages/dataplug')!.packages as unknown[]).length, 5);
   const cmp = await call('GET', '/admin/providers/data/routing/comparison', { token: viewer });
   assert.equal(cmp.status, 200, JSON.stringify(cmp.body));
   const row = cmp.body.rows.find((x: { bundleId: string }) => x.bundleId === 'mtn_1gb');
@@ -229,7 +229,7 @@ await step('an order goes to the first provider in priority order, with our refe
   const a = attempts(id);
   assert.equal(a.length, 1);
   assert.deepEqual([a[0].provider, a[0].status, a[0].expectedCostGhs, a[0].chargedGhs], ['ordermart', 'processing', 3.9, 3.9]);
-  assert.equal(o.routing.chosen, 'ordermart');
+  assert.equal((o.routing as { chosen: string }).chosen, 'ordermart');
 });
 
 await step('a signed webhook delivers it; repeats, forged, stale and wrong-path events change nothing', async () => {
@@ -444,7 +444,7 @@ await step('a provider whose cost is above our price, or whose cached wallet is 
   assert.match(JSON.stringify(order(id).routing), /Wallet/);
   cloud.put('systemStatus/dataProvider_ordermart', { ...cloud.get('systemStatus/dataProvider_ordermart')!, cachedBalance: 300 });
   const pk = cloud.get('providerPackages/ordermart')!;
-  cloud.put('providerPackages/ordermart', { ...pk, packages: pk.packages.map((p: { code: string }) => (p.code === 'MTN-1GB' ? { ...p, costGhs: 99 } : p)) });
+  cloud.put('providerPackages/ordermart', { ...pk, packages: (pk.packages as Array<{ code: string }>).map((p) => (p.code === 'MTN-1GB' ? { ...p, costGhs: 99 } : p)) });
   clearRoutingMemo();
   const id2 = await buyAndPay('mtn_1gb', '0241234516');
   assert.equal(order(id2).provider, 'dataplug');
