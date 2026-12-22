@@ -13,8 +13,9 @@ export function LoginPage() {
   const { isAuthenticated, isReady, needsSetup, needsVerification } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const redirectTo =
-    (location.state as LocationState)?.from?.pathname ?? '/dashboard';
+  const from = (location.state as LocationState)?.from;
+  // Keep the query too (e.g. /wallet/add-funds?package=… from the home page).
+  const redirectTo = from?.pathname ? from.pathname + ((from as { search?: string }).search ?? '') : '/dashboard';
 
   useEffect(() => {
     if (!isReady) return;

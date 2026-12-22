@@ -12,4 +12,10 @@ export const SUPPORT_EMAIL: string | null = import.meta.env.VITE_SUPPORT_EMAIL |
  * https://profjeroconnect.pages.dev/api. Falls back to the API Worker's own
  * address, which always keeps working.
  */
-export const PUBLIC_API_URL: string = (import.meta.env.VITE_PUBLIC_API_URL || import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:|\/|$)/i;
+const configuredPublicApi = (import.meta.env.VITE_PUBLIC_API_URL || import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+/** A local address is only ever shown when the page itself runs locally. */
+export const PUBLIC_API_URL: string =
+  LOCAL.test(configuredPublicApi) && typeof window !== 'undefined' && !LOCAL.test(window.location.origin)
+    ? `${window.location.origin}/api`
+    : configuredPublicApi;

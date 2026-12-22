@@ -72,7 +72,9 @@ function legalPages(mode: string): Plugin {
       }
       this.emitFile({ type: 'asset', fileName: 'pricing.html', source: renderPricingPage(opts) })
       // Served at / by the Pages worker (home.html would otherwise be /home).
-      this.emitFile({ type: 'asset', fileName: 'home.html', source: renderHomePage(opts) })
+      this.emitFile({ type: 'asset', fileName: 'home.html', source: renderHomePage({ ...opts, publicApiUrl: publicApi }) })
+      // The home page's small script (tabs, quick buy, calculator), shared pricing maths included.
+      this.emitFile({ type: 'asset', fileName: 'home.js', source: await buildHomeScript(true) })
       // Pages worker (API proxy, server-filled legal and pricing pages), bundled into one file.
       const out = await esbuild({
         entryPoints: [fileURLToPath(new URL('./pages-worker/_worker.js', import.meta.url))],
@@ -102,16 +104,52 @@ function legalPages(mode: string): Plugin {
         const path = (req.url ?? '').split('?')[0].replace(/\.html$/, '').replace(/\/+$/, '')
         const kind = LEGAL_KINDS.find((k: string) => path === `/${k}`)
         const home = path === '' && !(req.url ?? '').includes('?app')
+        if (path === '/home.js') {
+          buildHomeScript(false).then((js) => {
+            res.setHeader('Content-Type', 'text/javascript; charset=utf-8')
+            res.end(js)
+          }, next)
+          return
+        }
         if (!kind && path !== '/pricing' && !home) return next()
         res.setHeader('Content-Type', 'text/html; charset=utf-8')
-        res.end(kind ? renderLegalPage(kind, opts) : home ? renderHomePage(opts) : renderPricingPage(opts))
+        res.end(kind ? renderLegalPage(kind, opts) : home ? renderHomePage({ ...opts, publicApiUrl: publicApi }) : renderPricingPage(opts))
       })
     },
   }
 }
 
+/** Bundles legal/homeClient.ts (and the shared pricing code it imports) into one small file. */
+async function buildHomeScript(minify: boolean): Promise<string> {
+  const out = await esbuild({
+    entryPoints: [fileURLToPath(new URL('./legal/homeClient.ts', import.meta.url))],
+    bundle: true,
+    format: 'iife',
+    target: 'es2019',
+    minify,
+    write: false,
+    legalComments: 'none',
+  })
+  return out.outputFiles[0].text
+}
+
 // https://vite.dev/config/
+/**
+ * Cloudflare builds must never ship a local API address (it would show in
+ * the API docs and break the app). Fails the build instead.
+ */
+function noLocalhostOnCloudflare(mode: string) {
+  if (!process.env.CF_PAGES) return
+  const env = loadEnv(mode, process.cwd(), '')
+  for (const key of ['VITE_API_URL', 'VITE_PUBLIC_API_URL', 'VITE_SITE_URL']) {
+    if (/localhost|127\.0\.0\.1|0\.0\.0\.0/i.test(env[key] ?? '')) {
+      throw new Error(`${key} points at a local address (${env[key]}). Set the real address in the Pages project settings.`)
+    }
+  }
+}
+
 export default defineConfig(({ mode }) => {
+  noLocalhostOnCloudflare(mode)
   const v = appVersion()
   return {
   plugins: [react(), siteUrl(mode), v.plugin, legalPages(mode)],

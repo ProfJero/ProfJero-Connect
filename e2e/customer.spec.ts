@@ -510,42 +510,156 @@ test.describe('customer app', () => {
     }
   });
 
-  test('home page: readable without JavaScript, live prices, structured data, accessible, phone-sized, and signed-in visitors go to the app', async ({ browser, page }) => {
+  test('home page: readable without JavaScript, structured data, accessible in light and dark, phone-sized, and signed-in visitors go to the app', async ({ browser, page }) => {
     const noJs = await browser.newContext({ javaScriptEnabled: false });
     const raw = await noJs.newPage();
     await raw.goto(`${CUSTOMER_URL}/`);
-    await expect(raw.getByRole('heading', { level: 1 })).toHaveText('Bulk SMS, data bundles and an SMS API for Ghana');
-    for (const name of ['Bulk SMS', 'Personalised SMS', 'Data bundles', 'SMS API']) {
+    await expect(raw.getByRole('heading', { level: 1 })).toHaveText('Reach everyone. Instantly.');
+    for (const name of ['Data for every network', 'Pay for what you send. Units never expire.', 'Built for how Ghana communicates', 'Questions, answered']) {
+      await expect(raw.getByRole('heading', { level: 2, name })).toBeVisible();
+    }
+    for (const name of ['Bulk SMS', 'Personalised SMS', 'Scheduling', 'Sender IDs', 'Data bundles', 'SMS API']) {
       await expect(raw.getByRole('heading', { level: 3, name, exact: true })).toBeVisible();
     }
-    await expect(raw.getByText('Data delivered or refunded')).toBeVisible();
-    await expect(raw.getByRole('link', { name: 'Create a free account' })).toHaveAttribute('href', '/signup');
-    await expect(raw.getByRole('link', { name: /^Buy data, no account needed/ })).toHaveAttribute('href', '/data');
-    const ld = await raw.locator('script[type="application/ld+json"]').allTextContents();
-    expect(ld.some((j) => JSON.parse(j)['@type'] === 'LocalBusiness')).toBe(true);
+    await expect(raw.getByRole('link', { name: /^Create free account/ }).first()).toHaveAttribute('href', '/signup');
+    await expect(raw.getByRole('link', { name: 'Buy data, no account needed' })).toHaveAttribute('href', '/data');
+    // The quick buy is a plain form, so it works without JavaScript too.
+    expect(await raw.locator('form.qb').getAttribute('action')).toBe('/data');
+    const ld = (await raw.locator('script[type="application/ld+json"]').allTextContents()).map((j) => JSON.parse(j)['@type']);
+    expect(ld).toEqual(expect.arrayContaining(['LocalBusiness', 'WebSite', 'FAQPage']));
     expect(await raw.locator('link[rel="canonical"]').getAttribute('href')).toMatch(/\/$/);
     expect(await raw.locator('meta[property="og:image"]').getAttribute('content')).toMatch(/og-image\.jpg$/);
+    // No real-looking phone numbers in the samples; no fake testimonials or stats.
+    expect(await raw.content()).not.toMatch(/053 120 7256|024 455 5531/);
+    await expect(raw.locator('[data-live="home-quotes"]')).toBeHidden();
     await noJs.close();
 
-    // With JavaScript, the price cards fill in (the dev server has no worker: browser fallback).
     await page.goto(`${CUSTOMER_URL}/`);
-    const summary = page.locator('[data-live="summary"]');
-    await expect(summary.getByRole('heading', { name: 'Bulk SMS' })).toBeVisible();
-    await expect(summary).toContainText('per SMS unit');
+    await expect(page.locator('#data .bundle').first()).toBeVisible();
     expect(await page.content()).not.toMatch(/service charge|2%/i);
-    expect(await axeViolations(page, 'home')).toEqual([]);
-    const og = await page.request.get(`${CUSTOMER_URL}/og-image.jpg`);
-    expect(og.ok()).toBe(true);
+    expect(await axeViolations(page, 'home light')).toEqual([]);
+    // Fade-ins end at full opacity, and are skipped with reduced motion.
+    const opacity = () => page.locator('#data-h').evaluate((e) => { let o = 1; for (let n: Element | null = e; n; n = n.parentElement) o *= +getComputedStyle(n).opacity; return o; });
+    await page.locator('#data-h').scrollIntoViewIfNeeded();
+    await expect.poll(opacity).toBe(1);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.reload();
+    expect(await opacity()).toBe(1);
+    // (Reduced motion stays on so the scans below see final colours, not a fade in progress.)
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.reload();
+    await expect(page.locator('#data .bundle').first()).toBeVisible();
+    expect(await axeViolations(page, 'home dark')).toEqual([]);
+    // The theme switch overrides the device setting and is remembered.
+    await page.getByRole('button', { name: /Switch to light mode|Switch colour theme/ }).click();
+    expect(await page.evaluate(() => document.documentElement.getAttribute('data-theme'))).toBe('light');
+    await page.reload();
+    expect(await page.evaluate(() => document.documentElement.getAttribute('data-theme'))).toBe('light');
+    await page.evaluate(() => localStorage.removeItem('profjeroconnect.theme'));
+    await page.emulateMedia({ colorScheme: 'light' });
 
-    await page.setViewportSize({ width: 360, height: 760 });
-    await page.goto(`${CUSTOMER_URL}/`);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    for (const width of [320, 390, 768, 1024]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`${CUSTOMER_URL}/`);
+      await expect(page.locator('#data .bundle').first()).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `width ${width}`).toBe(true);
+    }
+    // Phone: the menu opens and closes with Escape.
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.getByLabel('Menu').first().click();
+    await expect(page.getByRole('navigation', { name: 'Menu' }).getByRole('link', { name: 'Track an order' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('navigation', { name: 'Menu' }).getByRole('link', { name: 'Track an order' })).toBeHidden();
+    await page.setViewportSize({ width: 1366, height: 900 });
 
     // Signed-in visitors (flag set by the app on sign-in) go straight to the dashboard.
     await page.evaluate(() => localStorage.setItem('pj_signed_in', '1'));
     await page.goto(`${CUSTOMER_URL}/`);
     await expect(page).toHaveURL(/\/(dashboard|login)/);
     await page.evaluate(() => localStorage.removeItem('pj_signed_in'));
+  });
+
+  test('home page data prices: live, tabbed by network, Buy pre-fills /data, and still shown while sales are paused', async ({ page }) => {
+    const catalog = await (await page.request.get(`${API}/public/data/bundles`)).json();
+    await page.goto(`${CUSTOMER_URL}/`);
+    const data = page.locator('#data');
+    const tabs = data.getByRole('tab');
+    await expect(tabs).toHaveCount(catalog.networks.length);
+    await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+    // Every bundle on sale is listed with its live price and price per GB.
+    for (const b of catalog.bundles) {
+      const card = data.locator(`#panel-${String(b.networkKey).toLowerCase()} .bundle`, { hasText: b.size });
+      await expect(card).toContainText(`GH₵${b.sellPriceGhs.toFixed(2)}`);
+    }
+    await expect(data.locator('.net-panel.active .b-per').first()).toContainText('per GB');
+    // Tabs follow the ARIA pattern: arrow keys move between networks.
+    await tabs.first().focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(data.locator('.net-panel.active')).toHaveCount(1);
+    // Buy opens /data with the bundle chosen.
+    const buy = data.locator('.net-panel.active .b-buy').first();
+    const href = await buy.getAttribute('href');
+    expect(href).toMatch(/^\/data\?network=[^&]+&bundle=/);
+    await buy.click();
+    await expect(page).toHaveURL(/\/data\?network=/);
+
+    await adminApi('PUT', '/admin/providers/data/sales', { paused: true, message: 'Back shortly.' });
+    try {
+      await page.goto(`${CUSTOMER_URL}/`);
+      await expect(data.getByText('Temporarily paused.')).toBeVisible();
+      await expect(data.locator('.bundle').first()).toBeVisible();
+      await expect(data.locator('.b-buy.off').first()).toHaveText('Paused');
+      await expect(page.locator('form.qb')).toHaveAttribute('data-state', 'paused');
+      await expect(page.getByText('Data purchases are temporarily paused. Prices are still shown')).toBeVisible();
+    } finally {
+      await adminApi('PUT', '/admin/providers/data/sales', { paused: false });
+    }
+  });
+
+  test('home quick buy: network detected from the number, live price, Continue pre-fills /data', async ({ page }) => {
+    await page.goto(`${CUSTOMER_URL}/`);
+    const qb = page.locator('form.qb');
+    await expect(qb.locator('#qb-bundle option[value]:not([value=""])').first()).toBeAttached();
+    await qb.getByLabel('Phone number').fill('0201234567');
+    await expect(qb.getByText('Telecel number')).toBeVisible();
+    await expect(qb.getByRole('radio', { name: 'Telecel' })).toBeChecked();
+    const option = qb.locator('#qb-bundle option[value]:not([value=""])').first();
+    const [value, label] = [await option.getAttribute('value'), await option.textContent()];
+    await qb.getByLabel('Bundle').selectOption(value!);
+    await expect(qb.locator('#qb-total')).toHaveText(label!.split(' · ')[1]);
+    await qb.getByRole('button', { name: /Continue/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/data\\?network=Telecel&number=0201234567&bundle=${value}`));
+    await expect(page.getByLabel('Phone number')).toHaveValue('0201234567');
+  });
+
+  test('home SMS calculator matches checkout pricing, by amount and by number of messages', async ({ page }) => {
+    const { buildSmsTiers, quoteSmsByAmount, quoteSmsByUnits } = await import('../packages/shared/src/lib/smsTiers');
+    const pricing = await (await page.request.get(`${API}/v1/pricing`)).json();
+    const svc = pricing.services.find((s: { service: string }) => s.service === 'sms');
+    const tiers = buildSmsTiers(svc, svc.packages.map((p: object) => ({ ...p, active: true })));
+    await page.goto(`${CUSTOMER_URL}/`);
+    const calc = page.locator('.calc');
+    const out = calc.locator('#calc-out');
+    for (const amount of [5, 15, 150, 777.5]) {
+      await calc.getByLabel('Amount you top up').fill(String(amount));
+      const q = quoteSmsByAmount(svc, tiers, amount);
+      if (!q.ok) throw new Error(q.error);
+      await expect(out).toContainText(`${q.units.toLocaleString('en-GH')} SMS units`);
+    }
+    await expect(calc.getByRole('link', { name: /Top up GH₵777\.50/ })).toHaveAttribute('href', '/wallet/add-funds?amount=777.50');
+    await calc.getByRole('radio', { name: 'Messages' }).check();
+    for (const units of [180, 2000]) {
+      await calc.getByLabel('Messages you want to send').fill(String(units));
+      const q = quoteSmsByUnits(svc, tiers, units);
+      if (!q.ok) throw new Error(q.error);
+      await expect(out).toContainText(`GH₵${q.amountGhs.toFixed(2)}`);
+      await expect(out).toContainText(`${q.units.toLocaleString('en-GH')} units`);
+    }
+    await expect(out).toHaveAttribute('aria-live', 'polite');
+    // Packages: Growth is the recommended one; every package links to checkout with it chosen.
+    await expect(page.locator('.pkg.rec .pkg-name')).toHaveText('Growth');
+    await expect(page.locator('.pkg-buy').first()).toHaveAttribute('href', /\/wallet\/add-funds\?package=/);
   });
 
   test('terms and privacy are readable without JavaScript and show the registration number once set', async ({ browser, page }) => {

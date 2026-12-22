@@ -70,6 +70,9 @@ export function DataBundlesPage() {
   const [editing, setEditing] = useState<DataBundle | null>(null);
   const [markupModal, setMarkupModal] = useState(false);
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
+  // On-sale switches update in place: no list reload, no spinner, no jump.
+  const [saleOverride, setSaleOverride] = useState<Record<string, boolean>>({});
+  const [toggleError, setToggleError] = useState<string | null>(null);
 
   const markBusy = (id: string, busy: boolean) =>
     setBusyIds((prev) => {
@@ -86,6 +89,7 @@ export function DataBundlesPage() {
       const res = await apiFetch<SyncResponse>('/admin/providers/data/sync', {
         method: 'POST',
       });
+      setSaleOverride({});
       setSyncMsg(
         `Synced: ${res.summary.created} new, ${res.summary.updated} updated, ${res.summary.deactivated} deactivated.`,
       );
@@ -98,18 +102,22 @@ export function DataBundlesPage() {
   };
 
   const toggleAvailability = async (bundle: DataBundle) => {
+    const next = !bundle.availableToCustomers;
     markBusy(bundle.id, true);
+    setToggleError(null);
+    setSaleOverride((o) => ({ ...o, [bundle.id]: next }));
     try {
       await apiFetch(
         `/admin/providers/data/bundles/${encodeURIComponent(bundle.id)}/availability`,
         {
           method: 'PUT',
-          body: JSON.stringify({ available: !bundle.availableToCustomers }),
+          body: JSON.stringify({ available: next }),
         },
       );
-      await reload();
     } catch (err) {
-      console.error('Toggle failed', err);
+      // Put the switch back and say why.
+      setSaleOverride((o) => ({ ...o, [bundle.id]: !next }));
+      setToggleError(`${bundle.label}: ${err instanceof Error ? err.message : 'could not change'}. Nothing was changed.`);
     } finally {
       markBusy(bundle.id, false);
     }
@@ -132,7 +140,10 @@ export function DataBundlesPage() {
     }
   };
 
-  const allBundles = useMemo(() => data?.bundles ?? [], [data]);
+  const allBundles = useMemo(
+    () => (data?.bundles ?? []).map((b) => (b.id in saleOverride ? { ...b, availableToCustomers: saleOverride[b.id] } : b)),
+    [data, saleOverride],
+  );
 
   /** Put every active bundle of one network on sale (or take them all off). */
   const setNetworkOnSale = async (net: string, available: boolean) => {
@@ -144,19 +155,21 @@ export function DataBundlesPage() {
     if (!window.confirm(`${available ? 'Put' : 'Take'} ${targets.length} ${net} bundle${targets.length === 1 ? '' : 's'} ${available ? 'on sale' : 'off sale'}?`)) return;
     setBulkBusy(net);
     let failed = 0;
+    const done: string[] = [];
     for (const b of targets) {
       try {
         await apiFetch(`/admin/providers/data/bundles/${encodeURIComponent(b.id)}/availability`, {
           method: 'PUT',
           body: JSON.stringify({ available }),
         });
+        done.push(b.id);
       } catch {
         failed++;
       }
     }
     setBulkBusy(null);
+    setSaleOverride((o) => ({ ...o, ...Object.fromEntries(done.map((id) => [id, available])) }));
     setSyncMsg(`${net}: ${targets.length - failed} bundle${targets.length - failed === 1 ? '' : 's'} ${available ? 'now on sale' : 'hidden'}${failed ? `, ${failed} failed` : ''}.`);
-    await reload();
   };
 
   const filtered = useMemo(() => {
@@ -228,6 +241,11 @@ export function DataBundlesPage() {
         </div>
       </div>
 
+      {toggleError && (
+        <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 px-4 py-3 text-xs font-semibold text-rose-800">
+          {toggleError}
+        </div>
+      )}
       {syncMsg && (
         <div className="rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 px-4 py-3 text-xs text-blue-800 dark:text-blue-300">
           {syncMsg}
@@ -332,7 +350,7 @@ export function DataBundlesPage() {
           </div>
         </div>
 
-        {loading ? (
+        {loading && !data ? (
           <div className="p-12 flex justify-center">
             <Loader2 className="w-6 h-6 animate-spin text-slate-400" />
           </div>

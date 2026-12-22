@@ -1434,6 +1434,32 @@ await step('an address saved without a space after the comma is tidied ("Cape Co
   await call('PUT', '/admin/settings/general', { token: root, body: cur });
 });
 
+await step('home page extras: no stats or testimonials until set in admin; stats are real counts; WhatsApp falls back to the support phone', async () => {
+  const root = await h.token('root', 'root@ops.example');
+  const cur = (await call('GET', '/admin/settings', { token: root })).body.settings.general;
+  const off = (await call('GET', '/public/home')).body;
+  assert.equal(off.stats, null, 'stats stay hidden by default');
+  assert.deepEqual(off.testimonials, []);
+  assert.match(off.whatsapp, /^233\d{9}$/);
+  // Made-up quotes can't slip in empty: each needs a real quote and a name.
+  const bad = await call('PUT', '/admin/settings/general', { token: root, body: { ...cur, homeTestimonials: [{ quote: 'ok', name: '' }] } });
+  assert.equal(bad.status, 400);
+  const viewer = await h.token('viewer', 'viewer@ops.example');
+  assert.equal((await call('PUT', '/admin/settings/general', { token: viewer, body: { ...cur, homeShowStats: true } })).status, 403);
+  const r = await call('PUT', '/admin/settings/general', {
+    token: root,
+    body: { ...cur, homeShowStats: true, whatsappNumber: '0201234567', homeTestimonials: [{ quote: 'Our parents now get fee reminders on time.', name: 'Test School', role: null }] },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const on = (await call('GET', '/public/home')).body;
+  const delivered = [...cloud.docs.keys()].filter((k) => k.startsWith('dataOrders/') && cloud.get(k)!.orderStatus === 'delivered').length;
+  assert.equal(on.stats.bundlesDelivered, delivered, 'the count comes from the database');
+  assert.equal(typeof on.stats.smsDelivered, 'number');
+  assert.equal(on.whatsapp, '233201234567');
+  assert.equal(on.testimonials[0].name, 'Test School');
+  await call('PUT', '/admin/settings/general', { token: root, body: cur });
+});
+
 await step('a changed sign-in email is copied into our records at the next request (old receipts untouched)', async () => {
   const old = await h.signUp('mover', 'mover.old@example.com', 'Mover Ltd');
   const me = await call('GET', '/customer/me', { token: old });

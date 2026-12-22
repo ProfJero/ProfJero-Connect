@@ -9,6 +9,7 @@
  * without a rebuild. The registration number line stays hidden until set.
  */
 import { BUSINESS_DEFAULTS, businessDisplayName } from '../../../packages/shared/src/lib/business.ts';
+import { SITE_CSS, HEAD_SCRIPT, SITE_SCRIPT, siteHeader, siteFooter } from './siteShell.ts';
 
 export const LEGAL_LAST_UPDATED = '21 December 2026';
 
@@ -35,7 +36,6 @@ const phone = `<a data-biz-tel href="tel:${B.phone}">${biz('phone', B.phone)}</a
  */
 const regLine = `<span data-biz-reg="sentence"></span>`;
 const regAddressLine = `<span data-biz-reg="line"></span>`;
-const regShort = `<span data-biz-reg="short"></span>`;
 
 function contactBlock(): string {
   return `<address>
@@ -274,43 +274,25 @@ const PAGES: Record<Kind, { title: string; description: string; intro: string; s
 };
 
 const CSS = `
-:root{--bg:#f8fafc;--card:#fff;--text:#0f172a;--muted:#475569;--line:#e2e8f0;--brand:#1764e0;--brand-ink:#0b3d91;--soft:#eff6ff}
-@media (prefers-color-scheme:dark){:root{--bg:#020617;--card:#0f172a;--text:#e2e8f0;--muted:#94a3b8;--line:#1e293b;--brand:#60a5fa;--brand-ink:#bfdbfe;--soft:#172554}}
-*{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-a{color:var(--brand);text-underline-offset:2px}
-a:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:3px}
-.skip{position:absolute;left:-9999px}.skip:focus{left:16px;top:12px;background:var(--card);padding:8px 12px;border-radius:8px;z-index:10}
-header.top{background:var(--card);border-bottom:1px solid var(--line)}
-.bar{max-width:1040px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--text);font-weight:800;letter-spacing:-.01em}
-.brand img{width:32px;height:32px;border-radius:8px}
-nav.links{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;font-weight:600}
-nav.links a{text-decoration:none}
-.wrap{max-width:1040px;margin:0 auto;padding:28px 16px 48px;display:grid;grid-template-columns:240px 1fr;gap:32px}
-@media (max-width:820px){.wrap{grid-template-columns:1fr;gap:16px;padding-top:20px}}
+.wrap{max-width:1100px;margin:0 auto;padding:32px 24px 56px;display:grid;grid-template-columns:240px 1fr;gap:32px}
+@media (max-width:820px){.wrap{grid-template-columns:1fr;gap:16px;padding:20px 16px 40px}}
 .wrap.single{grid-template-columns:1fr}
-nav.links a[aria-current=page]{text-decoration:underline;text-underline-offset:6px}
-aside.toc{position:sticky;top:16px;align-self:start;font-size:14px}
+aside.toc{position:sticky;top:88px;align-self:start;font-size:14px}
 @media (max-width:820px){aside.toc{position:static}}
 aside.toc h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 8px}
 aside.toc ol{list-style:none;margin:0;padding:0;border-left:2px solid var(--line)}
 aside.toc li a{display:block;padding:4px 0 4px 12px;color:var(--muted);text-decoration:none}
 aside.toc li a:hover{color:var(--brand)}
-article{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:28px clamp(18px,4vw,40px);min-width:0}
-h1{font-size:clamp(26px,4vw,34px);line-height:1.2;margin:0 0 6px;letter-spacing:-.02em}
+article{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:32px clamp(18px,4vw,44px);min-width:0;box-shadow:var(--shadow)}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.15;margin:0 0 8px;letter-spacing:-.025em}
 .meta{color:var(--muted);font-size:14px;margin:0 0 18px}
 .intro{background:var(--soft);border-radius:12px;padding:14px 16px;margin:0 0 8px;color:var(--brand-ink)}
-section{scroll-margin-top:16px}
-h2.sec{font-size:19px;margin:30px 0 8px;letter-spacing:-.01em}
+section{scroll-margin-top:88px}
+h2.sec{font-size:20px;margin:32px 0 8px;letter-spacing:-.01em}
 p,li{color:var(--text)}
 ul{padding-left:22px}li{margin:4px 0}
 address{font-style:normal;background:var(--soft);border-radius:12px;padding:14px 16px;line-height:1.8}
-footer.site{border-top:1px solid var(--line);background:var(--card);font-size:13px;color:var(--muted)}
-footer.site .bar{padding:18px 16px}
-footer.site a{color:var(--muted)}
-@media print{header.top,aside.toc,footer.site{display:none}.wrap{display:block}article{border:0}}
+@media print{aside.toc{display:none}.wrap{display:block}article{border:0;box-shadow:none}}
 `;
 
 /** Fills in the live business details (Settings → General). */
@@ -355,6 +337,12 @@ export interface PublicPageOptions {
   extraScript?: string;
   /** Full <title> override (the home page doesn't use "X · ProfJero Connect"). */
   fullTitle?: string;
+  /** Full-width page (the home page): <main> is not wrapped in the reading column. */
+  bare?: boolean;
+  /** Extra deferred script files (same origin). */
+  scripts?: string[];
+  /** API base the page's own script may call (written to <body data-api>). */
+  bodyApi?: string;
 }
 
 /** Home › Page, for every public page except the home page. */
@@ -376,15 +364,6 @@ export function renderPublicPage(o: PublicPageOptions): string {
   const fullTitle = escAttr(o.fullTitle ?? `${o.title} · ProfJero Connect`);
   const description = escAttr(o.description);
   const jsonLd = o.path === '/' ? o.jsonLd : [...o.jsonLd, breadcrumbLd(o.siteUrl, o.path, o.title)];
-  const nav = [
-    ['/pricing', 'Pricing'],
-    ['/data', 'Buy data'],
-    ['/developers', 'Developers'],
-    ['/login', 'Sign in'],
-    ['/signup', 'Create account'],
-  ]
-    .map(([href, label]) => `<a href="${href}"${href === o.path ? ' aria-current="page"' : ''}>${label}</a>`)
-    .join('\n      ');
   const toc = o.toc?.length
     ? `<aside class="toc" aria-label="On this page">
     <h2>On this page</h2>
@@ -413,43 +392,36 @@ export function renderPublicPage(o: PublicPageOptions): string {
 <meta name="twitter:title" content="${fullTitle}" />
 <meta name="twitter:description" content="${description}" />
 <meta name="twitter:image" content="${o.siteUrl}/og-image.jpg" />
-<meta name="theme-color" content="#1764e0" />
+<meta name="theme-color" content="#0a2a6b" />
 <link rel="icon" href="/favicon.ico" sizes="any" />
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 <link rel="manifest" href="/site.webmanifest" />
+<link rel="preload" href="/fonts/inter-var-latin.woff2" as="font" type="font/woff2" crossorigin />
+<script>${HEAD_SCRIPT}</script>
 ${jsonLd.map((j) => `<script type="application/ld+json">${JSON.stringify(j).replace(/</g, '\\u003c')}</script>`).join('\n')}
-<style>${CSS}${o.extraCss ?? ''}</style>
+<style>${SITE_CSS}${o.bare ? '' : CSS}${o.extraCss ?? ''}</style>
 </head>
-<body>
+<body${o.bodyApi ? ` data-api="${escAttr(o.bodyApi)}"` : ''}>
 <a class="skip" href="#content">Skip to content</a>
-<header class="top">
-  <div class="bar">
-    <a class="brand" href="/"><img src="/logo-tile.webp" alt="" width="32" height="32" />ProfJero Connect</a>
-    <nav class="links" aria-label="Main">
-      ${nav}
-    </nav>
-  </div>
-</header>
-<div class="wrap${toc ? '' : ' single'}">
+${siteHeader(o.path)}
+${
+  o.bare
+    ? `<main id="content">
+${o.main}
+</main>`
+    : `<div class="wrap${toc ? '' : ' single'}">
   ${toc}
   <main id="content">
     ${o.main}
   </main>
-</div>
-<footer class="site">
-  <div class="bar">
-    <span>© ${new Date().getFullYear()} ${who} · ${biz('address', B.address)}${regShort}</span>
-    <nav class="links" aria-label="Legal">
-      <a href="/pricing">Pricing</a>
-      <a href="/terms">Terms</a>
-      <a href="/privacy">Privacy</a>
-      <a data-biz-mail href="mailto:${B.email}">Contact</a>
-    </nav>
-  </div>
-</footer>
+</div>`
+}
+${siteFooter()}
 ${liveScript(o.apiUrl)}
+<script>${SITE_SCRIPT}</script>
 ${o.extraScript ? `<script>${o.extraScript}</script>` : ''}
+${(o.scripts ?? []).map((src) => `<script src="${src}" defer></script>`).join('\n')}
 </body>
 </html>
 `;
