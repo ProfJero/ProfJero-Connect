@@ -5,7 +5,7 @@
  * it was checked with `wrangler pages dev` (see docs/state.md).
  */
 import assert from 'node:assert/strict';
-import worker from './_worker.js';
+import worker, { cachedApi } from './_worker.js';
 import { pjRenderSms, pjRenderData, pjEsc, pjRenderSummary } from './pricingRender.js';
 import { pjHomeData, pjHomeQbOptions, pjHomeSms, pjHomeTestimonials, pjHomeStats, pjHomeHeroCard, dataState, pjJson } from './homeRender.js';
 
@@ -162,6 +162,31 @@ await step('home SMS packages, testimonials and stats: Growth recommended, nothi
   assert.match(pjHomeTestimonials({ testimonials: [{ quote: '<b>Great</b>', name: 'Ama', role: null }] }), /“&lt;b&gt;Great&lt;\/b&gt;”/);
   assert.match(pjHomeStats({ stats: { smsDelivered: 12500, bundlesDelivered: 340 } }), /12,500<\/strong><span>SMS delivered/);
   assert.equal(pjJson({ a: '</script>' }), '{"a":"\\u003c/script>"}');
+});
+
+await step('page fills never wait on a cold API: 1.5 s budget, then the fetch finishes in the background; stale copies serve instantly', async () => {
+  let calls = 0, delay = 3000, value = 1;
+  const slowApi = { fetch: async () => { calls++; await new Promise((r) => setTimeout(r, delay)); return new Response(JSON.stringify({ v: value }), { headers: { 'Content-Type': 'application/json' } }); } };
+  const pending = [];
+  const ctx = { waitUntil: (p) => pending.push(p) };
+  let t = Date.now();
+  assert.equal(await cachedApi({ API: slowApi }, ctx, '/t/slow'), null, 'gives up and lets the browser fill it');
+  assert.ok(Date.now() - t < 2000, `waited ${Date.now() - t} ms`);
+  await Promise.all(pending);
+  t = Date.now();
+  assert.deepEqual(await cachedApi({ API: slowApi }, ctx, '/t/slow'), { v: 1 }, 'the background fetch is used next time');
+  assert.ok(Date.now() - t < 50);
+  // Stale: served at once, refreshed behind the scenes.
+  value = 2; delay = 10;
+  t = Date.now();
+  assert.deepEqual(await cachedApi({ API: slowApi }, ctx, '/t/slow', 0), { v: 1 });
+  assert.ok(Date.now() - t < 50);
+  await Promise.all(pending);
+  assert.deepEqual(await cachedApi({ API: slowApi }, ctx, '/t/slow'), { v: 2 });
+  // Concurrent cold requests share one API call.
+  const before = calls;
+  await Promise.all([cachedApi({ API: slowApi }, ctx, '/t/once'), cachedApi({ API: slowApi }, ctx, '/t/once')]);
+  assert.equal(calls - before, 1);
 });
 
 console.log(`\nPages worker: ${passed} passed, 0 failed.`);
