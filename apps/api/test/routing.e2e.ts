@@ -517,6 +517,16 @@ await step('overview, order timeline and role checks', async () => {
   assert.equal(s.status, 403);
 });
 
+await step('in production a provider with a sandbox (test) key never receives real orders', async () => {
+  const { chooseProviders } = await import('../src/services/dataRouting');
+  const fake = { id: 'pjd_x', bundleId: 'mtn_1gb', providerCostGhs: 4.1, sellPriceGhs: 4.6, providersTried: [] } as never;
+  const prod = await chooseProviders({ ...h.env, ENVIRONMENT: 'production' }, fake);
+  const om = prod.decision.candidates.find((c) => c.provider === 'ordermart')!;
+  assert.deepEqual([om.eligible, om.reason], [false, 'Test key: never used for real orders']);
+  const dev = await chooseProviders(h.env, fake);
+  assert.equal(dev.decision.candidates.find((c) => c.provider === 'ordermart')!.eligible, true);
+});
+
 await step('webhook routes: unknown provider 404; missing token config refuses everything', async () => {
   assert.equal((await call('POST', '/webhooks/data/elitedata/x', { raw: '{}' })).status, 404);
   const r = await call('POST', `/webhooks/data/ordermart/${OM_TOKEN}`, { raw: '{}', env: { ORDERMART_WEBHOOK_TOKEN: undefined } as never });
