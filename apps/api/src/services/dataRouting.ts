@@ -19,6 +19,7 @@ import { getSettings } from './settings';
 import { getProviderGuardState, logProviderCall, setCachedBalance, acquireProviderSlot } from './dataProviderGuard';
 import { notifyAdmins } from './adminNotify';
 import { resetAlertsCache } from './alerts';
+import { scoreProviders } from './routingPerformance';
 import type { Env } from '../types/env';
 
 /**
@@ -179,7 +180,25 @@ export async function chooseProviders(env: Env, order: DataOrder, skip: Set<Data
     c.reason = eligible.length === 0 ? 'First eligible in priority order' : 'Eligible (lower priority)';
     eligible.push({ provider: id, packageCode: pkg.code, costGhs: pkg.costGhs });
   }
-  return { eligible, decision: { mode: s.mode, at, chosen: eligible[0]?.provider ?? null, candidates } };
+  const decision: RoutingDecision = { mode: s.mode, at, chosen: eligible[0]?.provider ?? null, candidates };
+  if ((s.mode === 'smart' || s.smartShadow) && eligible.length > 0) {
+    try {
+      const scores = await scoreProviders(env, order.network, eligible, s);
+      decision.scores = scores;
+      if (s.mode === 'smart') {
+        // Same eligible set and safety rules: only the order changes.
+        eligible.sort((x, y) => scores.findIndex((z) => z.provider === x.provider) - scores.findIndex((z) => z.provider === y.provider));
+        decision.chosen = eligible[0].provider;
+        for (const c of candidates) if (c.eligible) c.reason = c.provider === decision.chosen ? 'Best smart-routing score' : 'Eligible (higher score)';
+      } else {
+        decision.shadowChosen = scores[0].provider;
+      }
+    } catch (err) {
+      // Scores are an optimisation: priority order still works without them.
+      console.error('[routing] scoring failed, using priority order:', err instanceof Error ? err.message : err);
+    }
+  }
+  return { eligible, decision };
 }
 
 // ─────────────────────────────────────────────────────────────────────

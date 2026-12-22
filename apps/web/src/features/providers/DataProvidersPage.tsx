@@ -12,7 +12,12 @@ import { cn } from '../../lib/utils';
 type ProviderId = 'elitedata' | 'ordermart' | 'dataplug';
 interface ProviderCfg { enabled: boolean; lowBalanceGhs: number | null; maxPerMinute: number }
 interface RoutingSettings {
-  mode: 'legacy' | 'priority';
+  mode: 'legacy' | 'priority' | 'smart';
+  smartShadow: boolean;
+  smartFailurePenaltyGhs: number;
+  smartMinutePenaltyGhs: number;
+  smartMinSamples: number;
+  smartWindowDays: number;
   priority: ProviderId[];
   maxProvidersPerOrder: number;
   providers: Record<ProviderId, ProviderCfg>;
@@ -59,6 +64,7 @@ const STATUS: Record<ProviderRow['status'], { label: string; cls: string }> = {
 const TABS = [
   { id: 'providers', label: 'Providers & routing' },
   { id: 'prices', label: 'Prices & mapping' },
+  { id: 'smart', label: 'Smart routing' },
   { id: 'refunds', label: 'Provider refunds due' },
 ] as const;
 const input = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500';
@@ -111,6 +117,7 @@ export function DataProvidersPage() {
 
       {tab === 'providers' && <ProvidersTab canOperate={canOperate} />}
       {tab === 'prices' && <PricesTab canOperate={canOperate} />}
+      {tab === 'smart' && <SmartTab canOperate={canOperate} />}
       {tab === 'refunds' && <RefundsTab canSettle={canSettle} />}
     </main>
   );
@@ -288,7 +295,21 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
             <select className={input} disabled={!canOperate} value={settings.mode} onChange={(e) => edit({ mode: e.target.value as RoutingSettings['mode'] })}>
               <option value="legacy">Legacy: EliteDataGH only (as before)</option>
               <option value="priority">Priority: first suitable provider in order</option>
+              <option value="smart">Smart: best price, success rate and speed</option>
             </select>
+            <span className="block mt-1 text-[11px] font-normal text-slate-600">Smart uses the same safety rules; check the Smart routing tab before switching.</span>
+          </label>
+          <label className="text-xs font-semibold text-slate-800">Shadow smart routing (record only)
+            <select className={input} disabled={!canOperate} value={settings.smartShadow ? 'on' : 'off'} onChange={(e) => edit({ smartShadow: e.target.value === 'on' })}>
+              <option value="on">On: record what smart routing would pick</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
+          <label className="text-xs font-semibold text-slate-800">Cost of a failed delivery (GH₵, smart routing)
+            <input type="number" step="0.5" min={0} max={50} className={input} disabled={!canOperate} value={settings.smartFailurePenaltyGhs} onChange={(e) => edit({ smartFailurePenaltyGhs: Math.max(0, Number(e.target.value) || 0) })} />
+          </label>
+          <label className="text-xs font-semibold text-slate-800">Cost per minute of delivery time (GH₵, smart routing)
+            <input type="number" step="0.01" min={0} max={1} className={input} disabled={!canOperate} value={settings.smartMinutePenaltyGhs} onChange={(e) => edit({ smartMinutePenaltyGhs: Math.max(0, Number(e.target.value) || 0) })} />
           </label>
           <label className="text-xs font-semibold text-slate-800">Providers tried per order (most)
             <select className={input} disabled={!canOperate} value={settings.maxProvidersPerOrder} onChange={(e) => edit({ maxProvidersPerOrder: Number(e.target.value) })}>
@@ -569,6 +590,161 @@ function RefundsTab({ canSettle }: { canSettle: boolean }) {
           </TableScroll>
         </Card>
       )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Smart routing: delivery record and shadow comparison
+// ─────────────────────────────────────────────────────────────────────
+
+interface PerfRow { provider: ProviderId; network: string; attempts: number; delivered: number; failed: number; notAccepted: number; rawSuccessRate: number | null; successRate: number; medianMinutes: number | null }
+interface PerfReport {
+  performance: PerfRow[];
+  computedAt: string | null;
+  windowDays: number | null;
+  mode: RoutingSettings['mode'];
+  smartShadow: boolean;
+  weights: { failurePenaltyGhs: number; minutePenaltyGhs: number; minSamples: number; windowDays: number };
+  shadow: {
+    days: number;
+    orders: number;
+    compared: number;
+    agreed: number;
+    costDifferenceGhs: number;
+    disagreed: Array<{ orderId: string; at: string; network: string; actual: ProviderId | null; smart: ProviderId | null; actualCostGhs: number | null; smartCostGhs: number | null; outcome: string }>;
+  };
+}
+const PROVIDER_LABEL: Record<string, string> = { ordermart: 'OrderMart', dataplug: 'DataPlug', elitedata: 'EliteDataGH' };
+const pct = (x: number | null) => (x === null ? '—' : `${Math.round(x * 1000) / 10}%`);
+
+function SmartTab({ canOperate }: { canOperate: boolean }) {
+  const { data, loading, error, reload } = useApi<PerfReport>('/admin/providers/data/routing/performance');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const refresh = async () => {
+    setBusy(true); setErr(null);
+    try {
+      await apiFetch('/admin/providers/data/routing/performance/refresh', { method: 'POST', body: '{}' });
+      reload();
+    } catch (x) {
+      setErr(x instanceof Error ? x.message : String(x));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (loading && !data) return <p className="text-sm text-slate-700">Loading…</p>;
+  if (error) return <ErrorNote text={error.message} />;
+  if (!data) return null;
+  const sh = data.shadow;
+  const agreeRate = sh.compared ? sh.agreed / sh.compared : null;
+  return (
+    <div className="space-y-4">
+      <Card className="p-4 sm:p-5 space-y-2">
+        <h2 className="text-sm font-bold text-slate-900">How smart routing decides</h2>
+        <p className="text-xs text-slate-800 leading-relaxed">
+          For each order, every provider that passes the safety checks gets a score: its price,
+          plus <strong>GH₵{data.weights.failurePenaltyGhs.toFixed(2)}</strong> × its recent failure rate,
+          plus <strong>GH₵{data.weights.minutePenaltyGhs.toFixed(2)}</strong> × its typical delivery minutes. The lowest score wins.
+          A provider with fewer than {data.weights.minSamples} finished orders is assumed to succeed 90% of the time until its own record builds up.
+        </p>
+        <p className="text-xs text-slate-800">
+          Now: <strong>{data.mode === 'smart' ? 'Smart routing is choosing providers.' : data.mode === 'priority' ? (data.smartShadow ? 'Priority order is choosing; smart routing is recorded in the shadow.' : 'Priority order is choosing; the shadow is off.') : 'Legacy mode: EliteDataGH only, no scoring.'}</strong>
+        </p>
+      </Card>
+
+      <Card className="p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">Delivery record (last {data.windowDays ?? data.weights.windowDays} days)</h2>
+            <p className="text-xs text-slate-700">{data.computedAt ? `Updated ${new Date(data.computedAt).toLocaleString()}. Refreshed every 15 minutes.` : 'Not worked out yet.'} Number problems aren't counted against a provider.</p>
+          </div>
+          {canOperate && (
+            <button type="button" onClick={refresh} disabled={busy} className={cn(btn, 'border-slate-300 bg-white text-slate-900 hover:bg-slate-50')}>
+              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Recompute now
+            </button>
+          )}
+        </div>
+        <ErrorNote text={err} />
+        {data.performance.length === 0 ? (
+          <p className="text-sm text-slate-800">No provider orders in this period yet.</p>
+        ) : (
+          <TableScroll label="Delivery record by provider and network">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-800 border-b border-slate-200">
+                  {['Provider', 'Network', 'Orders sent', 'Delivered', 'Failed', 'Not taken', 'Success', 'Used for scoring', 'Typical delivery'].map((h) => <th key={h} scope="col" className="py-2 pr-3 font-semibold">{h}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {data.performance.map((r) => (
+                  <tr key={`${r.provider}:${r.network}`} className="border-b border-slate-100 text-slate-900">
+                    <td className="py-2 pr-3 font-semibold">{PROVIDER_LABEL[r.provider] ?? r.provider}</td>
+                    <td className="py-2 pr-3">{r.network}</td>
+                    <td className="py-2 pr-3">{r.attempts}</td>
+                    <td className="py-2 pr-3">{r.delivered}</td>
+                    <td className="py-2 pr-3">{r.failed}</td>
+                    <td className="py-2 pr-3">{r.notAccepted}</td>
+                    <td className={cn('py-2 pr-3 font-semibold', r.rawSuccessRate !== null && r.rawSuccessRate < 0.8 ? 'text-rose-800' : '')}>{pct(r.rawSuccessRate)}</td>
+                    <td className="py-2 pr-3">{pct(r.successRate)}</td>
+                    <td className="py-2 pr-3">{r.medianMinutes === null ? '—' : `${r.medianMinutes} min`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableScroll>
+        )}
+      </Card>
+
+      <Card className="p-4 sm:p-5 space-y-3">
+        <h2 className="text-sm font-bold text-slate-900">Shadow comparison (last {sh.days} days)</h2>
+        {sh.compared === 0 ? (
+          <p className="text-sm text-slate-800">No orders compared yet. Orders routed in Priority mode with the shadow on appear here.</p>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Stat label="Orders compared" value={String(sh.compared)} />
+              <Stat label="Same provider picked" value={`${sh.agreed} (${pct(agreeRate)})`} />
+              <Stat label="Cost if smart had picked" value={`${sh.costDifferenceGhs > 0 ? '+' : ''}GH₵${sh.costDifferenceGhs.toFixed(2)}`} hint={sh.costDifferenceGhs > 0 ? 'more in provider costs, for better expected delivery' : sh.costDifferenceGhs < 0 ? 'saved in provider costs' : 'no difference'} />
+            </div>
+            {sh.disagreed.length > 0 && (
+              <TableScroll label="Orders where smart routing would have picked differently">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left text-slate-800 border-b border-slate-200">
+                      {['Order', 'When', 'Network', 'Sent to', 'Smart pick', 'Cost', 'Smart cost', 'Outcome'].map((h) => <th key={h} scope="col" className="py-2 pr-3 font-semibold">{h}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sh.disagreed.map((d) => (
+                      <tr key={d.orderId} className="border-b border-slate-100 text-slate-900">
+                        <td className="py-2 pr-3 font-mono">{d.orderId}</td>
+                        <td className="py-2 pr-3">{new Date(d.at).toLocaleString()}</td>
+                        <td className="py-2 pr-3">{d.network}</td>
+                        <td className="py-2 pr-3">{d.actual ? PROVIDER_LABEL[d.actual] : '—'}</td>
+                        <td className="py-2 pr-3 font-semibold">{d.smart ? PROVIDER_LABEL[d.smart] : '—'}</td>
+                        <td className="py-2 pr-3">{ghs(d.actualCostGhs)}</td>
+                        <td className="py-2 pr-3">{ghs(d.smartCostGhs)}</td>
+                        <td className="py-2 pr-3">{d.outcome.replace(/_/g, ' ')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableScroll>
+            )}
+          </>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+      <p className="text-[11px] font-semibold text-slate-700">{label}</p>
+      <p className="text-lg font-bold text-slate-900">{value}</p>
+      {hint && <p className="text-[11px] text-slate-700">{hint}</p>}
     </div>
   );
 }

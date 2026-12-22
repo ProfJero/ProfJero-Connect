@@ -328,6 +328,12 @@ test.describe('admin dashboard', () => {
     const row = page.getByRole('row', { name: /MTN 1GB/ });
     await expect(row.getByText(/MTN-1GB · auto/)).toBeVisible();
     await expect(row.getByRole('cell').last()).toHaveText('OrderMart');
+    await page.getByRole('tab', { name: 'Smart routing' }).click();
+    await expect(page.getByRole('heading', { name: 'How smart routing decides' })).toBeVisible();
+    await expect(page.getByText(/smart routing is recorded in the shadow/)).toBeVisible();
+    await page.getByRole('button', { name: 'Recompute now' }).click();
+    await expect(page.getByRole('heading', { name: /Delivery record/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Shadow comparison/ })).toBeVisible();
     await page.getByRole('tab', { name: 'Provider refunds due' }).click();
     await expect(page.getByText('No money owed by providers.')).toBeVisible();
     // Back to legacy so the other tests keep using EliteDataGH.

@@ -322,10 +322,12 @@ async function runDataProviderSync(env: Env): Promise<void> {
     const { syncProviderPrices, checkProviderRefundsDue } = await import('./dataRouting');
     const sync = await syncProviderPrices(env);
     const due = await checkProviderRefundsDue(env);
+    const { refreshProviderPerformance } = await import('./routingPerformance');
+    const perf = await refreshProviderPerformance(env).catch((err) => { console.error('[cron] provider performance failed:', err); return null; });
     await recordJobRun(env, 'dataProviders', {
       lastRunAt: new Date().toISOString(),
       ok: !Object.values(sync).some((v) => v.startsWith('error')),
-      summary: `${Object.entries(sync).map(([k, v]) => `${k}: ${v}`).join(' · ')} · refunds due=${due.due} overdue=${due.overdue} settled=${due.settled}`.slice(0, 300),
+      summary: `${Object.entries(sync).map(([k, v]) => `${k}: ${v}`).join(' · ')} · refunds due=${due.due} overdue=${due.overdue} settled=${due.settled} · performance=${perf ? perf.length + ' rows' : 'error'}`.slice(0, 300),
       durationMs: Date.now() - started,
     });
   } catch (err) {
