@@ -1,3 +1,4 @@
+import { clearPublicMemo } from './lib/publicMemo';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import type { AuthVariables, Env } from './types/env';
@@ -38,6 +39,13 @@ app.use('*', async (c, next) => {
   await next();
 });
 
+// Any write (admin change, order, webhook) may change public prices or
+// whether data sales are open: drop this isolate's short public cache.
+app.use('*', async (c, next) => {
+  await next();
+  if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && c.req.method !== 'OPTIONS') clearPublicMemo();
+});
+
 // ---- Monitoring: every request's route, status and latency ----
 app.use('*', async (c, next) => {
   if (c.req.method === 'OPTIONS') return next();
@@ -62,5 +70,11 @@ app.route('/', healthRouter);
 // The Worker serves HTTP via `fetch` and runs scheduled jobs via `scheduled`.
 export default {
   fetch: app.fetch,
-  scheduled: handleScheduled,
+  scheduled: async (...args: Parameters<typeof handleScheduled>) => {
+    try {
+      return await handleScheduled(...args);
+    } finally {
+      clearPublicMemo(); // jobs can pause data sales or change bundles
+    }
+  },
 } satisfies ExportedHandler<Env>;

@@ -75,9 +75,14 @@ export default {
       : await env.ASSETS.fetch(request);
     const page = publicPageKind(url.pathname);
     if (page && res.ok && (res.headers.get('content-type') || '').includes('text/html')) {
-      let out = page === 'data' ? res : await fillBusiness(res, env, ctx);
-      if (page === 'home') out = await fillHome(out, env, ctx);
-      else if (page === 'pricing' || page === 'data') out = await fillPricing(out, env, ctx);
+      // One shared time limit for every API answer this page needs, all
+      // fetched at the same time.
+      const fc = { waitUntil: (p) => ctx?.waitUntil?.(p), deadline: Date.now() + FILL_BUDGET_MS };
+      const paths = page === 'home' ? ['/v1/pricing', '/public/data/bundles', '/public/home'] : page === 'pricing' || page === 'data' ? ['/v1/pricing', '/public/data/bundles'] : [];
+      for (const path of paths) cachedApi(env, fc, path, path === '/public/home' ? 5 * 60_000 : 60_000).catch(() => {});
+      let out = page === 'data' ? res : await fillBusiness(res, env, fc);
+      if (page === 'home') out = await fillHome(out, env, fc);
+      else if (page === 'pricing' || page === 'data') out = await fillPricing(out, env, fc);
       return withSecurityHeaders(out);
     }
     return withSecurityHeaders(res);
@@ -215,7 +220,8 @@ export async function cachedApi(env, ctx, path, ttl = 60_000) {
   ctx?.waitUntil?.(job);
   if (entry) return entry.value; // stale but instant
   let timer;
-  const late = new Promise((r) => { timer = setTimeout(() => r(null), FILL_BUDGET_MS); });
+  const budget = ctx?.deadline ? Math.max(0, ctx.deadline - Date.now()) : FILL_BUDGET_MS;
+  const late = new Promise((r) => { timer = setTimeout(() => r(null), budget); });
   const value = await Promise.race([job, late]);
   clearTimeout(timer);
   return value;

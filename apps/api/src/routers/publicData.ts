@@ -1,3 +1,4 @@
+import { publicMemo } from '../lib/publicMemo';
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { BUSINESS_DEFAULTS, tidyAddress, GuestDataOrderInputSchema, canonicalNetwork, type BusinessDetails, type DataOrder, type TrackedDataOrder } from '@profjero/shared';
@@ -40,7 +41,7 @@ router.use('*', async (c, next) => {
  * only; cached briefly by browsers and the edge.
  */
 router.get('/business', async (c) => {
-  const g = (await getSettings(c.env)).general;
+  const g = await publicMemo('settings:general', 30_000, async () => (await getSettings(c.env)).general);
   // Saved values are placed mid-sentence; a trailing full stop would double up.
   const t = (v: string | null | undefined) => (v ?? '').trim().replace(/[.\s]+$/, '') || null;
   const b: BusinessDetails = {
@@ -74,7 +75,7 @@ async function homeStats(env: Env) {
  * on) and real testimonials (empty = section hidden).
  */
 router.get('/home', async (c) => {
-  const g = (await getSettings(c.env)).general;
+  const g = await publicMemo('settings:general', 30_000, async () => (await getSettings(c.env)).general);
   let stats: { smsDelivered: number; bundlesDelivered: number } | null = null;
   if (g.homeShowStats) {
     try {
@@ -94,7 +95,8 @@ router.get('/home', async (c) => {
 
 /** GET /public/data/bundles — what can be bought right now. */
 router.get('/data/bundles', async (c) => {
-  const [bundles, sales] = await Promise.all([getCustomerCatalog(c.env), dataSalesStatus(c.env)]);
+  // Short: a pause or a bundle switched off shows within 15 seconds.
+  const [bundles, sales] = await publicMemo('data:bundles', 15_000, () => Promise.all([getCustomerCatalog(c.env), dataSalesStatus(c.env)]));
   const networks = [...new Set(bundles.map((b) => canonicalNetwork(b.network) ?? b.network))];
   c.header('Cache-Control', 'public, max-age=30');
   return c.json({
