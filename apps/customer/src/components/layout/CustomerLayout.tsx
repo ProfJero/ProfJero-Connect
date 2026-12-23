@@ -23,9 +23,9 @@ export function CustomerLayout() {
 
   return (
     <AccountProvider>
-      <div className="bg-[#f5f7fb] dark:bg-slate-950 text-slate-800 dark:text-slate-100 antialiased h-screen flex overflow-hidden font-sans">
+      <div data-app-shell className="app-shell bg-[#f5f7fb] dark:bg-slate-950 text-slate-800 dark:text-slate-100 antialiased flex overflow-hidden font-sans">
         <CustomerSidebar open={sidebarOpen} onClose={() => setOpenOnPath(null)} />
-        <div className="flex-1 flex flex-col min-w-0 overflow-y-auto">
+        <div data-app-scroll className="relative flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto overscroll-y-contain">
           <CustomerTopbar onMenuClick={() => setOpenOnPath(pathname)} />
           <Outlet />
           <InstallBanner />

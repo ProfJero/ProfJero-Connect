@@ -42,9 +42,9 @@ export function AppLayout() {
 
   return (
     <AdminDataProvider>
-    <div className="bg-[#f1f5f9] text-slate-800 antialiased h-screen flex overflow-hidden text-[13px]">
+    <div data-app-shell className="app-shell bg-[#f1f5f9] text-slate-800 antialiased flex overflow-hidden text-[13px]">
       <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <div className="flex-1 flex flex-col min-w-0 overflow-y-auto">
+      <div data-app-scroll className="relative flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto overscroll-y-contain">
         <Topbar subtitle={subtitle} onMenuClick={() => setSidebarOpen(true)} />
         <Outlet />
       </div>

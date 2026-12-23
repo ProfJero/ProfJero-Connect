@@ -117,6 +117,10 @@ export async function listNotificationsForProject(
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+export async function markNotificationUnread(env: Env, id: string): Promise<void> {
+  await firestoreUpdateDoc(env, COLLECTION, id, { readAt: null });
+}
+
 export async function markNotificationRead(
   env: Env,
   id: string,

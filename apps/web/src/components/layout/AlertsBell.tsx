@@ -1,23 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Bell, AlertTriangle, AlertCircle, Info, CheckCircle2, RefreshCw } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Bell, Check, CheckCircle2, RefreshCw } from 'lucide-react';
 import { useAdminData } from '../../lib/adminData';
-import { timeAgo } from '../../lib/datetime';
-import { cn } from '../../lib/utils';
-
-const ICON = { error: AlertCircle, warning: AlertTriangle, info: Info } as const;
-const TONE = {
-  error: 'bg-rose-50 text-rose-700',
-  warning: 'bg-amber-50 text-amber-700',
-  info: 'bg-blue-50 text-blue-600',
-} as const;
+import { AlertRow } from './AlertRow';
 
 /**
  * Topbar bell: live operational alerts computed by GET /admin/alerts.
- * Opening the panel marks everything currently shown as seen.
+ * Each can be marked read or unread (per admin); serious problems still
+ * happening stay listed, and keep a red dot on the bell, until resolved.
  */
 export function AlertsBell() {
-  const { alerts, unreadCount, alertsLoading, alertsError, markAlertsSeen, refreshAlerts } = useAdminData();
+  const { alerts, unreadCount, ongoingCount, alertsLoading, alertsError, markAlertsSeen, setAlertRead, refreshAlerts } = useAdminData();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -29,13 +22,8 @@ export function AlertsBell() {
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
-  const critical = alerts.filter((a) => a.severity === 'error').length;
-
-  const toggle = () => {
-    const next = !open;
-    setOpen(next);
-    if (next && unreadCount > 0) void markAlertsSeen();
-  };
+  const critical = ongoingCount;
+  const toggle = () => setOpen((o) => !o);
 
   return (
     <div className="relative">
@@ -55,8 +43,8 @@ export function AlertsBell() {
       >
         <Bell className="w-5 h-5" />
         {unreadCount === 0 && critical > 0 && (
-          // Critical problems (e.g. email failing) stay flagged until fixed, even once seen.
-          <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-red-500 rounded-full ring-2 ring-white" aria-hidden="true" />
+          // Serious problems (e.g. email failing) keep a red dot until fixed, even once read.
+          <span data-testid="alerts-ongoing-dot" className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-red-500 rounded-full ring-2 ring-white" aria-hidden="true" />
         )}
         {unreadCount > 0 && (
           <span className="absolute top-1 right-1 min-w-4 h-4 px-1 bg-red-500 text-white rounded-full text-[10px] font-bold flex items-center justify-center leading-none">
@@ -77,11 +65,18 @@ export function AlertsBell() {
             <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Alerts</h3>
-                <p className="text-[11px] text-slate-500">Things that need an operator. They clear when resolved.</p>
+                <p className="text-[11px] text-slate-600" aria-live="polite">{unreadCount > 0 ? `${unreadCount} unread` : 'Nothing unread'}{critical > 0 ? ` · ${critical} still happening` : ''}</p>
               </div>
-              <button type="button" onClick={refreshAlerts} className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100" aria-label="Refresh alerts">
-                <RefreshCw className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex items-center gap-1">
+                {unreadCount > 0 && (
+                  <button type="button" onClick={() => void markAlertsSeen()} className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-50 px-2 py-1 rounded-md">
+                    <Check className="w-3.5 h-3.5" /> Mark all as read
+                  </button>
+                )}
+                <button type="button" onClick={refreshAlerts} className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100" aria-label="Refresh alerts">
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
             <div className="max-h-[60vh] overflow-y-auto divide-y divide-slate-100">
               {alertsLoading ? (
@@ -95,34 +90,23 @@ export function AlertsBell() {
                   <p className="text-[11px] text-slate-500">No pending requests, low balances or stuck messages.</p>
                 </div>
               ) : (
-                alerts.map((a) => {
-                  const Icon = ICON[a.severity];
-                  return (
-                    <button
-                      key={a.id}
-                      type="button"
-                      onClick={() => {
-                        setOpen(false);
-                        navigate(a.link);
-                      }}
-                      className="w-full text-left px-4 py-3 flex items-start gap-3 hover:bg-slate-50"
-                    >
-                      <span className={cn('w-8 h-8 rounded-lg flex items-center justify-center shrink-0', TONE[a.severity])}>
-                        <Icon className="w-4 h-4" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className={cn('block text-xs text-slate-900', a.unread ? 'font-bold' : 'font-semibold')}>
-                          {a.title}
-                        </span>
-                        <span className="block text-[11px] text-slate-500 leading-snug mt-0.5">{a.body}</span>
-                        <span className="block text-[10px] text-slate-500 mt-0.5">{timeAgo(a.latestAt)}</span>
-                      </span>
-                      {a.unread && <span className="w-2 h-2 rounded-full bg-blue-600 mt-1.5 shrink-0" aria-label="New" />}
-                    </button>
-                  );
-                })
+                alerts.map((a) => (
+                  <AlertRow
+                    key={a.id}
+                    alert={a}
+                    onOpen={() => {
+                      setOpen(false);
+                      if (a.unread) void setAlertRead(a.id, true);
+                      navigate(a.link);
+                    }}
+                    onToggleRead={(read) => void setAlertRead(a.id, read)}
+                  />
+                ))
               )}
             </div>
+            <Link to="/alerts" onClick={() => setOpen(false)} className="block text-center text-xs font-semibold text-blue-700 hover:bg-slate-50 py-2.5 border-t border-slate-100">
+              See all alerts
+            </Link>
           </div>
         </>
       )}

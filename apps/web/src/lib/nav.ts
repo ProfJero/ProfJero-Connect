@@ -16,6 +16,7 @@ import {
   Network,
   type LucideIcon,
   GraduationCap,
+  Bell,
 } from 'lucide-react';
 
 export interface NavLeaf {
@@ -106,6 +107,7 @@ export const navEntries: NavEntry[] = [
     icon: FileBarChart2,
     items: [
       { label: 'Reports', icon: FileBarChart2, path: '/reports' },
+      { label: 'Alerts', icon: Bell, path: '/alerts' },
       {
         label: 'Monitoring',
         icon: Activity,

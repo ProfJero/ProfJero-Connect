@@ -897,6 +897,33 @@ await step('alerts: pending Sender IDs show as unread, then read after "seen"', 
   assert.ok((await call('GET', '/admin/alerts', { token: FINANCE })).body.unreadCount >= 1);
 });
 
+await step('alerts: mark one read / unread per admin; a worse problem is unread again; serious ones stay listed', async () => {
+  const r = await call('GET', '/admin/alerts', { token: FINANCE });
+  const a = r.body.alerts[0];
+  assert.ok(a);
+  const before = r.body.unreadCount;
+  const read = await call('POST', `/admin/alerts/${a.id}/read`, { token: FINANCE });
+  assert.equal(read.status, 200, JSON.stringify(read.body));
+  assert.equal(read.body.unreadCount, before - 1, 'count updates in the same reply');
+  assert.equal(read.body.alerts.find((x: { id: string }) => x.id === a.id).unread, false);
+  const unread = await call('POST', `/admin/alerts/${a.id}/unread`, { token: FINANCE });
+  assert.equal(unread.body.alerts.find((x: { id: string }) => x.id === a.id).unread, true);
+  assert.equal(unread.body.unreadCount, before);
+  assert.equal((await call('POST', '/admin/alerts/no_such_alert/read', { token: FINANCE })).status, 404);
+  // Read-all, then a newer event behind the same alert makes it unread again.
+  await call('POST', '/admin/alerts/read-all', { token: FINANCE });
+  assert.equal((await call('GET', '/admin/alerts', { token: FINANCE })).body.unreadCount, 0);
+  // Simulate: the admin read it when its newest event was older than now.
+  const adminDoc = { id: 'fin', data: cloud.get('admins/fin')! };
+  cloud.put(`admins/${adminDoc.id}`, { ...adminDoc.data, alertReads: { ...(adminDoc.data.alertReads as object), [a.id]: '2000-01-01T00:00:00.000Z' } });
+  const worse = await call('GET', '/admin/alerts', { token: FINANCE });
+  assert.equal(worse.body.alerts.find((x: { id: string }) => x.id === a.id).unread, true, 'a newer event behind a read alert shows as unread');
+  assert.equal(worse.body.unreadCount, 1);
+  // Serious problems are flagged "ongoing" and counted for the red dot, read or not.
+  for (const x of worse.body.alerts) assert.equal(x.ongoing, x.severity === 'error');
+  assert.equal(worse.body.ongoingCount, worse.body.alerts.filter((x: { severity: string }) => x.severity === 'error').length);
+});
+
 await step('admin mutations are audit-logged with secrets redacted; failures and reads are not', async () => {
   const before = cloud.list('auditLogs').length;
   await call('PUT', '/admin/settings/general', {

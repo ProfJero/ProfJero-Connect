@@ -28,7 +28,7 @@ export function CustomerSidebar({
 
       <aside
         className={cn(
-          'w-[260px] bg-[#0c192c] text-slate-300 flex flex-col justify-between shrink-0 h-screen overflow-y-auto custom-scrollbar border-r border-slate-800/40',
+          'w-[260px] bg-[#0c192c] text-slate-300 flex flex-col justify-between shrink-0 app-shell overflow-y-auto custom-scrollbar border-r border-slate-800/40',
           'fixed inset-y-0 left-0 z-50 transition-transform duration-200 ease-out',
           'lg:static lg:translate-x-0',
           open ? 'translate-x-0' : '-translate-x-full',

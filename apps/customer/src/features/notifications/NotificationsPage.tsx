@@ -1,13 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bell, Check, BellOff, Mail } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { NotificationItem } from '../../components/notifications/NotificationItem';
 import { EmptyState, ErrorState, SkeletonRows } from '../../components/ui/States';
 import { btnSecondary, cardClass } from '../../components/ui/buttons';
-import { api } from '../../lib/api';
 import { useCursorList } from '../../lib/useApi';
 import { useAccount } from '../../lib/account';
+import { useNotificationActions } from '../../lib/notificationActions';
 import { NOTIFICATION_TYPES } from '../../lib/notificationStyles';
 import { cn } from '../../lib/utils';
 import type { CustomerNotification, NotificationsResponse, NotificationType } from '../../lib/types';
@@ -16,32 +16,29 @@ type Filter = 'all' | 'unread' | NotificationType;
 
 export function NotificationsPage() {
   const [filter, setFilter] = useState<Filter>('all');
-  const { refreshNotifications } = useAccount();
+  const { unreadCount, notificationsStamp } = useAccount();
   const qs = new URLSearchParams({ limit: '20' });
   if (filter === 'unread') qs.set('unread', 'true');
   else if (filter !== 'all') qs.set('type', filter);
   const list = useCursorList<CustomerNotification>(`/customer/notifications?${qs}`, 'notifications');
   const meta = list.raw as unknown as NotificationsResponse | null;
-  // Locally-read IDs so the dot clears instantly, before the refetch.
-  const [readLocally, setReadLocally] = useState<Set<string>>(new Set());
-
-  const markRead = (n: CustomerNotification) => {
-    if (n.readAt || readLocally.has(n.id)) return;
-    setReadLocally((s) => new Set(s).add(n.id));
-    api.post(`/customer/notifications/${encodeURIComponent(n.id)}/read`).then(refreshNotifications, () => {});
-  };
-
-  const markAll = async () => {
-    await api.post('/customer/notifications/read-all').catch(() => {});
-    setReadLocally(new Set());
-    list.refresh();
-    refreshNotifications();
-  };
+  const actions = useNotificationActions(list.refresh);
+  // Changes made from the bell (or another tab) show here too.
+  const refreshList = list.refresh;
+  const resetLocal = actions.reset;
+  const firstStamp = useRef(notificationsStamp);
+  useEffect(() => {
+    if (firstStamp.current === notificationsStamp) return;
+    firstStamp.current = notificationsStamp;
+    resetLocal();
+    refreshList();
+  }, [notificationsStamp, refreshList, resetLocal]);
+  const markAll = () => actions.markAll(list.items, unreadCount);
 
   const typesPresent = (Object.keys(NOTIFICATION_TYPES) as NotificationType[]).filter((t) => (meta?.counts[t] ?? 0) > 0);
   const filters: Array<{ id: Filter; label: string; count?: number }> = [
     { id: 'all', label: 'All', count: meta?.total },
-    { id: 'unread', label: 'Unread', count: meta?.unreadCount },
+    { id: 'unread', label: 'Unread', count: meta ? unreadCount : undefined },
     ...typesPresent.map((t) => ({ id: t as Filter, label: NOTIFICATION_TYPES[t].label, count: meta?.counts[t] })),
   ];
 
@@ -52,7 +49,7 @@ export function NotificationsPage() {
         title="Notifications"
         subtitle="Payments, Sender ID decisions, balance alerts and message problems."
         actions={
-          (meta?.unreadCount ?? 0) > 0 && (
+          unreadCount > 0 && (
             <button type="button" onClick={markAll} className={btnSecondary}>
               <Check className="w-3.5 h-3.5 text-[#1764e0] dark:text-blue-400" strokeWidth={2.5} />
               Mark all as read
@@ -101,8 +98,9 @@ export function NotificationsPage() {
               {list.items.map((n) => (
                 <NotificationItem
                   key={n.id}
-                  item={readLocally.has(n.id) ? { ...n, readAt: n.readAt ?? new Date().toISOString() } : n}
-                  onOpen={markRead}
+                  item={actions.view(n)}
+                  onOpen={(x) => actions.setRead(x, true)}
+                  onToggleRead={(x, read) => actions.setRead(x, read)}
                 />
               ))}
             </div>

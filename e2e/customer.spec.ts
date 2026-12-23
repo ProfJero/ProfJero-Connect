@@ -896,4 +896,31 @@ test.describe('customer app', () => {
     await page.locator('#message').fill('See our menu: bit.ly/menu');
     await expect(page.getByText('Check this message before sending:')).toBeVisible();
   });
+  test('notifications: the bell panel marks one read / unread and all read; the count updates at once', async ({ page }) => {
+    const email = await customerSignup(page, 'Bell Org');
+    // Give the account a few notifications to work with.
+    await fetch(`${API}/__test/notify?email=${encodeURIComponent(email)}`);
+    await page.goto(`${CUSTOMER_URL}/notifications`);
+    const bell = page.getByRole('button', { name: /^Notifications/ });
+    const count = async () => Number((await bell.getAttribute('aria-label'))?.match(/\((\d+) unread\)/)?.[1] ?? 0);
+    await expect.poll(count, { timeout: 15_000 }).toBeGreaterThan(0);
+    const before = await count();
+    await bell.click();
+    const panel = page.getByRole('dialog', { name: 'Notifications' });
+    await panel.getByRole('button', { name: /^Mark as read: / }).first().click();
+    await expect.poll(count).toBe(before - 1);
+    await panel.getByRole('button', { name: /^Mark as unread: / }).first().click();
+    await expect.poll(count).toBe(before);
+    await panel.getByRole('button', { name: 'Mark all as read' }).click();
+    await expect(bell).toHaveAccessibleName('Notifications');
+    await expect(panel.getByText('All caught up')).toBeVisible();
+    // Same controls on the Notifications page; the bell follows straight away.
+    await panel.getByRole('link', { name: 'See all notifications' }).click();
+    await expect(page).toHaveURL(/\/notifications$/);
+    await page.getByRole('main').getByRole('button', { name: /^Mark as unread: / }).first().click();
+    await expect(bell).toHaveAccessibleName('Notifications (1 unread)');
+    // Saved on the server, not just this tab.
+    await page.reload();
+    await expect(page.getByRole('button', { name: /^Notifications/ })).toHaveAccessibleName('Notifications (1 unread)');
+  });
 });

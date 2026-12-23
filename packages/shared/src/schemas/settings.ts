@@ -318,5 +318,7 @@ export const AdminAlertSchema = z.object({
   /** Time of the newest event behind this alert. */
   latestAt: z.string(),
   unread: z.boolean(),
+  /** A serious problem that is still happening: stays listed (even when read) until it's resolved. */
+  ongoing: z.boolean().optional(),
 });
 export type AdminAlert = z.infer<typeof AdminAlertSchema>;

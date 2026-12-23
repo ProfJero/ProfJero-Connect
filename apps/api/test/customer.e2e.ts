@@ -539,8 +539,14 @@ await step('notifications: unread count, mark one, mark all', async () => {
   assert.equal((await call('POST', `/customer/notifications/${first.id}/read`, { token })).status, 200);
   const after = await call('GET', '/customer/notifications', { token });
   assert.equal(after.body.unreadCount, n.body.unreadCount - 1);
+  // Mark unread again: the count goes back up straight away.
+  assert.equal((await call('POST', `/customer/notifications/${first.id}/unread`, { token })).status, 200);
+  assert.equal((await call('GET', '/customer/notifications', { token })).body.unreadCount, n.body.unreadCount);
   await call('POST', '/customer/notifications/read-all', { token });
   assert.equal((await call('GET', '/customer/notifications', { token })).body.unreadCount, 0);
+  // Someone else's notification can't be touched.
+  const other = await signUp('uid-notif-other', 'notif-other@example.com', 'Other Org');
+  assert.equal((await call('POST', `/customer/notifications/${first.id}/unread`, { token: other })).status, 404);
 });
 
 // ---------- tenant isolation ----------
