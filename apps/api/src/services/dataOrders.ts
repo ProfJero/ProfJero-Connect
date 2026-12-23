@@ -1533,7 +1533,8 @@ export async function holdOrder(
   if (!result) return order;
   if (opts.quiet) return order;
   count({ data_held: 1 });
-  await logOrderEvent(env, orderId, 'on_hold', `${HOLD_LABEL[reason]}: ${detail}`);
+  // The order's history must always record the hold, even at the end of a busy run.
+  await withReserve(() => logOrderEvent(env, orderId, 'on_hold', `${HOLD_LABEL[reason]}: ${detail}`));
   if (result.firstHold) {
     const amount = ((order.amountPesewas ?? 0) / 100).toFixed(2);
     if (!opts.adminQuiet) {
@@ -1542,7 +1543,7 @@ export async function holdOrder(
       await notifyAdmins(env, 'emailOnDataOrderHeld', `Data order on hold: ${order.bundleLabel} to ${displayNumber(order.recipientNumber)}`, text);
       await notifyAdminsBySms(env, `ProfJero: data order on hold - ${order.bundleLabel} to ${displayNumber(order.recipientNumber)}, GHS ${amount}. ${HOLD_LABEL[reason]}. Auto-refund in ${payments.dataHoldHours}h.`);
     }
-    await tellBuyer(env, order, {
+    await withReserve(() => tellBuyer(env, order, {
       id: `data_held__${orderId}`,
       type: 'payment',
       severity: 'warning',
@@ -1550,7 +1551,7 @@ export async function holdOrder(
       body: `Delivery of ${order.bundleLabel} to ${displayNumber(order.recipientNumber)} is delayed. We'll deliver your bundle or refund you automatically within ${payments.dataHoldHours} hours of your payment.`,
       link: `/services/data/orders/${orderId}`,
       email: true,
-    });
+    }));
   }
   return order;
 }

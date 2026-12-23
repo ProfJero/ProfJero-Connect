@@ -91,9 +91,12 @@ export function ProviderGuardPanel({ canControl, onChange }: { canControl: boole
         <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-4 flex flex-col sm:flex-row sm:items-center gap-3">
           <ShieldAlert className="w-6 h-6 text-red-700 shrink-0" strokeWidth={2.2} />
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-bold text-red-900">Provider requests are stopped</p>
+            <p className="text-sm font-bold text-red-900">{sales.paused ? 'Provider requests are stopped' : 'EliteDataGH requests are stopped'}</p>
             <p className="text-xs text-red-900 mt-0.5 break-words">
-              {guard.openReason ?? 'Stopped.'} {guard.openedAt ? `Since ${formatDateTime(guard.openedAt)}.` : ''} Nothing is sent to the provider and new data purchases are paused. Paid orders wait on hold and are refunded automatically if not delivered in time.
+              {guard.openReason ?? 'Stopped.'} {guard.openedAt ? `Since ${formatDateTime(guard.openedAt)}.` : ''}{' '}
+              {sales.paused
+                ? 'Nothing is sent to the provider and new data purchases are paused. Paid orders wait on hold and are refunded automatically if not delivered in time.'
+                : 'Nothing is sent to EliteDataGH. New orders go to the other providers ticked in Data providers.'}
             </p>
           </div>
           {canControl && (
