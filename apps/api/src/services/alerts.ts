@@ -36,13 +36,24 @@ export function resetAlertsCache(): void {
   alertsCache = null;
 }
 
-export async function computeAlerts(env: Env, seenAt: string | null): Promise<AdminAlert[]> {
+/**
+ * Read state is per admin: `reads` maps an alert id to the newest event the
+ * admin had seen when they marked it read. If the problem gets worse (a newer
+ * event), it shows as unread again. `seenAt` is the older "seen everything
+ * up to" time, used when an alert has no entry of its own.
+ */
+export async function computeAlerts(env: Env, seenAt: string | null, reads: Record<string, string> = {}): Promise<AdminAlert[]> {
   if (!alertsCache || Date.now() - alertsCache.at > ALERTS_TTL_MS) {
     alertsCache = { at: Date.now(), alerts: await buildAlerts(env) };
   }
   const rank = { error: 0, warning: 1, info: 2 } as const;
   return alertsCache.alerts
-    .map((a) => ({ ...a, unread: !seenAt || a.latestAt > seenAt }))
+    .map((a) => {
+      const readUpTo = reads[a.id] ?? seenAt;
+      // A value of "unread" means the admin marked it unread on purpose.
+      const unread = reads[a.id] === 'unread' || !readUpTo || a.latestAt > readUpTo;
+      return { ...a, unread, ongoing: a.severity === 'error' };
+    })
     .sort((a, b) => rank[a.severity] - rank[b.severity] || b.latestAt.localeCompare(a.latestAt));
 }
 

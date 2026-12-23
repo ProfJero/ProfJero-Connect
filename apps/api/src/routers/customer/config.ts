@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { resolveServiceBadges } from '@profjero/shared';
 import { getSettings } from '../../services/settings';
 import type { AuthVariables, Env } from '../../types/env';
 
@@ -19,6 +20,8 @@ router.get('/config', async (c) => {
     topupsEnabled: s.payments.customerTopupsEnabled,
     topupsDisabledMessage: s.payments.topupsDisabledMessage,
     /** Enabled content rules, so the composer can warn before sending. */
+    /** Badges next to each service ("New", "Soon"…), from admin → Settings → Services. */
+    serviceBadges: resolveServiceBadges(s.services),
     contentRules: s.sms.contentRules.filter((r) => r.enabled).map((r) => ({ id: r.id, label: r.label, action: r.action, terms: r.terms, enabled: true })),
   });
 });

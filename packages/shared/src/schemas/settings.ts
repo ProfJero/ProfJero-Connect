@@ -1,5 +1,6 @@
 import { DataRoutingSettingsSchema, DEFAULT_DATA_ROUTING, type DataRoutingSettings } from './dataProviders';
 import { CheckerSettingsSchema, DEFAULT_CHECKER_SETTINGS, type CheckerSettings } from './checkers';
+import { DEFAULT_SERVICE_SETTINGS, ServiceSettingsSchema, type ServiceSettings } from './services';
 import { tidyAddress } from '../lib/business';
 import { z } from 'zod';
 import { AdminRoleSchema, AdminStatusSchema } from './admin';
@@ -146,7 +147,7 @@ export const SecuritySettingsSchema = z.object({
 });
 export type SecuritySettings = z.infer<typeof SecuritySettingsSchema>;
 
-export const SETTINGS_SECTIONS = ['general', 'sms', 'payments', 'notifications', 'security', 'dataRouting', 'checkers'] as const;
+export const SETTINGS_SECTIONS = ['general', 'sms', 'payments', 'notifications', 'security', 'dataRouting', 'checkers', 'services'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export const SettingsSchemas = {
@@ -157,6 +158,7 @@ export const SettingsSchemas = {
   security: SecuritySettingsSchema,
   dataRouting: DataRoutingSettingsSchema,
   checkers: CheckerSettingsSchema,
+  services: ServiceSettingsSchema,
 } as const;
 
 export interface PlatformSettings {
@@ -167,6 +169,7 @@ export interface PlatformSettings {
   security: SecuritySettings;
   dataRouting: DataRoutingSettings;
   checkers: CheckerSettings;
+  services: ServiceSettings;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -229,6 +232,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   },
   dataRouting: DEFAULT_DATA_ROUTING,
   checkers: DEFAULT_CHECKER_SETTINGS,
+  services: DEFAULT_SERVICE_SETTINGS,
 };
 
 // ─────────────────────────────────────────────────────────────────────
@@ -318,5 +322,7 @@ export const AdminAlertSchema = z.object({
   /** Time of the newest event behind this alert. */
   latestAt: z.string(),
   unread: z.boolean(),
+  /** A serious problem that is still happening: stays listed (even when read) until it's resolved. */
+  ongoing: z.boolean().optional(),
 });
 export type AdminAlert = z.infer<typeof AdminAlertSchema>;

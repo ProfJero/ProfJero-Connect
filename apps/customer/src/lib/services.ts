@@ -41,8 +41,6 @@ export interface ServiceDef {
   icon: LucideIcon;
   accent: ServiceAccent;
   status: 'live' | 'soon';
-  /** Shown as a small tag next to the name ("New"). */
-  tag?: string;
   /** Where the service lives. */
   home: string;
   /** Main call to action. */
@@ -99,7 +97,6 @@ export const SERVICES: ServiceDef[] = [
       hoverBorder: 'hover:border-emerald-300 dark:hover:border-emerald-500/40',
     },
     status: 'live',
-    tag: 'New',
     home: '/services/data',
     primary: { label: 'Buy data', path: '/services/data' },
     buy: { label: 'Data bundle', path: '/services/data', hint: 'MTN · Telecel · AirtelTigo' },
@@ -125,13 +122,12 @@ export const SERVICES: ServiceDef[] = [
       hoverBorder: 'hover:border-blue-300 dark:hover:border-blue-500/40',
     },
     status: 'live',
-    tag: 'New',
-    home: '/checkers',
-    primary: { label: 'Buy a checker', path: '/checkers' },
-    buy: { label: 'Results checker', path: '/checkers', hint: 'BECE · WASSCE' },
+    home: '/services/checkers',
+    primary: { label: 'Buy a checker', path: '/services/checkers' },
+    buy: { label: 'Results checker', path: '/services/checkers', hint: 'BECE · WASSCE' },
     pages: [
-      { label: 'Buy a checker', path: '/checkers' },
-      { label: 'My checkers', path: '/checkers/track' },
+      { label: 'Buy a checker', path: '/services/checkers' },
+      { label: 'My checkers', path: '/services/checkers/orders' },
     ],
     highlights: ['BECE and WASSCE', 'PIN on screen and by SMS', 'Find it again any time', 'Full refund if not delivered'],
     kind: 'service',

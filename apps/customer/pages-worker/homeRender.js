@@ -191,6 +191,12 @@ export function pjHomeTestimonials(home) {
   }).join('') + '</ul>';
 }
 
+/** The badge for one service ("New", "Soon"…), set in admin → Settings → Services; null for none. */
+export function pjHomeBadge(home, id) {
+  var t = home && home.badges && home.badges[id];
+  return typeof t === 'string' && t.trim() ? t.trim().slice(0, 14) : null;
+}
+
 /** A JSON blob for the page script; `<` escaped so it can't close the script tag. */
 export function pjJson(value) {
   return JSON.stringify(value == null ? null : value).replace(/</g, '\\u003c');

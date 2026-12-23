@@ -11,6 +11,23 @@
 @tailwind components;
 @tailwind utilities;
 
+html,
+body {
+  background-color: #f5f7fb;
+}
+html.dark,
+html.dark body {
+  background-color: #020617;
+}
+
+/* Signed-in layout: exactly the visible screen, also on phones whose browser
+   bars come and go (100dvh); 100vh only where dvh isn't supported. The page
+   behind it has the same colour, so no white band can ever show. */
+.app-shell {
+  height: 100vh;
+  height: 100dvh;
+}
+
 body {
   font-family: 'Inter', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;

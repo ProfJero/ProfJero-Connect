@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import {
-  Bell,
   Settings,
   Wallet,
   Building2,
@@ -12,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
 import { useTheme } from '../../lib/theme';
+import { NotificationBell } from '../notifications/NotificationBell';
 import { useAccount } from '../../lib/account';
 import { BuyMenu } from './BuyMenu';
 import { InstallAppButton } from '../ui/InstallApp';
@@ -21,7 +21,7 @@ export function CustomerTopbar({ onMenuClick }: { onMenuClick?: () => void }) {
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const [profileOpen, setProfileOpen] = useState(false);
-  const { wallet, unreadCount } = useAccount();
+  const { wallet } = useAccount();
 
   const displayName = user?.displayName ?? 'Guest';
   const companyName = user?.companyName ?? 'My Organisation';
@@ -54,18 +54,7 @@ export function CustomerTopbar({ onMenuClick }: { onMenuClick?: () => void }) {
           {theme === 'dark' ? <Sun className="w-5 h-5" strokeWidth={2} /> : <Moon className="w-5 h-5" strokeWidth={2} />}
         </button>
 
-        <Link
-          to="/notifications"
-          className="relative p-2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
-          aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
-        >
-          <Bell className="w-5 h-5" strokeWidth={2} />
-          {unreadCount > 0 && (
-            <span className="absolute top-1 right-1 bg-red-500 text-white font-bold text-[9px] min-w-4 h-4 px-1 rounded-full flex items-center justify-center">
-              {unreadCount > 9 ? '9+' : unreadCount}
-            </span>
-          )}
-        </Link>
+        <NotificationBell />
 
         <Link
           to="/wallet/add-funds"

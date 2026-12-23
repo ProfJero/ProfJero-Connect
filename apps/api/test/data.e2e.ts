@@ -1133,6 +1133,43 @@ await step('payment confirmation stays at or under 35 requests in the worst case
   await call('PUT', '/admin/settings/notifications', { token: root, body: { ...n.body.settings.notifications } });
 });
 
+await step('admin dashboard overview: every service with sales, orders and success rate; profit only for finance roles; today/7/30/90; wallets and recent activity; well inside the request budget', async () => {
+  const { resetProfitReportCache } = await import('../src/services/profitReport');
+  resetProfitReportCache();
+  const r = await call('GET', '/admin/dashboard/overview?range=30', { token: root });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const used = Number(r.headers.get('x-subrequests'));
+  assert.ok(used > 0 && used <= 30, `overview used ${used} requests`);
+  const ov = r.body;
+  assert.equal(ov.range, '30');
+  assert.equal(ov.profitVisible, true);
+  assert.deepEqual(ov.services.map((s: { id: string }) => s.id), ['sms', 'data', 'checkers']);
+  const data = ov.services.find((s: { id: string }) => s.id === 'data');
+  assert.ok(data.orders > 0 && data.succeeded > 0, JSON.stringify(data));
+  assert.ok(data.salesGhs > 0 && typeof data.profitGhs === 'number');
+  assert.ok(data.successRate > 0 && data.successRate <= 1);
+  assert.equal(ov.totals.salesGhs, Math.round(ov.services.reduce((n: number, s: { salesGhs: number }) => n + s.salesGhs, 0) * 100) / 100);
+  assert.ok(ov.series.length >= 30 && 'dataGhs' in ov.series[0]);
+  // Wallets: SMS, the three data providers and the checker supplier, from saved balances.
+  for (const id of ['ordermart', 'dataplug', 'elitedata', 'idatagh']) assert.ok(ov.wallets.some((w: { id: string }) => w.id === id), id);
+  // Recent activity mixes services, newest first, with no phone numbers.
+  assert.ok(ov.recent.some((i: { kind: string }) => i.kind === 'data'));
+  const times = ov.recent.map((i: { at: string }) => i.at);
+  assert.deepEqual(times, [...times].sort().reverse());
+  assert.doesNotMatch(JSON.stringify(ov.recent), /0\d{9}/);
+  // Viewers see everything but profit.
+  const v = await call('GET', '/admin/dashboard/overview?range=7', { token: viewer });
+  assert.equal(v.status, 200);
+  assert.equal(v.body.profitVisible, false);
+  assert.ok(v.body.services.every((s: { profitGhs: unknown }) => s.profitGhs === null));
+  assert.equal(v.body.totals.profitGhs, null);
+  // Today starts at midnight; an unknown range falls back to 7 days.
+  const today = await call('GET', '/admin/dashboard/overview?range=today', { token: root });
+  assert.equal(today.body.from.slice(11), '00:00:00.000Z');
+  assert.equal((await call('GET', '/admin/dashboard/overview?range=9999', { token: root })).body.range, '7');
+  assert.equal((await call('GET', '/admin/dashboard/overview')).status, 401);
+});
+
 await step('EliteDataGH card shows the stored key only as its length and last 4 characters', async () => {
   const ov = await call('GET', '/admin/providers/data/routing/providers', { token: root });
   const ed = ov.body.providers.find((p: { id: string }) => p.id === 'elitedata');

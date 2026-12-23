@@ -4,6 +4,7 @@ import { firestoreBatchWrite, firestoreGetDoc } from '../../lib/firestore';
 import {
   listNotificationsForProject,
   markNotificationRead,
+  markNotificationUnread,
 } from '../../services/notifications';
 import { paginateByCreatedAt, parseLimit } from './helpers';
 import type { AuthVariables, Env } from '../../types/env';
@@ -49,6 +50,17 @@ router.post('/notifications/:id/read', async (c) => {
     throw new HTTPException(404, { message: 'Notification not found.' });
   }
   if (!doc.data.readAt) await markNotificationRead(c.env, id);
+  return c.json({ ok: true });
+});
+
+/** POST /customer/notifications/:id/unread */
+router.post('/notifications/:id/unread', async (c) => {
+  const id = c.req.param('id');
+  const doc = await firestoreGetDoc(c.env, 'notifications', id);
+  if (!doc || doc.data.projectId !== c.get('projectId')) {
+    throw new HTTPException(404, { message: 'Notification not found.' });
+  }
+  if (doc.data.readAt) await markNotificationUnread(c.env, id);
   return c.json({ ok: true });
 });
 

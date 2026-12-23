@@ -5,7 +5,7 @@ import { Topbar } from './Topbar';
 import { AdminDataProvider } from '../../lib/adminData';
 
 const SUBTITLES: Record<string, string> = {
-  '/dashboard': "Here's what's happening with your SMS platform today.",
+  '/dashboard': "Here's how every service is doing.",
   '/projects': 'Manage your projects, clients and SMS integrations from one place.',
   '/sms-logs': 'Monitor and manage all SMS activity across your projects.',
   '/wallets': 'Manage project balances, units and transactions across all your clients.',
@@ -42,9 +42,9 @@ export function AppLayout() {
 
   return (
     <AdminDataProvider>
-    <div className="bg-[#f1f5f9] text-slate-800 antialiased h-screen flex overflow-hidden text-[13px]">
+    <div data-app-shell className="app-shell bg-[#f1f5f9] text-slate-800 antialiased flex overflow-hidden text-[13px]">
       <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <div className="flex-1 flex flex-col min-w-0 overflow-y-auto">
+      <div data-app-scroll className="relative flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto overscroll-y-contain">
         <Topbar subtitle={subtitle} onMenuClick={() => setSidebarOpen(true)} />
         <Outlet />
       </div>

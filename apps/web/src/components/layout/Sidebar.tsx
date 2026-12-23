@@ -190,7 +190,7 @@ export function Sidebar({
 
       <aside
         className={cn(
-          'w-[260px] bg-[#0c1e38] text-slate-300 flex flex-col justify-between shrink-0 h-screen overflow-y-auto custom-scrollbar',
+          'w-[260px] bg-[#0c1e38] text-slate-300 flex flex-col justify-between shrink-0 app-shell overflow-y-auto custom-scrollbar',
           'fixed inset-y-0 left-0 z-50 transition-transform duration-200 ease-out',
           'lg:static lg:translate-x-0',
           open ? 'translate-x-0' : '-translate-x-full',

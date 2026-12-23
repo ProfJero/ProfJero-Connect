@@ -32,7 +32,7 @@
 
 /** API areas reachable through the site. Anything else under /api stays with the site. */
 import { pjRenderSms, pjRenderData, pjRenderSummary } from './pricingRender.js';
-import { pjHomeData, pjHomeQbOptions, pjHomeHeroCard, pjHomeMinRate, pjHomeSms, pjHomeStats, pjHomeTestimonials, pjJson, dataState } from './homeRender.js';
+import { pjHomeData, pjHomeQbOptions, pjHomeHeroCard, pjHomeMinRate, pjHomeSms, pjHomeStats, pjHomeTestimonials, pjHomeBadge, pjJson, dataState } from './homeRender.js';
 
 /** Google Search Console ownership file, served byte-for-byte (Pages would otherwise redirect *.html to the bare path). */
 const GOOGLE_VERIFICATION = { path: '/google86d60813283da0a7.html', body: 'google-site-verification: google86d60813283da0a7.html' };
@@ -314,6 +314,7 @@ async function fillHome(res, env, ctx) {
     .on('[data-live="home-quotes"]', reveal(pjHomeTestimonials))
     .on('[data-check]', { element(el) { if (home) el.removeAttribute('data-check'); } })
     .on('a[data-wa]', { element(el) { if (home && home.whatsapp) el.setAttribute('href', 'https://wa.me/' + home.whatsapp); } })
+    .on('[data-badge]', { element(el) { const t = pjHomeBadge(home, el.getAttribute('data-badge')); if (t) { el.setInnerContent(t); el.removeAttribute('hidden'); } } })
     .transform(res);
   const final = new Response(out.body, out);
   final.headers.set('Cache-Control', 'public, max-age=60');

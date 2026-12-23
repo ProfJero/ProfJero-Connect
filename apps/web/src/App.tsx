@@ -1,5 +1,6 @@
 import { CheckersPage } from './features/checkers/CheckersPage';
 import { MonitoringPage } from './features/monitoring/MonitoringPage';
+import { AlertsPage } from './features/alerts/AlertsPage';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { RouteTitle } from './components/RouteTitle';
 import { UpdateBanner } from './components/UpdateBanner';
@@ -74,6 +75,7 @@ export default function App() {
               <Route path="/reports" element={<ReportsPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/monitoring" element={<MonitoringPage />} />
+              <Route path="/alerts" element={<AlertsPage />} />
               <Route path="/send-sms" element={<SendSmsPage />} />
               <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Route>

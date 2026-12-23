@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import {
   AdminSchema,
@@ -50,6 +50,7 @@ const SECTION_WRITERS: Record<SettingsSection, AdminRole[]> = {
   security: ['super_admin'],
   dataRouting: ['super_admin', 'admin'],
   checkers: ['super_admin', 'admin', 'finance'],
+  services: ['super_admin', 'admin'],
 };
 
 // ─────────────────────────────────────────────────────────────────────
@@ -275,21 +276,77 @@ adminPlatformRouter.get('/audit-logs', requireRole('super_admin', 'admin'), asyn
 // Alerts (topbar bell)
 // ─────────────────────────────────────────────────────────────────────
 
+async function alertReadState(env: Env, uid: string) {
+  const doc = await firestoreGetDoc(env, 'admins', uid);
+  const seenAt = (doc?.data.alertsSeenAt as string | undefined) ?? null;
+  const raw = doc?.data.alertReads;
+  const reads: Record<string, string> = {};
+  if (raw && typeof raw === 'object') for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (typeof v === 'string') reads[k] = v;
+  return { seenAt, reads };
+}
+
+async function alertsResponse(env: Env, uid: string) {
+  const { seenAt, reads } = await alertReadState(env, uid);
+  const alerts = await computeAlerts(env, seenAt, reads);
+  return {
+    alerts,
+    unreadCount: alerts.filter((a) => a.unread).length,
+    /** Serious problems still happening, read or not: the bell keeps a red dot while any remain. */
+    ongoingCount: alerts.filter((a) => a.ongoing).length,
+    seenAt,
+  };
+}
+
 adminPlatformRouter.get('/alerts', async (c) => {
   const admin = c.get('admin');
-  const doc = await firestoreGetDoc(c.env, 'admins', admin.uid);
-  const seenAt = (doc?.data.alertsSeenAt as string | undefined) ?? null;
-  const alerts = await computeAlerts(c.env, seenAt);
+  const body = await alertsResponse(c.env, admin.uid);
   // Cheap "last seen" signal for the Team tab.
   firestoreUpdateDoc(c.env, 'admins', admin.uid, { lastSeenAt: new Date().toISOString() }).catch(() => {});
-  return c.json({ alerts, unreadCount: alerts.filter((a) => a.unread).length, seenAt });
+  return c.json(body);
 });
 
-adminPlatformRouter.post('/alerts/seen', async (c) => {
+/** Save this admin's read state, keeping only alerts that still exist. */
+async function saveReads(env: Env, uid: string, change: (reads: Record<string, string>, current: Awaited<ReturnType<typeof computeAlerts>>) => void, extra: Record<string, unknown> = {}) {
+  const { seenAt, reads } = await alertReadState(env, uid);
+  const current = await computeAlerts(env, seenAt, reads);
+  change(reads, current);
+  const live = new Set(current.map((a) => a.id));
+  const kept: Record<string, string> = {};
+  for (const [k, v] of Object.entries(reads)) if (live.has(k)) kept[k] = v;
+  await firestoreUpdateDoc(env, 'admins', uid, { alertReads: kept, ...extra });
+}
+
+// Mark everything read (the bell's "Mark all as read"; /seen is the older name).
+const readAll = async (c: Context<{ Bindings: Env; Variables: AuthVariables }>) => {
   const admin = c.get('admin');
   const now = new Date().toISOString();
-  await firestoreUpdateDoc(c.env, 'admins', admin.uid, { alertsSeenAt: now });
-  return c.json({ seenAt: now });
+  await saveReads(c.env, admin.uid, (reads, current) => { for (const a of current) reads[a.id] = a.latestAt; }, { alertsSeenAt: now });
+  return c.json({ ...(await alertsResponse(c.env, admin.uid)), seenAt: now });
+};
+adminPlatformRouter.post('/alerts/seen', readAll);
+adminPlatformRouter.post('/alerts/read-all', readAll);
+
+adminPlatformRouter.post('/alerts/:id/read', async (c) => {
+  const admin = c.get('admin');
+  const id = c.req.param('id');
+  let found = false;
+  await saveReads(c.env, admin.uid, (reads, current) => {
+    const a = current.find((x) => x.id === id);
+    if (a) { found = true; reads[id] = a.latestAt; }
+  });
+  if (!found) throw new HTTPException(404, { message: 'That alert has been resolved.' });
+  return c.json(await alertsResponse(c.env, admin.uid));
+});
+
+adminPlatformRouter.post('/alerts/:id/unread', async (c) => {
+  const admin = c.get('admin');
+  const id = c.req.param('id');
+  let found = false;
+  await saveReads(c.env, admin.uid, (reads, current) => {
+    if (current.some((x) => x.id === id)) { found = true; reads[id] = 'unread'; }
+  });
+  if (!found) throw new HTTPException(404, { message: 'That alert has been resolved.' });
+  return c.json(await alertsResponse(c.env, admin.uid));
 });
 
 // ─────────────────────────────────────────────────────────────────────

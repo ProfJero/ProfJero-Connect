@@ -222,7 +222,7 @@ await step(`role matrix: ${RBAC.length} endpoints × ${ALL.length} roles`, async
 
 await step('settings GET tells each role what it may edit', async () => {
   const fin = await call('GET', '/admin/settings', { token: FINANCE });
-  assert.deepEqual(fin.body.canEdit, { general: false, sms: false, payments: true, notifications: false, security: false, dataRouting: false, checkers: true });
+  assert.deepEqual(fin.body.canEdit, { general: false, sms: false, payments: true, notifications: false, security: false, dataRouting: false, checkers: true, services: false });
   const sup = await call('GET', '/admin/settings', { token: SUPER });
   assert.ok(Object.values(sup.body.canEdit).every(Boolean));
 });
@@ -897,6 +897,33 @@ await step('alerts: pending Sender IDs show as unread, then read after "seen"', 
   assert.ok((await call('GET', '/admin/alerts', { token: FINANCE })).body.unreadCount >= 1);
 });
 
+await step('alerts: mark one read / unread per admin; a worse problem is unread again; serious ones stay listed', async () => {
+  const r = await call('GET', '/admin/alerts', { token: FINANCE });
+  const a = r.body.alerts[0];
+  assert.ok(a);
+  const before = r.body.unreadCount;
+  const read = await call('POST', `/admin/alerts/${a.id}/read`, { token: FINANCE });
+  assert.equal(read.status, 200, JSON.stringify(read.body));
+  assert.equal(read.body.unreadCount, before - 1, 'count updates in the same reply');
+  assert.equal(read.body.alerts.find((x: { id: string }) => x.id === a.id).unread, false);
+  const unread = await call('POST', `/admin/alerts/${a.id}/unread`, { token: FINANCE });
+  assert.equal(unread.body.alerts.find((x: { id: string }) => x.id === a.id).unread, true);
+  assert.equal(unread.body.unreadCount, before);
+  assert.equal((await call('POST', '/admin/alerts/no_such_alert/read', { token: FINANCE })).status, 404);
+  // Read-all, then a newer event behind the same alert makes it unread again.
+  await call('POST', '/admin/alerts/read-all', { token: FINANCE });
+  assert.equal((await call('GET', '/admin/alerts', { token: FINANCE })).body.unreadCount, 0);
+  // Simulate: the admin read it when its newest event was older than now.
+  const adminDoc = { id: 'fin', data: cloud.get('admins/fin')! };
+  cloud.put(`admins/${adminDoc.id}`, { ...adminDoc.data, alertReads: { ...(adminDoc.data.alertReads as object), [a.id]: '2000-01-01T00:00:00.000Z' } });
+  const worse = await call('GET', '/admin/alerts', { token: FINANCE });
+  assert.equal(worse.body.alerts.find((x: { id: string }) => x.id === a.id).unread, true, 'a newer event behind a read alert shows as unread');
+  assert.equal(worse.body.unreadCount, 1);
+  // Serious problems are flagged "ongoing" and counted for the red dot, read or not.
+  for (const x of worse.body.alerts) assert.equal(x.ongoing, x.severity === 'error');
+  assert.equal(worse.body.ongoingCount, worse.body.alerts.filter((x: { severity: string }) => x.severity === 'error').length);
+});
+
 await step('admin mutations are audit-logged with secrets redacted; failures and reads are not', async () => {
   const before = cloud.list('auditLogs').length;
   await call('PUT', '/admin/settings/general', {
@@ -1090,6 +1117,35 @@ await step('expiry job: >24 h pending top-ups are credited if paid, otherwise ex
   const again = await expireStalePayments(h.env);
   assert.equal(again.credited, 0);
   assertIntegrity();
+});
+
+await step('service badges: defaults, admins set None/New/Popular/Soon/Beta/custom with an end date; served publicly and to customers', async () => {
+  const { clearPublicMemo } = await import('../src/lib/publicMemo');
+  clearPublicMemo();
+  const pub = await call('GET', '/public/services');
+  assert.equal(pub.status, 200);
+  assert.deepEqual(pub.body.badges, { sms: null, data: null, checkers: 'New', airtime: 'Soon' });
+  const badges = {
+    sms: { kind: 'popular', text: null, until: null },
+    data: { kind: 'custom', text: 'Back', until: null },
+    checkers: { kind: 'new', text: null, until: '2020-01-01' },
+    airtime: { kind: 'beta', text: null, until: '2999-12-31' },
+  };
+  // Finance, support and viewers can't change them.
+  for (const t of [FINANCE, SUPPORT, VIEWER]) assert.equal((await call('PUT', '/admin/settings/services', { token: t, body: { badges } })).status, 403);
+  // Custom needs text; a bad date is refused.
+  assert.equal((await call('PUT', '/admin/settings/services', { token: ADMIN, body: { badges: { ...badges, data: { kind: 'custom', text: '  ', until: null } } } })).status, 400);
+  assert.equal((await call('PUT', '/admin/settings/services', { token: ADMIN, body: { badges: { ...badges, sms: { kind: 'new', text: null, until: '31/01/2027' } } } })).status, 400);
+  const ok = await call('PUT', '/admin/settings/services', { token: ADMIN, body: { badges } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  clearPublicMemo();
+  const after = await call('GET', '/public/services');
+  // The checkers badge is past its last day, so it no longer shows.
+  assert.deepEqual(after.body.badges, { sms: 'Popular', data: 'Back', checkers: null, airtime: 'Beta' });
+  assert.deepEqual((await call('GET', '/public/home')).body.badges, after.body.badges);
+  // Back to the defaults for the rest of the run.
+  await call('PUT', '/admin/settings/services', { token: SUPER, body: { badges: { sms: { kind: 'none' }, data: { kind: 'none' }, checkers: { kind: 'new' }, airtime: { kind: 'soon' } } } });
+  clearPublicMemo();
 });
 
 await step('the whole run left every wallet consistent with its ledger', async () => {

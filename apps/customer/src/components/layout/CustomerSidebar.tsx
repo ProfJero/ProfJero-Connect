@@ -5,6 +5,7 @@ import { navSections, type NavItem, type NavChild } from '../../lib/nav';
 import { useAccount } from '../../lib/account';
 import { usePlatformConfig } from '../../lib/account';
 import { cn } from '../../lib/utils';
+import { badgeTone, useServiceBadges } from '../../lib/serviceBadges';
 import { BrandMark } from '../brand/BrandMark';
 
 export function CustomerSidebar({
@@ -28,7 +29,7 @@ export function CustomerSidebar({
 
       <aside
         className={cn(
-          'w-[260px] bg-[#0c192c] text-slate-300 flex flex-col justify-between shrink-0 h-screen overflow-y-auto custom-scrollbar border-r border-slate-800/40',
+          'w-[260px] bg-[#0c192c] text-slate-300 flex flex-col justify-between shrink-0 app-shell overflow-y-auto custom-scrollbar border-r border-slate-800/40',
           'fixed inset-y-0 left-0 z-50 transition-transform duration-200 ease-out',
           'lg:static lg:translate-x-0',
           open ? 'translate-x-0' : '-translate-x-full',
@@ -205,7 +206,8 @@ function NavEntry({ item, onNavigate }: { item: NavItem; onNavigate?: () => void
           type="button"
           onClick={() => setExpanded((v) => !v)}
           className="px-2 py-2.5 rounded-r-lg shrink-0"
-          aria-label={expanded ? 'Collapse section' : 'Expand section'}
+          aria-label={`${expanded ? 'Collapse' : 'Expand'} ${item.label}`}
+          aria-expanded={expanded}
         >
           <ChevronDown
             className={cn(
@@ -262,17 +264,20 @@ function pickActiveChild(children: NavChild[], pathname: string): NavChild | nul
 }
 
 function NavTag({ item, active }: { item: NavItem; active: boolean }) {
-  if (!item.tag) return null;
+  const badges = useServiceBadges();
+  const label = item.serviceId ? badges[item.serviceId] : null;
+  if (!label) return null;
+  const tone = badgeTone(label, item.live !== false);
   return (
     <span
       className={cn(
         'px-1.5 py-px rounded text-[9px] font-bold uppercase shrink-0',
-        item.tag.tone === 'new'
+        tone === 'new'
           ? active ? 'bg-white text-[#1764e0]' : 'bg-emerald-500/20 text-emerald-300'
           : active ? 'bg-white text-[#1764e0]' : 'bg-slate-700/70 text-slate-300',
       )}
     >
-      {item.tag.label}
+      {label}
     </span>
   );
 }

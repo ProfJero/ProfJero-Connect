@@ -4,8 +4,12 @@ import type {
   NotificationSettings,
   PaymentSettings,
   SecuritySettings,
+  ServiceBadge,
+  ServiceBadgeKind,
+  ServiceSettings,
   SmsSettings,
 } from '@profjero/shared';
+import { serviceBadgeLabel } from '@profjero/shared';
 import { Field, SaveBar, SectionCard, Toggle, inputCls, useDraft } from './fields';
 import { ContentRulesEditor } from './ContentRulesEditor';
 import type { SaveMessage } from './useSettings';
@@ -401,6 +405,108 @@ export function SecuritySection(props: SectionProps<SecuritySettings>) {
           Also enforced, not configurable: 10 sign-ups per hour per network address, 10 checkout attempts per minute,
           10 API keys per hour and 10 Sender ID requests per day per account.
         </p>
+        <SaveBar dirty={draft.dirty} saving={props.saving} onReset={draft.reset} message={message} disabled={ro} />
+      </form>
+    </SectionCard>
+  );
+}
+
+const BADGE_SERVICES: Array<{ id: keyof ServiceSettings['badges']; name: string }> = [
+  { id: 'sms', name: 'Bulk SMS' },
+  { id: 'data', name: 'Data bundles' },
+  { id: 'checkers', name: 'Results checkers' },
+  { id: 'airtime', name: 'Airtime' },
+];
+const BADGE_KINDS: Array<{ id: ServiceBadgeKind; label: string }> = [
+  { id: 'none', label: 'None' },
+  { id: 'new', label: 'New' },
+  { id: 'popular', label: 'Popular' },
+  { id: 'soon', label: 'Soon' },
+  { id: 'beta', label: 'Beta' },
+  { id: 'custom', label: 'Custom text' },
+];
+
+/**
+ * The small label next to each service ("New", "Soon"…) in the customer
+ * sidebar, the services grid, the dashboard cards and the public home page.
+ */
+export function ServicesSection(props: SectionProps<ServiceSettings>) {
+  const { draft, message, submit } = useSection(props);
+  const v = draft.value;
+  const ro = !props.canEdit;
+  const setBadge = (id: keyof ServiceSettings['badges'], patch: Partial<ServiceBadge>) =>
+    draft.set('badges', { ...v.badges, [id]: { ...v.badges[id], ...patch } });
+  const customMissing = BADGE_SERVICES.some((s) => v.badges[s.id].kind === 'custom' && !(v.badges[s.id].text ?? '').trim());
+  return (
+    <SectionCard
+      title="Services"
+      description="The badge shown next to each service in the customer dashboard (sidebar, All services, home cards, Buy menu) and on the public home page. Changes show within about a minute."
+      readOnly={ro}
+    >
+      <Updated at={props.updated} />
+      <form onSubmit={(e) => (customMissing ? e.preventDefault() : submit(e))} className="space-y-3">
+        <ul className="space-y-3">
+          {BADGE_SERVICES.map((svc) => {
+            const b = v.badges[svc.id];
+            const shown = serviceBadgeLabel(b);
+            return (
+              <li key={svc.id} className="rounded-lg border border-slate-200 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <p className="text-sm font-semibold text-slate-900">{svc.name}</p>
+                  <p className="text-[11px] text-slate-600" aria-live="polite">
+                    Customers see:{' '}
+                    {shown ? (
+                      <span className="ml-1 px-1.5 py-px rounded text-[10px] font-bold uppercase bg-emerald-50 text-emerald-800 border border-emerald-200">{shown}</span>
+                    ) : (
+                      <span className="font-semibold">no badge</span>
+                    )}
+                    {b.kind !== 'none' && !shown && b.until ? ' (its end date has passed)' : ''}
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <Field label="Badge" htmlFor={`badge-${svc.id}`}>
+                    <select
+                      id={`badge-${svc.id}`}
+                      disabled={ro}
+                      value={b.kind}
+                      onChange={(e) => setBadge(svc.id, { kind: e.target.value as ServiceBadgeKind })}
+                      className={inputCls}
+                    >
+                      {BADGE_KINDS.map((k) => (
+                        <option key={k.id} value={k.id}>{k.label}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Custom text" htmlFor={`badge-text-${svc.id}`} hint={b.kind === 'custom' ? 'Up to 14 characters.' : 'Only for "Custom text".'}>
+                    <input
+                      id={`badge-text-${svc.id}`}
+                      maxLength={14}
+                      disabled={ro || b.kind !== 'custom'}
+                      value={b.text ?? ''}
+                      onChange={(e) => setBadge(svc.id, { text: e.target.value || null })}
+                      className={inputCls}
+                      placeholder="e.g. Back"
+                    />
+                  </Field>
+                  <Field label="Remove after (optional)" htmlFor={`badge-until-${svc.id}`} hint="Last day it shows. Empty: keep it.">
+                    <input
+                      id={`badge-until-${svc.id}`}
+                      type="date"
+                      disabled={ro || b.kind === 'none'}
+                      value={b.until ?? ''}
+                      onChange={(e) => setBadge(svc.id, { until: e.target.value || null })}
+                      className={inputCls}
+                    />
+                  </Field>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <p className="text-[11px] text-slate-500">
+          Whether a service can be bought is separate: Airtime stays unavailable until it launches, whatever its badge says.
+        </p>
+        {customMissing && <p role="alert" className="text-xs text-rose-700">Enter the text for each &ldquo;Custom text&rdquo; badge.</p>}
         <SaveBar dirty={draft.dirty} saving={props.saving} onReset={draft.reset} message={message} disabled={ro} />
       </form>
     </SectionCard>

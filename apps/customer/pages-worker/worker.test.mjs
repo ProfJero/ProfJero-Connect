@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import worker, { cachedApi } from './_worker.js';
 import { pjRenderSms, pjRenderData, pjEsc, pjRenderSummary } from './pricingRender.js';
-import { pjHomeData, pjHomeQbOptions, pjHomeSms, pjHomeTestimonials, pjHomeStats, pjHomeHeroCard, dataState, pjJson } from './homeRender.js';
+import { pjHomeData, pjHomeQbOptions, pjHomeSms, pjHomeTestimonials, pjHomeStats, pjHomeHeroCard, pjHomeBadge, dataState, pjJson } from './homeRender.js';
 
 const seen = [];
 const API = {
@@ -162,6 +162,16 @@ await step('home SMS packages, testimonials and stats: Growth recommended, nothi
   assert.match(pjHomeTestimonials({ testimonials: [{ quote: '<b>Great</b>', name: 'Ama', role: null }] }), /“&lt;b&gt;Great&lt;\/b&gt;”/);
   assert.match(pjHomeStats({ stats: { smsDelivered: 12500, bundlesDelivered: 340 } }), /12,500<\/strong><span>SMS delivered/);
   assert.equal(pjJson({ a: '</script>' }), '{"a":"\\u003c/script>"}');
+});
+
+await step('service badges: shown only when set in admin, trimmed and length-capped', async () => {
+  const home = { badges: { sms: null, data: '', checkers: 'New', airtime: 'Soon', extra: 'x'.repeat(40) } };
+  assert.equal(pjHomeBadge(home, 'checkers'), 'New');
+  assert.equal(pjHomeBadge(home, 'airtime'), 'Soon');
+  assert.equal(pjHomeBadge(home, 'sms'), null);
+  assert.equal(pjHomeBadge(home, 'data'), null);
+  assert.equal(pjHomeBadge(null, 'checkers'), null);
+  assert.equal(pjHomeBadge(home, 'extra').length, 14);
 });
 
 await step('page fills never wait on a cold API: 1.5 s budget, then the fetch finishes in the background; stale copies serve instantly', async () => {

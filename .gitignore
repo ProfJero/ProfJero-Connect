@@ -67,3 +67,4 @@ playwright-report/
 
 # Local test/helper scripts (may contain a Firebase Web API key for convenience)
 scripts/
+.ui-review/

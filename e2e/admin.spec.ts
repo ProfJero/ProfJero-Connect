@@ -13,20 +13,63 @@ test.describe('admin dashboard', () => {
     }
   });
 
-  test('notification bell shows live alerts and clears the unread badge', async ({ page }) => {
+  test('dashboard covers every service: date range, sales/profit/orders/success per service, needs action, provider wallets, recent activity; SMS details in their own section', async ({ page }) => {
+    await adminLogin(page);
+    await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
+    const range = page.getByRole('group', { name: 'Date range' });
+    await expect(range.getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'true');
+    const services = page.getByRole('region', { name: 'All services' });
+    for (const name of ['Bulk SMS', 'Data bundles', 'Results checkers', 'Airtime']) await expect(services.getByRole('heading', { name, level: 3 })).toBeVisible();
+    await expect(services.getByText('Sales, all services')).toBeVisible();
+    await expect(services.getByText('Profit, all services')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Needs action' })).toBeVisible();
+    await expect(page.getByRole('link', { name: /Orders on hold/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Provider wallets' })).toBeVisible();
+    await expect(page.getByRole('link', { name: /iDataGH \(checkers\)/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Recent activity' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sales by service' })).toBeVisible();
+    await page.getByRole('button', { name: 'Show as table' }).click();
+    await expect(page.getByRole('columnheader', { name: 'Data bundles' })).toBeVisible();
+    // Switching the range reloads the figures for that period.
+    const reply = page.waitForResponse((r) => r.url().includes('/admin/dashboard/overview?range=30') && r.ok());
+    await range.getByRole('button', { name: '30 days' }).click();
+    await reply;
+    await expect(range.getByRole('button', { name: '30 days' })).toHaveAttribute('aria-pressed', 'true');
+    // The existing SMS figures live in their own section.
+    await expect(page.getByRole('heading', { name: 'SMS', level: 2 })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'SMS metrics' })).toBeVisible();
+    expect(await axeViolations(page)).toEqual([]);
+  });
+
+  test('notification bell: mark one read / unread, mark all read, alerts page; the count updates at once', async ({ page }) => {
     await adminLogin(page);
     const bell = page.getByRole('button', { name: /^Alerts/ });
     await expect(bell).toHaveAccessibleName(/Alerts \(\d+ new\)/);
+    const count = async () => Number((await bell.getAttribute('aria-label'))?.match(/\((\d+) new\)/)?.[1] ?? 0);
+    const before = await count();
     await bell.click();
     const panel = page.getByRole('dialog', { name: 'Alerts' });
     await expect(panel.getByText(/Sender ID request/)).toBeVisible();
-    // Opening marks everything read.
-    await expect(bell).toHaveAccessibleName('Alerts');
-    await panel.getByRole('button', { name: /Sender ID request/ }).click();
+    // Opening alone doesn't mark anything read.
+    expect(await count()).toBe(before);
+    await panel.getByRole('button', { name: /^Mark as read: .*Sender ID request/ }).click();
+    await expect.poll(count).toBe(before - 1);
+    await panel.getByRole('button', { name: /^Mark as unread: .*Sender ID request/ }).click();
+    await expect.poll(count).toBe(before);
+    await panel.getByRole('button', { name: 'Mark all as read' }).click();
+    await expect(bell).toHaveAccessibleName(/^Alerts( \(\d+ critical\))?$/);
+    await panel.getByRole('button', { name: /^Sender ID request|\d+ Sender ID request/ }).first().click();
     await expect(page).toHaveURL(/\/sender-ids/);
     // Read state is remembered by the server, not just this tab.
     await page.reload();
-    await expect(page.getByRole('button', { name: /^Alerts/ })).toHaveAccessibleName('Alerts');
+    await expect(page.getByRole('button', { name: /^Alerts/ })).toHaveAccessibleName(/^Alerts( \(\d+ critical\))?$/);
+    // The Alerts page lists them too, with the same controls.
+    await page.goto(`${ADMIN_URL}/alerts`);
+    await expect(page.getByRole('heading', { name: 'Alerts', level: 1 })).toBeVisible();
+    await page.getByRole('main').getByRole('button', { name: /^Mark as unread: .*Sender ID request/ }).click();
+    await expect(page.getByRole('button', { name: /^Alerts/ })).toHaveAccessibleName(/Alerts \(1 new\)/);
+    await page.getByRole('group', { name: 'Filter alerts' }).getByRole('button', { name: /^Unread/ }).click();
+    await expect(page.getByRole('main').getByText(/Sender ID request/)).toBeVisible();
   });
 
   test('sidebar SMS balance links to the provider and quick actions open dialogs', async ({ page }) => {
@@ -225,10 +268,14 @@ test.describe('admin dashboard', () => {
       await expect(banner).toContainText('last 3 emails failed');
       const bell = page.getByRole('button', { name: /^Alerts/ });
       await bell.click();
-      await expect(page.getByRole('dialog', { name: 'Alerts' }).getByText('Outgoing email is failing')).toBeVisible();
+      const panel = page.getByRole('dialog', { name: 'Alerts' });
+      await expect(panel.getByText('Outgoing email is failing')).toBeVisible();
+      await expect(panel.getByText('Still happening').first()).toBeVisible();
+      await panel.getByRole('button', { name: 'Mark all as read' }).click();
       await page.keyboard.press('Escape');
-      // Seen, but still flagged until fixed.
+      // Read, but still flagged (red dot, listed as still happening) until fixed.
       await expect(bell).toHaveAccessibleName(/critical/);
+      await expect(page.getByTestId('alerts-ongoing-dot')).toBeVisible();
       await banner.getByRole('link', { name: 'Fix email' }).click();
       await expect(page).toHaveURL(/settings\?tab=system/);
     } finally {

@@ -211,10 +211,13 @@ html:not(.js) .calc .js-only{display:none}
 .more-link{margin:28px 0 0}.more-link a{display:inline-flex;gap:6px;align-items:center;font-weight:700;text-decoration:none}
 
 /* Features */
-.features{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;list-style:none;margin:0;padding:0}
+.features{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;list-style:none;margin:0;padding:0}
+@media (max-width:1180px){.features{grid-template-columns:repeat(3,1fr)}}
 @media (max-width:960px){.features{grid-template-columns:1fr 1fr}}@media (max-width:600px){.features{grid-template-columns:1fr}}
 .feat{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px;display:flex;flex-direction:column}
-.feat h3{margin:18px 0 6px;font-size:19px;letter-spacing:-.01em}.feat p{margin:0;color:var(--muted)}
+.feat h3{margin:18px 0 6px;font-size:19px;letter-spacing:-.01em;display:flex;align-items:center;gap:8px;flex-wrap:wrap}.feat p{margin:0;color:var(--muted)}
+.svc-badge{font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:3px 8px;border-radius:999px;background:var(--soft);color:var(--brand-ink);line-height:1.2}
+.feat .mini .seal{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.08em}
 .mini{background:var(--bg-soft);border:1px solid var(--line);border-radius:14px;padding:14px;min-height:118px;display:flex;flex-direction:column;justify-content:center;gap:8px;font-size:13px}
 .mini .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;background:var(--soft);color:var(--brand-ink)}
@@ -405,7 +408,7 @@ export function renderHomePage(opts: { apiUrl: string; siteUrl: string; publicAp
     </div>
     <ul class="features">
       <li class="feat reveal"><div class="mini" aria-hidden="true"><div class="row"><span class="chip">To: 1,248 contacts</span><span class="chip ok">${I.check}Sent</span></div><div class="bar"><i></i></div><div class="row"><span>1,248 of 1,248</span><span>Delivered</span></div></div>
-        <h3>Bulk SMS</h3><p>Send one message to thousands of people at once, from contacts, groups or a pasted list.</p></li>
+        <h3>Bulk SMS<span class="svc-badge" data-badge="sms" hidden></span></h3><p>Send one message to thousands of people at once, from contacts, groups or a pasted list.</p></li>
       <li class="feat reveal"><div class="mini" aria-hidden="true"><div class="mb mono">Hi <span class="var">{first_name}</span>, your balance is <span class="var">{amount}</span>.</div><div class="mb">Hi Kofi, your balance is GH₵120.</div></div>
         <h3>Personalised SMS</h3><p>Greet each person by name and fill in their own details from a spreadsheet, in one campaign.</p></li>
       <li class="feat reveal"><div class="mini" aria-hidden="true"><div class="cal"><b>M</b><b>T</b><b>W</b><b>T</b><b class="on">F</b><b>S</b><b>S</b></div><div class="row"><span><strong>Fri, 8:00 AM</strong></span><span class="chip">Scheduled</span></div></div>
@@ -413,7 +416,11 @@ export function renderHomePage(opts: { apiUrl: string; siteUrl: string; publicAp
       <li class="feat reveal"><div class="mini" aria-hidden="true"><div class="row"><span class="mono" style="font-size:16px;font-weight:800">YOURBRAND</span><span class="chip ok">${I.check}Approved</span></div><div class="row" style="color:var(--muted)"><span>Up to 11 characters</span><span>Reviewed by networks</span></div></div>
         <h3>Sender IDs</h3><p>Messages arrive from your business name, not a random number, so people know it’s you.</p></li>
       <li class="feat reveal"><div class="mini" aria-hidden="true"><div class="row"><span style="display:flex;gap:6px"><i class="dot mtn"></i><i class="dot telecel"></i><i class="dot airteltigo"></i></span><span class="chip ok">${I.check}Delivered</span></div><div class="row"><span><strong>5GB</strong> to 024 ••• 4567</span><span>in minutes</span></div></div>
-        <h3>Data bundles</h3><p>MTN, Telecel and AirtelTigo bundles for any number, with or without an account.</p></li>
+        <h3>Data bundles<span class="svc-badge" data-badge="data" hidden></span></h3><p>MTN, Telecel and AirtelTigo bundles for any number, with or without an account.</p></li>
+      <li class="feat reveal"><div class="mini" aria-hidden="true"><div class="row"><span><strong>WASSCE</strong> results checker</span><span class="chip ok">${I.check}Ready</span></div><div class="row"><span class="seal">Serial WRC•••••</span><span class="seal">PIN ••••••</span></div></div>
+        <h3>Results checkers<span class="svc-badge" data-badge="checkers" hidden></span></h3><p>BECE and WASSCE checkers in seconds. The serial and PIN show on screen and come by text.</p></li>
+      <li class="feat reveal"><div class="mini" aria-hidden="true"><div class="row"><span style="display:flex;gap:6px"><i class="dot mtn"></i><i class="dot telecel"></i><i class="dot airteltigo"></i></span><span class="chip">GH₵10.00</span></div><div class="row"><span>To 024 ••• 4567</span><span>Any network</span></div></div>
+        <h3>Airtime<span class="svc-badge" data-badge="airtime" hidden></span></h3><p>Top up any MTN, Telecel or AirtelTigo number, one at a time or for your whole team.</p></li>
       <li class="feat reveal"><div class="mini" aria-hidden="true"><div class="mb mono">POST /v1/sms/send</div><div class="row mono"><span>→ 202 Accepted</span><span class="chip ok">${I.check}queued</span></div></div>
         <h3>SMS API</h3><p>Send, schedule and check delivery from your own website or system with a simple REST API.</p></li>
     </ul>

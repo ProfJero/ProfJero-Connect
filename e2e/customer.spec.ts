@@ -475,6 +475,56 @@ test.describe('customer app', () => {
     await adminApi('PUT', '/admin/settings/checkers', cur);
   });
 
+  test('results checkers inside the dashboard: sidebar, phone and email prefilled, order and My checkers in the app; the public page sends signed-in users here', async ({ page }) => {
+    const cur = (await adminApi('GET', '/admin/settings')).settings.checkers;
+    await adminApi('PUT', '/admin/settings/checkers', { ...cur, products: { bece: { enabled: true, priceGhs: 12 }, wassce: { enabled: false, priceGhs: null } } });
+    await page.route('https://js.paystack.co/**', (route) =>
+      route.fulfill({
+        contentType: 'application/javascript',
+        body: `window.PaystackPop = function () {};
+          window.PaystackPop.prototype.resumeTransaction = function (code, cb) {
+            fetch('${API}/__test/paid').then(function () { setTimeout(function () { cb.onSuccess({ reference: code }); }, 50); });
+          };`,
+      }),
+    );
+    const email = await customerSignup(page, 'Checker Org');
+    // Sidebar: Results checkers under Services, with its sub-pages.
+    const nav = page.getByRole('navigation', { name: 'Main Sidebar Navigation' });
+    await nav.getByRole('link', { name: /^Results checkers/ }).click();
+    await expect(page).toHaveURL(/\/services\/checkers$/);
+    await expect(nav.getByRole('link', { name: 'Buy a checker' })).toBeVisible();
+    await expect(nav.getByRole('link', { name: 'My checkers' })).toBeVisible();
+    // Same layout as the rest of the dashboard.
+    await expect(page.getByRole('button', { name: /^Notifications/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Results checkers', level: 1 })).toBeVisible();
+    await expect(page.getByLabel(/^Email/)).toHaveValue(email);
+    await page.getByRole('radio', { name: /BECE/ }).click();
+    await page.getByLabel('Phone number').fill('024 123 4567');
+    await page.getByRole('button', { name: 'Pay GH₵12.00' }).click();
+    await page.waitForURL(/\/services\/checkers\/orders\/pjk_/);
+    await expect(page.getByText('Ready to use')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: 'Copy PIN' })).toBeVisible();
+    const orderId = page.url().split('/').pop()!;
+    // My checkers lists it, and it opens in the app.
+    await page.getByRole('link', { name: 'My checkers' }).first().click();
+    await expect(page).toHaveURL(/\/services\/checkers\/orders$/);
+    await expect(page.getByRole('heading', { name: 'My checkers', level: 1 })).toBeVisible();
+    await page.getByRole('link', { name: /BECE results checker/ }).first().click();
+    await expect(page).toHaveURL(new RegExp(`/services/checkers/orders/${orderId}$`));
+    // The public pages send a signed-in customer to the dashboard version.
+    await page.goto(`${CUSTOMER_URL}/checkers`);
+    await expect(page).toHaveURL(/\/services\/checkers$/);
+    await page.goto(`${CUSTOMER_URL}/checkers/track`);
+    await expect(page).toHaveURL(/\/services\/checkers\/orders$/);
+    await page.goto(`${CUSTOMER_URL}/checkers/orders/${orderId}`);
+    await expect(page).toHaveURL(new RegExp(`/services/checkers/orders/${orderId}$`));
+    await expect(page.getByText('Ready to use')).toBeVisible({ timeout: 15_000 });
+    // All services and the dashboard cards include it.
+    await page.goto(`${CUSTOMER_URL}/services`);
+    await expect(page.getByRole('heading', { name: 'Results checkers' }).first()).toBeVisible();
+    await adminApi('PUT', '/admin/settings/checkers', cur);
+  });
+
   test('MTN number check: a number MTN hasn\'t approved is blocked before payment, or allowed only after the buyer ticks the warning', async ({ page }) => {
     await page.request.get(`${API}/__test/mtn?number=0245550101&status=not_approved&policy=block`);
     await page.goto(`${CUSTOMER_URL}/data`);
@@ -895,5 +945,32 @@ test.describe('customer app', () => {
     await expect(page.getByText(/Asks for a PIN, password or code/)).toBeVisible();
     await page.locator('#message').fill('See our menu: bit.ly/menu');
     await expect(page.getByText('Check this message before sending:')).toBeVisible();
+  });
+  test('notifications: the bell panel marks one read / unread and all read; the count updates at once', async ({ page }) => {
+    const email = await customerSignup(page, 'Bell Org');
+    // Give the account a few notifications to work with.
+    await fetch(`${API}/__test/notify?email=${encodeURIComponent(email)}`);
+    await page.goto(`${CUSTOMER_URL}/notifications`);
+    const bell = page.getByRole('button', { name: /^Notifications/ });
+    const count = async () => Number((await bell.getAttribute('aria-label'))?.match(/\((\d+) unread\)/)?.[1] ?? 0);
+    await expect.poll(count, { timeout: 15_000 }).toBeGreaterThan(0);
+    const before = await count();
+    await bell.click();
+    const panel = page.getByRole('dialog', { name: 'Notifications' });
+    await panel.getByRole('button', { name: /^Mark as read: / }).first().click();
+    await expect.poll(count).toBe(before - 1);
+    await panel.getByRole('button', { name: /^Mark as unread: / }).first().click();
+    await expect.poll(count).toBe(before);
+    await panel.getByRole('button', { name: 'Mark all as read' }).click();
+    await expect(bell).toHaveAccessibleName('Notifications');
+    await expect(panel.getByText('All caught up')).toBeVisible();
+    // Same controls on the Notifications page; the bell follows straight away.
+    await panel.getByRole('link', { name: 'See all notifications' }).click();
+    await expect(page).toHaveURL(/\/notifications$/);
+    await page.getByRole('main').getByRole('button', { name: /^Mark as unread: / }).first().click();
+    await expect(bell).toHaveAccessibleName('Notifications (1 unread)');
+    // Saved on the server, not just this tab.
+    await page.reload();
+    await expect(page.getByRole('button', { name: /^Notifications/ })).toHaveAccessibleName('Notifications (1 unread)');
   });
 });

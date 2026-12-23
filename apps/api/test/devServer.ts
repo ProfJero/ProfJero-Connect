@@ -16,6 +16,7 @@
  *   GET  /__test/paid                gateway marks pending payments paid
  *   GET  /__test/stale-payment       a 3-day-old unpaid top-up (returns its reference)
  *   GET  /__test/email?failures=n    set the outgoing-email health record
+ *   GET  /__test/notify?email=       three unread notifications for that customer's account
  *   GET  /__test/mtn?number=&status=&policy=  MTN number approval (not_approved|approved) and checkout policy
  */
 import { createServer } from 'node:http';
@@ -196,6 +197,19 @@ createServer(async (req, res) => {
       cloud.gatewayStatus.set(ref, 'abandoned');
       resetAlertsCache();
       res.writeHead(200, { 'content-type': 'text/plain', ...cors }).end(ref);
+      return;
+    }
+    if (url.pathname === '/__test/notify') {
+      const email = url.searchParams.get('email') ?? '';
+      const customer = cloud.list('customers').find((c) => c.data.email === email);
+      const projectId = String(customer?.data.projectId ?? '');
+      if (!projectId) { res.writeHead(404, cors).end('no such customer'); return; }
+      const titles = ['Payment received', 'Sender ID approved', 'Low balance'];
+      titles.forEach((title, i) => {
+        const at = new Date(Date.now() - (i + 1) * 60_000).toISOString();
+        cloud.put(`notifications/test_${projectId}_${i}`, { projectId, type: i === 2 ? 'low_balance' : 'payment', severity: i === 2 ? 'warning' : 'success', title, body: `${title} (sample).`, link: null, readAt: null, createdAt: at });
+      });
+      res.writeHead(200, cors).end('ok');
       return;
     }
     if (url.pathname === '/__test/email') {

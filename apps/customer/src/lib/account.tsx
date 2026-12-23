@@ -1,5 +1,5 @@
 import type { ContentRule } from '@profjero/shared/content-rules';
-import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useApi } from './useApi';
 import type { NotificationsResponse } from './types';
 import { SUPPORT_EMAIL } from './config';
@@ -28,6 +28,10 @@ interface AccountContextValue {
   };
   unreadCount: number;
   refreshNotifications: () => void;
+  /** Move the unread badge at once (before the server answers); cleared by the next refresh. */
+  bumpUnread: (delta: number) => void;
+  /** Changes whenever the server's notification state is re-read (lists refresh on it). */
+  notificationsStamp: unknown;
   config: PlatformConfig;
 }
 
@@ -43,7 +47,13 @@ export interface PlatformConfig {
   topupsDisabledMessage: string | null;
   /** ProfJero's content rules (block / warn), checked as the customer types. */
   contentRules: ContentRule[];
+  /** Badge next to each service ("New", "Soon"…), set in admin → Settings → Services. */
+  serviceBadges: Record<string, string | null>;
 }
+
+/** Service badges shown until the settings load (admin → Settings → Services sets the real ones). */
+// eslint-disable-next-line react-refresh/only-export-components
+export const DEFAULT_SERVICE_BADGES: Record<string, string | null> = { sms: null, data: null, checkers: 'New', airtime: 'Soon' };
 
 /** Used until /customer/config answers (and if it can't be reached). */
 const DEFAULT_CONFIG: PlatformConfig = {
@@ -55,9 +65,11 @@ const DEFAULT_CONFIG: PlatformConfig = {
   topupsEnabled: true,
   topupsDisabledMessage: null,
   contentRules: [],
+  serviceBadges: DEFAULT_SERVICE_BADGES,
 };
 
-const AccountContext = createContext<AccountContextValue | null>(null);
+// eslint-disable-next-line react-refresh/only-export-components
+export const AccountContext = createContext<AccountContextValue | null>(null);
 
 /** Poll interval for the unread badge; notifications are not push yet. */
 const NOTIFICATION_POLL_MS = 60_000;
@@ -67,6 +79,13 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   const notifications = useApi<NotificationsResponse>('/customer/notifications?limit=1');
   const configApi = useApi<Partial<PlatformConfig>>('/customer/config');
   const refreshNotifications = notifications.refresh;
+  // Optimistic badge change, keyed to the response it adjusts: a fresh response drops it.
+  const [bump, setBump] = useState<{ base: unknown; delta: number }>({ base: null, delta: 0 });
+  const delta = bump.base === notifications.data ? bump.delta : 0;
+  const bumpUnread = useCallback(
+    (d: number) => setBump((b) => ({ base: notifications.data, delta: (b.base === notifications.data ? b.delta : 0) + d })),
+    [notifications.data],
+  );
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -84,8 +103,10 @@ export function AccountProvider({ children }: { children: ReactNode }) {
         error: wallet.error,
         refresh: refreshWallet,
       },
-      unreadCount: notifications.data?.unreadCount ?? 0,
+      unreadCount: Math.max(0, (notifications.data?.unreadCount ?? 0) + delta),
       refreshNotifications,
+      bumpUnread,
+      notificationsStamp: notifications.data,
       config: {
         ...DEFAULT_CONFIG,
         ...configApi.data,
@@ -93,7 +114,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
         supportEmail: configApi.data?.supportEmail ?? DEFAULT_CONFIG.supportEmail,
       },
     }),
-    [wallet.data, wallet.loading, wallet.error, refreshWallet, notifications.data, refreshNotifications, configApi.data],
+    [wallet.data, wallet.loading, wallet.error, refreshWallet, notifications.data, refreshNotifications, bumpUnread, delta, configApi.data],
   );
 
   return <AccountContext.Provider value={value}>{children}</AccountContext.Provider>;
