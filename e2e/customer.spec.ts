@@ -661,6 +661,23 @@ test.describe('customer app', () => {
     await expect(page.getByLabel('Phone number')).toHaveValue('0201234567');
   });
 
+  test('night-time notice shows at data checkout and on the home quick buy only between its hours (Ghana time)', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-23T23:30:00Z'));
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await expect(page.getByTestId('night-notice')).toHaveText('Orders placed late at night may be delivered in the morning.');
+    await page.goto(`${CUSTOMER_URL}/`);
+    await expect(page.getByTestId('qb-night')).toHaveText('Orders placed late at night may be delivered in the morning.');
+
+    await page.clock.setFixedTime(new Date('2026-12-23T12:00:00Z'));
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await expect(page.getByRole('heading', { name: 'Buy data' })).toBeVisible();
+    await expect(page.locator('#qb-bundle, [role="radio"]').first()).toBeAttached();
+    await expect(page.getByTestId('night-notice')).toHaveCount(0);
+    await page.goto(`${CUSTOMER_URL}/`);
+    await expect(page.locator('form.qb #qb-bundle option[value]:not([value=""])').first()).toBeAttached();
+    await expect(page.getByTestId('qb-night')).toBeHidden();
+  });
+
   test('home SMS calculator matches checkout pricing, by amount and by number of messages', async ({ page }) => {
     const { buildSmsTiers, quoteSmsByAmount, quoteSmsByUnits } = await import('../packages/shared/src/lib/smsTiers');
     const pricing = await (await page.request.get(`${API}/v1/pricing`)).json();

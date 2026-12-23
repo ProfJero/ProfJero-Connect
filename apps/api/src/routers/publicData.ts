@@ -9,7 +9,7 @@ import { durableLimit, memoryLimit } from '../lib/rateLimit';
 import { isValidNormalizedPhone, normalizePhone } from '../lib/phone';
 import { getCustomerCatalog } from '../services/dataService';
 import { GUEST_PROJECT_ID, refreshDataOrder, startDataCheckout, toCustomerOrder } from '../services/dataOrders';
-import { dataSalesStatus } from '../services/dataProviderGuard';
+import { dataNightNotice, dataSalesStatus } from '../services/dataProviderGuard';
 import { getOrder, listOrdersForRecipient } from '../repositories/dataOrders';
 import { getSettings } from '../services/settings';
 import { firestoreCount } from '../lib/firestore';
@@ -98,7 +98,7 @@ router.get('/home', async (c) => {
 /** GET /public/data/bundles — what can be bought right now. */
 router.get('/data/bundles', async (c) => {
   // Short: a pause or a bundle switched off shows within 15 seconds.
-  const [bundles, sales] = await publicMemo('data:bundles', 15_000, () => Promise.all([getCustomerCatalog(c.env), dataSalesStatus(c.env)]));
+  const [bundles, sales, nightNotice] = await publicMemo('data:bundles', 15_000, () => Promise.all([getCustomerCatalog(c.env), dataSalesStatus(c.env), dataNightNotice(c.env)]));
   const networks = [...new Set(bundles.map((b) => canonicalNetwork(b.network) ?? b.network))];
   c.header('Cache-Control', 'public, max-age=30');
   return c.json({
@@ -106,6 +106,7 @@ router.get('/data/bundles', async (c) => {
     networks,
     checkoutEnabled: !sales.paused,
     checkoutMessage: sales.message,
+    nightNotice,
   });
 });
 

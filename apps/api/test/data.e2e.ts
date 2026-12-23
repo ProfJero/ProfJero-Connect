@@ -11,6 +11,7 @@ import { detectGhanaNetwork, canonicalNetwork } from '@profjero/shared';
 import { reconcileDataOrders, mapProviderStatus } from '../src/services/dataOrders';
 import { dataProfit, gatewayAmountPesewas } from '@profjero/shared';
 import { PAYSTACK_SECRET, createHarness, finish, section, step } from './harness';
+import { clearPublicMemo } from '../src/lib/publicMemo';
 
 const WEBHOOK_SECRET = 'whsec_test_123';
 const h = await createHarness({ ELITEDATA_WEBHOOK_SECRET: WEBHOOK_SECRET });
@@ -1055,6 +1056,41 @@ await step('every provider request is logged; admins see who, what, the reply an
   assert.equal((await call('GET', '/admin/providers/data/provider/activity', {})).status, 401);
   // The diagnostic copy only answers while its one-off secret exists.
   assert.equal((await call('GET', '/webhooks/diag/data-activity', {})).status, 404);
+});
+
+await step('night-time notice: window and wording come from Settings → Payments; the browser shows it only inside the hours', async () => {
+  const { isInNightWindow } = await import('@profjero/shared');
+  const at = (hhmm: string) => new Date(`2026-12-23T${hhmm}:00Z`);
+  assert.equal(isInNightWindow('22:00', '06:00', at('23:30')), true);
+  assert.equal(isInNightWindow('22:00', '06:00', at('03:00')), true);
+  assert.equal(isInNightWindow('22:00', '06:00', at('06:00')), false, 'ends at 06:00');
+  assert.equal(isInNightWindow('22:00', '06:00', at('12:00')), false);
+  assert.equal(isInNightWindow('01:00', '05:00', at('04:59')), true, 'a window inside one day');
+  assert.equal(isInNightWindow('22:00', '22:00', at('22:30')), false, 'empty window');
+
+  clearPublicMemo();
+  let pub = await call('GET', '/public/data/bundles');
+  assert.deepEqual(pub.body.nightNotice, { message: 'Orders placed late at night may be delivered in the morning.', start: '22:00', end: '06:00' });
+  const signedIn = await call('GET', '/customer/data/bundles', { token: ama });
+  assert.deepEqual(signedIn.body.nightNotice, pub.body.nightNotice);
+
+  await setPayments({ dataNightNoticeStart: '21:30', dataNightNoticeEnd: '07:00', dataNightNoticeMessage: 'Late orders arrive after 7am.' });
+  clearPublicMemo();
+  pub = await call('GET', '/public/data/bundles');
+  assert.deepEqual(pub.body.nightNotice, { message: 'Late orders arrive after 7am.', start: '21:30', end: '07:00' });
+
+  const cur = await call('GET', '/admin/settings', { token: root });
+  const bad = await call('PUT', '/admin/settings/payments', { token: root, body: { ...cur.body.settings.payments, dataNightNoticeStart: '25:00' } });
+  assert.equal(bad.status, 400, 'invalid time refused');
+  const viewerTry = await call('PUT', '/admin/settings/payments', { token: viewer, body: { ...cur.body.settings.payments, dataNightNoticeMessage: 'x' } });
+  assert.equal(viewerTry.status, 403);
+
+  await setPayments({ dataNightNoticeEnabled: false });
+  clearPublicMemo();
+  pub = await call('GET', '/public/data/bundles');
+  assert.equal(pub.body.nightNotice, null, 'switched off');
+  await setPayments({ dataNightNoticeEnabled: true, dataNightNoticeStart: '22:00', dataNightNoticeEnd: '06:00', dataNightNoticeMessage: 'Orders placed late at night may be delivered in the morning.' });
+  clearPublicMemo();
 });
 
 finish('Data bundles suite');

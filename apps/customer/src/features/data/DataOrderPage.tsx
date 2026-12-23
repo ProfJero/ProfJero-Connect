@@ -7,6 +7,7 @@ import { networkStyle } from '../../lib/services';
 import { dataOrderStatus } from '../../lib/dataOrders';
 import { cn } from '../../lib/utils';
 import type { DataOrder } from '../../lib/types';
+import { NightNoticeBanner, useNightNotice } from '../../components/NightNotice';
 
 const FINAL = new Set(['delivered', 'refunded']);
 
@@ -25,6 +26,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
   const [checking, setChecking] = useState(false);
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState(0);
+  const nightMessage = useNightNotice(order !== null && order.paymentStatus === 'paid' && !['delivered', 'failed', 'refunded'].includes(order.orderStatus));
   const started = useRef(0);
   const apiBase = guest ? '/public/data' : '/customer/data';
   const shopPath = guest ? '/data' : '/services/data';
@@ -179,6 +181,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
             {guest ? ' — keep your order ID to track it.' : ' — we’ll notify you when it’s delivered.'}
           </p>
         )}
+        {(sending || delayed) && <NightNoticeBanner message={nightMessage} className="mt-3 max-w-md mx-auto text-left" />}
         {(sending || delayed) && (
           <button
             type="button"

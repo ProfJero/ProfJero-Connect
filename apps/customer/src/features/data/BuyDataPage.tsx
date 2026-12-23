@@ -7,6 +7,7 @@ import { PaymentMethodSelector } from '../../components/add-funds/PaymentMethodS
 import { api, ApiError, errorMessage, newIdempotencyKey } from '../../lib/api';
 import { openCheckout, preloadCheckout } from '../../lib/paystack';
 import { useApi } from '../../lib/useApi';
+import { NightNoticeBanner, useActiveNightNotice } from '../../components/NightNotice';
 import { useProfile } from '../../lib/hooks';
 import { formatGhs, formatPhone } from '../../lib/format';
 import { normalizePhone } from '../../lib/phone';
@@ -50,6 +51,7 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
   const apiBase = guest ? '/public/data' : '/customer/data';
   const orderPath = (id: string) => (guest ? `/data/orders/${id}` : `/services/data/orders/${id}`);
   const catalog = useApi<DataCatalog>(`${apiBase}/bundles`);
+  const nightMessage = useActiveNightNotice(catalog.data?.nightNotice);
   const [email, setEmail] = useState('');
   const [closedNote, setClosedNote] = useState<string | null>(null);
 
@@ -175,6 +177,8 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
           {catalog.data.checkoutMessage ?? 'Data purchases are temporarily paused. Please try again later.'}
         </div>
       )}
+
+      {catalog.data?.checkoutEnabled && <NightNoticeBanner message={nightMessage} />}
 
       {catalog.error && !catalog.data ? (
         <div role="alert" className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-slate-600 dark:text-slate-300">

@@ -9,6 +9,7 @@
  */
 import { buildSmsTiers, quoteSmsByAmount, quoteSmsByUnits, type SmsTierSettings } from '../../../packages/shared/src/lib/smsTiers.ts';
 import { detectGhanaNetwork } from '../../../packages/shared/src/lib/networks.ts';
+import { isInNightWindow } from '../../../packages/shared/src/lib/nightNotice.ts';
 import { pjMoney, pjRate, pjUnits } from '../pages-worker/pricingRender.js';
 import { pjHomeData, pjHomeQbOptions, pjHomeHeroCard, pjHomeMinRate, pjHomeSms, pjHomeStats, pjHomeTestimonials, dataState, smsPackages } from '../pages-worker/homeRender.js';
 
@@ -113,6 +114,13 @@ function initQuickBuy(catalog: Json) {
   const all = $$<HTMLOptionElement>('option[data-net]', select).map((o) => ({ value: o.value, net: o.getAttribute('data-net') || '', label: o.textContent || '', price: Number(o.getAttribute('data-price')) }));
   const state = catalog ? dataState(catalog) : form.getAttribute('data-state') || 'open';
   form.setAttribute('data-state', state);
+  // Night-time notice (Ghana time), only between its hours and while sales are open.
+  const night = $('.qb-night', form);
+  const n = catalog?.nightNotice;
+  if (night && n && state === 'open' && isInNightWindow(n.start, n.end)) {
+    night.textContent = n.message;
+    night.hidden = false;
+  }
   const nets = new Set(all.map((o) => o.net));
   radios.forEach((r) => {
     const has = nets.has(r.value);
