@@ -222,7 +222,7 @@ await step(`role matrix: ${RBAC.length} endpoints × ${ALL.length} roles`, async
 
 await step('settings GET tells each role what it may edit', async () => {
   const fin = await call('GET', '/admin/settings', { token: FINANCE });
-  assert.deepEqual(fin.body.canEdit, { general: false, sms: false, payments: true, notifications: false, security: false, dataRouting: false, checkers: true });
+  assert.deepEqual(fin.body.canEdit, { general: false, sms: false, payments: true, notifications: false, security: false, dataRouting: false, checkers: true, services: false });
   const sup = await call('GET', '/admin/settings', { token: SUPER });
   assert.ok(Object.values(sup.body.canEdit).every(Boolean));
 });
@@ -1117,6 +1117,35 @@ await step('expiry job: >24 h pending top-ups are credited if paid, otherwise ex
   const again = await expireStalePayments(h.env);
   assert.equal(again.credited, 0);
   assertIntegrity();
+});
+
+await step('service badges: defaults, admins set None/New/Popular/Soon/Beta/custom with an end date; served publicly and to customers', async () => {
+  const { clearPublicMemo } = await import('../src/lib/publicMemo');
+  clearPublicMemo();
+  const pub = await call('GET', '/public/services');
+  assert.equal(pub.status, 200);
+  assert.deepEqual(pub.body.badges, { sms: null, data: null, checkers: 'New', airtime: 'Soon' });
+  const badges = {
+    sms: { kind: 'popular', text: null, until: null },
+    data: { kind: 'custom', text: 'Back', until: null },
+    checkers: { kind: 'new', text: null, until: '2020-01-01' },
+    airtime: { kind: 'beta', text: null, until: '2999-12-31' },
+  };
+  // Finance, support and viewers can't change them.
+  for (const t of [FINANCE, SUPPORT, VIEWER]) assert.equal((await call('PUT', '/admin/settings/services', { token: t, body: { badges } })).status, 403);
+  // Custom needs text; a bad date is refused.
+  assert.equal((await call('PUT', '/admin/settings/services', { token: ADMIN, body: { badges: { ...badges, data: { kind: 'custom', text: '  ', until: null } } } })).status, 400);
+  assert.equal((await call('PUT', '/admin/settings/services', { token: ADMIN, body: { badges: { ...badges, sms: { kind: 'new', text: null, until: '31/01/2027' } } } })).status, 400);
+  const ok = await call('PUT', '/admin/settings/services', { token: ADMIN, body: { badges } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  clearPublicMemo();
+  const after = await call('GET', '/public/services');
+  // The checkers badge is past its last day, so it no longer shows.
+  assert.deepEqual(after.body.badges, { sms: 'Popular', data: 'Back', checkers: null, airtime: 'Beta' });
+  assert.deepEqual((await call('GET', '/public/home')).body.badges, after.body.badges);
+  // Back to the defaults for the rest of the run.
+  await call('PUT', '/admin/settings/services', { token: SUPER, body: { badges: { sms: { kind: 'none' }, data: { kind: 'none' }, checkers: { kind: 'new' }, airtime: { kind: 'soon' } } } });
+  clearPublicMemo();
 });
 
 await step('the whole run left every wallet consistent with its ledger', async () => {

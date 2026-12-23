@@ -11,7 +11,7 @@ import { buildSmsTiers, quoteSmsByAmount, quoteSmsByUnits, type SmsTierSettings 
 import { detectGhanaNetwork } from '../../../packages/shared/src/lib/networks.ts';
 import { isInNightWindow } from '../../../packages/shared/src/lib/nightNotice.ts';
 import { pjMoney, pjRate, pjUnits } from '../pages-worker/pricingRender.js';
-import { pjHomeData, pjHomeQbOptions, pjHomeHeroCard, pjHomeMinRate, pjHomeSms, pjHomeStats, pjHomeTestimonials, dataState, smsPackages } from '../pages-worker/homeRender.js';
+import { pjHomeData, pjHomeQbOptions, pjHomeHeroCard, pjHomeMinRate, pjHomeSms, pjHomeStats, pjHomeTestimonials, pjHomeBadge, dataState, smsPackages } from '../pages-worker/homeRender.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
@@ -320,6 +320,10 @@ async function main() {
           quotes.hidden = false;
         }
         if (h.whatsapp) $$<HTMLAnchorElement>('a[data-wa]').forEach((a) => (a.href = 'https://wa.me/' + h.whatsapp));
+        $$<HTMLElement>('[data-badge]').forEach((el) => {
+          const t = pjHomeBadge(h, el.dataset.badge ?? '');
+          if (t) { el.textContent = t; el.hidden = false; }
+        });
       }),
     );
   }

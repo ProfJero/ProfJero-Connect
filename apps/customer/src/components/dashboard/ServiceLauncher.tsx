@@ -5,6 +5,7 @@ import { useWallet, usePlatformConfig } from '../../lib/account';
 import { useApi } from '../../lib/useApi';
 import { formatGhs } from '../../lib/format';
 import { cn } from '../../lib/utils';
+import { badgeTone, useServiceBadges } from '../../lib/serviceBadges';
 import type { DataCatalog } from '../../lib/types';
 
 /**
@@ -15,6 +16,7 @@ export function ServiceLauncher() {
   const { data: wallet } = useWallet();
   const catalog = useApi<DataCatalog>('/customer/data/bundles');
   const { supportEmail } = usePlatformConfig();
+  const badges = useServiceBadges();
 
   const fromPrice = catalog.data?.bundles.length
     ? Math.min(...catalog.data.bundles.map((b) => b.sellPriceGhs))
@@ -58,12 +60,18 @@ export function ServiceLauncher() {
                 <span className={cn('w-11 h-11 rounded-xl flex items-center justify-center shrink-0', s.accent.tile)}>
                   <Icon className="w-5 h-5" strokeWidth={2} />
                 </span>
-                {!live ? (
+                {badges[s.id] ? (
+                  badgeTone(badges[s.id]!, live) === 'soon' ? (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                      {badges[s.id]}
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-700 text-white">{badges[s.id]}</span>
+                  )
+                ) : !live ? (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                    Coming soon
+                    Not available yet
                   </span>
-                ) : s.tag ? (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-700 text-white">{s.tag}</span>
                 ) : null}
               </div>
               <h3 className="mt-3 text-base font-bold text-slate-900 dark:text-slate-100">{s.name}</h3>

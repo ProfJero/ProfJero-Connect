@@ -13,8 +13,10 @@ export interface NavItem {
   children?: NavChild[];
   /** Live counter shown next to the item (resolved in CustomerSidebar). */
   badge?: 'unreadNotifications';
-  /** Small label after the name ("New", "Soon"). */
-  tag?: { label: string; tone: 'new' | 'soon' };
+  /** Service whose badge ("New", "Soon"…, set in admin) shows after the name. */
+  serviceId?: string;
+  /** False for a service that can't be used yet (its badge is grey). */
+  live?: boolean;
   /** Extra path prefixes that count as "inside" this item. */
   match?: string[];
 }
@@ -33,7 +35,8 @@ const serviceItems: NavItem[] = SERVICES.filter((s) => s.kind === 'service').map
   icon: s.icon,
   path: s.home,
   children: s.pages.length > 0 ? s.pages : undefined,
-  tag: s.status === 'soon' ? { label: 'Soon', tone: 'soon' } : s.tag ? { label: s.tag, tone: 'new' } : undefined,
+  serviceId: s.id,
+  live: s.status === 'live',
   match: s.id === 'sms' ? ['/messaging'] : s.id === 'data' ? ['/services/data'] : undefined,
 }));
 

@@ -5,6 +5,7 @@ import { navSections, type NavItem, type NavChild } from '../../lib/nav';
 import { useAccount } from '../../lib/account';
 import { usePlatformConfig } from '../../lib/account';
 import { cn } from '../../lib/utils';
+import { badgeTone, useServiceBadges } from '../../lib/serviceBadges';
 import { BrandMark } from '../brand/BrandMark';
 
 export function CustomerSidebar({
@@ -262,17 +263,20 @@ function pickActiveChild(children: NavChild[], pathname: string): NavChild | nul
 }
 
 function NavTag({ item, active }: { item: NavItem; active: boolean }) {
-  if (!item.tag) return null;
+  const badges = useServiceBadges();
+  const label = item.serviceId ? badges[item.serviceId] : null;
+  if (!label) return null;
+  const tone = badgeTone(label, item.live !== false);
   return (
     <span
       className={cn(
         'px-1.5 py-px rounded text-[9px] font-bold uppercase shrink-0',
-        item.tag.tone === 'new'
+        tone === 'new'
           ? active ? 'bg-white text-[#1764e0]' : 'bg-emerald-500/20 text-emerald-300'
           : active ? 'bg-white text-[#1764e0]' : 'bg-slate-700/70 text-slate-300',
       )}
     >
-      {item.tag.label}
+      {label}
     </span>
   );
 }

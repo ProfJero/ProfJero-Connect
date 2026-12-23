@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ShoppingBag, ChevronDown, ArrowRight } from 'lucide-react';
 import { SERVICES } from '../../lib/services';
 import { cn } from '../../lib/utils';
+import { badgeTone, useServiceBadges } from '../../lib/serviceBadges';
 
 /**
  * "Buy" in the topbar: everything a customer can pay for, one click away
@@ -13,6 +14,7 @@ export function BuyMenu() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const items = SERVICES.filter((s) => s.buy);
+  const badges = useServiceBadges();
 
   useEffect(() => {
     if (!open) return;
@@ -62,14 +64,16 @@ export function BuyMenu() {
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
                     {s.buy!.label}
-                    {soon && (
-                      <span className="px-1.5 py-px rounded text-[9px] font-bold uppercase bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                        Soon
-                      </span>
-                    )}
-                    {!soon && s.tag && (
-                      <span className="px-1.5 py-px rounded text-[9px] font-bold uppercase bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                        {s.tag}
+                    {badges[s.id] && (
+                      <span
+                        className={cn(
+                          'px-1.5 py-px rounded text-[9px] font-bold uppercase',
+                          badgeTone(badges[s.id]!, !soon) === 'soon'
+                            ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                            : 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+                        )}
+                      >
+                        {badges[s.id]}
                       </span>
                     )}
                   </span>

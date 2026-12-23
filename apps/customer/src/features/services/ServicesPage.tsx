@@ -6,6 +6,7 @@ import { CUSTOMER_SERVICES, SERVICES, networkStyle, type ServiceDef } from '../.
 import { useApi } from '../../lib/useApi';
 import { formatGhs } from '../../lib/format';
 import { cn } from '../../lib/utils';
+import { badgeTone, useServiceBadges } from '../../lib/serviceBadges';
 import type { DataCatalog } from '../../lib/types';
 
 export function ServicesPage() {
@@ -92,19 +93,20 @@ export function ServicesPage() {
 function ServiceTile({ service: s }: { service: ServiceDef }) {
   const Icon = s.icon;
   const live = s.status === 'live';
+  const badge = useServiceBadges()[s.id] ?? null;
   return (
     <article className={cn('bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 flex flex-col transition-all', live && cn('hover:shadow-md', s.accent.hoverBorder))}>
       <div className="flex items-start justify-between gap-3">
         <span className={cn('w-12 h-12 rounded-xl flex items-center justify-center shrink-0', s.accent.tile)}>
           <Icon className="w-6 h-6" strokeWidth={2} />
         </span>
-        {live ? (
+        {live && (!badge || badgeTone(badge, live) === 'new') ? (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> {s.tag ?? 'Available'}
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> {badge ?? 'Available'}
           </span>
         ) : (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-            <Clock className="w-3 h-3" strokeWidth={2.5} /> Coming soon
+            <Clock className="w-3 h-3" strokeWidth={2.5} /> {badge ?? 'Not available yet'}
           </span>
         )}
       </div>

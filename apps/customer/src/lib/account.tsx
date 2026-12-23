@@ -47,7 +47,13 @@ export interface PlatformConfig {
   topupsDisabledMessage: string | null;
   /** ProfJero's content rules (block / warn), checked as the customer types. */
   contentRules: ContentRule[];
+  /** Badge next to each service ("New", "Soon"…), set in admin → Settings → Services. */
+  serviceBadges: Record<string, string | null>;
 }
+
+/** Service badges shown until the settings load (admin → Settings → Services sets the real ones). */
+// eslint-disable-next-line react-refresh/only-export-components
+export const DEFAULT_SERVICE_BADGES: Record<string, string | null> = { sms: null, data: null, checkers: 'New', airtime: 'Soon' };
 
 /** Used until /customer/config answers (and if it can't be reached). */
 const DEFAULT_CONFIG: PlatformConfig = {
@@ -59,9 +65,11 @@ const DEFAULT_CONFIG: PlatformConfig = {
   topupsEnabled: true,
   topupsDisabledMessage: null,
   contentRules: [],
+  serviceBadges: DEFAULT_SERVICE_BADGES,
 };
 
-const AccountContext = createContext<AccountContextValue | null>(null);
+// eslint-disable-next-line react-refresh/only-export-components
+export const AccountContext = createContext<AccountContextValue | null>(null);
 
 /** Poll interval for the unread badge; notifications are not push yet. */
 const NOTIFICATION_POLL_MS = 60_000;

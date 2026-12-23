@@ -3,7 +3,7 @@ import { checkNumberForNetwork } from '../services/numberCheck';
 import { getBundle } from '../repositories/dataBundles';
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { BUSINESS_DEFAULTS, tidyAddress, GuestDataOrderInputSchema, canonicalNetwork, type BusinessDetails, type DataOrder, type TrackedDataOrder } from '@profjero/shared';
+import { BUSINESS_DEFAULTS, tidyAddress, GuestDataOrderInputSchema, canonicalNetwork, resolveServiceBadges, type BusinessDetails, type DataOrder, type TrackedDataOrder } from '@profjero/shared';
 import { customerAppBaseUrl } from '../lib/origins';
 import { durableLimit, memoryLimit } from '../lib/rateLimit';
 import { isValidNormalizedPhone, normalizePhone } from '../lib/phone';
@@ -76,6 +76,17 @@ async function homeStats(env: Env) {
  * Settings → General: the WhatsApp link, the stats strip (only when turned
  * on) and real testimonials (empty = section hidden).
  */
+/** Service badges ("New", "Soon"…) from admin → Settings → Services, resolved for today. */
+async function serviceBadges(env: Env) {
+  return resolveServiceBadges(await publicMemo('settings:services', 60_000, async () => (await getSettings(env)).services));
+}
+
+/** GET /public/services — the badge to show next to each service (null: none). */
+router.get('/services', async (c) => {
+  c.header('Cache-Control', 'public, max-age=60');
+  return c.json({ badges: await serviceBadges(c.env) });
+});
+
 router.get('/home', async (c) => {
   const g = await publicMemo('settings:general', 30_000, async () => (await getSettings(c.env)).general);
   let stats: { smsDelivered: number; bundlesDelivered: number } | null = null;
@@ -92,6 +103,7 @@ router.get('/home', async (c) => {
     whatsapp: wa ? (wa.startsWith('0') ? '233' + wa.slice(1) : wa) : null,
     stats,
     testimonials: g.homeTestimonials ?? [],
+    badges: await serviceBadges(c.env),
   });
 });
 
