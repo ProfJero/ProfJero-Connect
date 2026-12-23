@@ -1,3 +1,4 @@
+import { subrequestsLeft } from '../lib/subrequests';
 import { Hono } from 'hono';
 import { feesFor, orderCostGhs, orderProvider } from '../services/dataCost';
 import { HTTPException } from 'hono/http-exception';
@@ -497,6 +498,12 @@ adminProvidersRouter.post('/data/orders/bulk', requireRole('super_admin', 'admin
   const actor = `admin:${c.get('admin').email ?? c.get('admin').uid}`;
   const results: Array<{ id: string; ok: boolean; status?: string; error?: string }> = [];
   for (const id of [...new Set(ids)]) {
+    // Workers Free plan: 50 outside requests per request. Leave the rest for
+    // another click rather than stop halfway through an order.
+    if (subrequestsLeft() < (action === 'retry' ? 32 : 16)) {
+      results.push({ id, ok: false, error: 'Not processed this time (request limit per action). Select it and try again.' });
+      continue;
+    }
     try {
       const o = action === 'retry' ? await retryDataOrder(c.env, id, actor) : await refundDataOrderByAdmin(c.env, id, actor);
       results.push({ id, ok: true, status: o.orderStatus });

@@ -68,6 +68,9 @@ function parse(id: string, d: Record<string, unknown>): DataOrder {
     providersTried: Array.isArray(d.providersTried) ? (d.providersTried as unknown[]).map(String) : undefined,
     actualCostGhs: d.actualCostGhs === null || d.actualCostGhs === undefined ? null : Number(d.actualCostGhs),
     routedCostGhs: d.routedCostGhs === null || d.routedCostGhs === undefined ? null : Number(d.routedCostGhs),
+    continueAt: (d.continueAt as string) ?? null,
+    continueSkip: Array.isArray(d.continueSkip) ? (d.continueSkip as string[]) : [],
+    continueFailMessage: (d.continueFailMessage as string) ?? null,
     routing: (d.routing as Record<string, unknown> | null) ?? null,
     numberCheck: (d.numberCheck as { status: string; checkedAt: string | null; acceptedRisk: boolean } | null) ?? null,
     createdAt: String(d.createdAt ?? ''),
@@ -151,6 +154,15 @@ export async function listOrdersForProject(
  * by the reconciliation cron to poll EliteData for a definitive status.
  * Requires composite index: dataOrders(orderStatus ASC, updatedAt ASC).
  */
+/** Orders handed over to a fresh run, due now (single-field query, no composite index). */
+export async function listOrdersToContinue(env: Env, limit: number): Promise<DataOrder[]> {
+  const docs = await firestoreQuery(env, COLLECTION, [{ field: 'continueAt', op: 'LESS_THAN_OR_EQUAL', value: new Date().toISOString() }], {
+    orderBy: { field: 'continueAt', direction: 'ASCENDING' },
+    limit,
+  });
+  return docs.map((d) => parse(d.id, d.data));
+}
+
 export async function listOrdersPendingReconciliation(
   env: Env,
   olderThanMinutes: number,

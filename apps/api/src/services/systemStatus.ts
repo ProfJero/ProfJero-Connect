@@ -1,3 +1,4 @@
+import { withReserve } from '../lib/subrequests';
 import { firestoreGetDoc, firestoreUpdateDoc } from '../lib/firestore';
 import type { Env } from '../types/env';
 
@@ -28,7 +29,8 @@ export interface JobRun {
 
 export async function recordJobRun(env: Env, job: JobName, run: JobRun): Promise<void> {
   try {
-    await firestoreUpdateDoc(env, 'systemStatus', 'cron', { [job]: run });
+    // May use the request reserve: a job that stopped at the limit still records why.
+    await withReserve(() => firestoreUpdateDoc(env, 'systemStatus', 'cron', { [job]: run }));
   } catch (err) {
     console.error(`[systemStatus] could not record ${job} run:`, err);
   }

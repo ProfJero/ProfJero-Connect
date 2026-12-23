@@ -59,20 +59,29 @@ export async function getProviderPackages(env: Env, provider: DataProviderId): P
 
 /** Admin overrides per bundle: { ordermart: 'MTN-1GB' | 'none', … }. */
 export async function getMappingOverrides(env: Env, bundleId: string): Promise<Partial<Record<DataProviderId, string>>> {
-  return memoised(`map:${bundleId}`, async () => {
-    const doc = await firestoreGetDoc(env, 'bundleProviderMap', bundleId).catch(() => null);
-    const out: Partial<Record<DataProviderId, string>> = {};
-    for (const id of DATA_PROVIDER_IDS) {
-      const v = doc?.data[id];
-      if (typeof v === 'string' && v) out[id] = v;
+  return (await getAllMappingOverrides(env)).get(bundleId) ?? {};
+}
+
+/** Every bundle's overrides in one read (a read per bundle would use up the Free plan's 50 requests per run). */
+async function getAllMappingOverrides(env: Env): Promise<Map<string, Partial<Record<DataProviderId, string>>>> {
+  return memoised('map:all', async () => {
+    const docs = await firestoreQuery(env, 'bundleProviderMap', []).catch(() => []);
+    const all = new Map<string, Partial<Record<DataProviderId, string>>>();
+    for (const doc of docs) {
+      const out: Partial<Record<DataProviderId, string>> = {};
+      for (const id of DATA_PROVIDER_IDS) {
+        const v = doc.data[id];
+        if (typeof v === 'string' && v) out[id] = v;
+      }
+      all.set(doc.id, out);
     }
-    return out;
+    return all;
   });
 }
 
 export async function setMappingOverride(env: Env, bundleId: string, provider: DataProviderId, code: string | null, actor: string): Promise<void> {
   await firestoreUpdateDoc(env, 'bundleProviderMap', bundleId, { [provider]: code, updatedAt: new Date().toISOString(), updatedBy: actor });
-  memo.delete(`map:${bundleId}`);
+  memo.delete('map:all');
 }
 
 /** The provider network our bundle's network maps to. */

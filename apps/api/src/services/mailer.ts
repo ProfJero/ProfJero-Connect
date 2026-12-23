@@ -53,16 +53,26 @@ export function emailConfigSummary(env: Env): { transport: 'gmail' | 'resend' | 
   return { transport: 'none', from: null, problem: 'No email service is configured.' };
 }
 
+/** When this isolate last wrote a success (successes need no read, and not every one needs a write). */
+let lastOkWrite = 0;
+
 async function record(env: Env, r: EmailResult): Promise<void> {
   const now = new Date().toISOString();
+  if (r.ok) {
+    // A success only resets the counter: one plain write, at most every 10
+    // minutes per isolate (each request counts toward the per-run limit).
+    if (Date.now() - lastOkWrite < 10 * 60_000) return;
+    lastOkWrite = Date.now();
+    await firestoreUpdateDoc(env, 'systemStatus', 'email', { lastOkAt: now, lastVia: r.via, consecutiveFailures: 0 }).catch(() => { lastOkWrite = 0; });
+    return;
+  }
+  lastOkWrite = 0;
   try {
     // Transaction so concurrent sends count failures correctly.
     await runTransaction(env, async (txn) => {
       const doc = await txn.get('systemStatus', 'email');
       const prev = Number(doc?.data.consecutiveFailures ?? 0);
-      const fields: Record<string, unknown> = r.ok
-        ? { lastOkAt: now, lastVia: r.via, consecutiveFailures: 0 }
-        : { lastErrorAt: now, lastError: r.error.slice(0, 300), lastVia: r.via, consecutiveFailures: prev + 1 };
+      const fields: Record<string, unknown> = { lastErrorAt: now, lastError: r.error.slice(0, 300), lastVia: r.via, consecutiveFailures: prev + 1 };
       txn.write({
         path: 'systemStatus/email',
         fields,
@@ -72,9 +82,7 @@ async function record(env: Env, r: EmailResult): Promise<void> {
     }, { maxAttempts: 3 });
   } catch {
     // Fall back to a plain write; the alert also fires on any failure in the last hour.
-    await firestoreUpdateDoc(env, 'systemStatus', 'email', r.ok
-      ? { lastOkAt: now, lastVia: r.via, consecutiveFailures: 0 }
-      : { lastErrorAt: now, lastError: r.error.slice(0, 300), lastVia: r.via }).catch(() => undefined);
+    await firestoreUpdateDoc(env, 'systemStatus', 'email', { lastErrorAt: now, lastError: r.error.slice(0, 300), lastVia: r.via }).catch(() => undefined);
   }
 }
 

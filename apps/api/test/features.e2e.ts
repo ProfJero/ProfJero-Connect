@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { approveSenderIdValue, refreshProviderRegistrations } from '../src/services/senderIds';
-import { resumeStalledBatches } from '../src/services/sms';
+import { resumeStalledBatches, takeChunk } from '../src/services/sms';
 import { dispatchDueCampaigns, nextDailyRun, zonedParts } from '../src/services/campaigns';
 import { parseDateOfBirth } from '../src/services/contacts';
 import { jobErrorSummary } from '../src/services/cron';
@@ -103,6 +103,9 @@ await step('a 1,200-recipient send uses a handful of database round-trips before
   assert.equal(r.status, 201, JSON.stringify(r.body).slice(0, 300));
   assert.ok(requestCalls <= 20, `request made ${requestCalls} database calls`);
   await drainBackground();
+  // Workers Free plan: the request's run stops at its request limit between
+  // chunks and frees its lease; the per-minute resume job sends the rest.
+  for (let i = 0; i < 5 && cloud.get(`smsBatches/${r.body.batch.id}`)!.status === 'submitting'; i++) await resumeStalledBatches(h.env);
   const after = cloud.firestoreCalls - before;
   // ~6 chunks of 200: mark + settle (3) per chunk, plus reads — not ~4 per recipient.
   assert.ok(after < 120, `whole send made ${after} database calls for 1,200 recipients`);
@@ -110,6 +113,16 @@ await step('a 1,200-recipient send uses a handful of database round-trips before
   assert.equal(done.body.batch.status, 'completed');
   assert.equal(done.body.batch.submittedCount, list.length);
   assertIntegrity();
+});
+
+await step('Workers Free plan: a chunk never needs more provider calls than the run has left', async () => {
+  const same = Array.from({ length: 450 }, () => ({ message: 'Same text' }));
+  assert.equal(takeChunk(same, 1).length, 200, 'one text: a full chunk in one call');
+  const personal = Array.from({ length: 450 }, (_, i) => ({ message: `Hi ${i}` }));
+  assert.equal(takeChunk(personal, 19).length, 19, 'personalised: one record per call left');
+  assert.equal(takeChunk(personal, 0).length, 0, 'no calls left: nothing started');
+  const mixed = [{ message: 'a' }, { message: 'a' }, { message: 'b' }, { message: 'c' }, { message: 'a' }];
+  assert.deepEqual(takeChunk(mixed, 2).map((r) => r.message), ['a', 'a', 'b']);
 });
 
 await step('an interrupted delivery is resumed by the per-minute job, never sent twice', async () => {

@@ -1,8 +1,9 @@
+import { subrequestsLeft, withReserve } from '../lib/subrequests';
 import { gatewayAmountPesewas, type CustomerDataOrder, type DataOrder, type DataOrderStatus, type EliteDataOrder, type EliteDataWebhook } from '@profjero/shared';
 import { elitedata, EliteDataError } from '../providers/elitedataClient';
 import { initializeTransaction, refundTransaction, verifyTransaction } from '../providers/paystackClient';
 import { getBundle } from '../repositories/dataBundles';
-import { getOrder, getOrderByProviderOrderId, getOrderByReference, listHeldOrders, listOrdersPendingReconciliation, updateOrder } from '../repositories/dataOrders';
+import { getOrder, getOrderByProviderOrderId, getOrderByReference, listHeldOrders, listOrdersPendingReconciliation, listOrdersToContinue, updateOrder } from '../repositories/dataOrders';
 import { getSettings } from './settings';
 import { notifyAdminsBySms } from './adminNotify';
 import { firestoreCreateDoc, runTransaction } from '../lib/firestore';
@@ -396,9 +397,13 @@ async function sendToNextProvider(
     const order = (await getOrder(env, orderId))!;
     if (order.orderStatus !== 'processing' || order.refundClaimedAt) return order;
     const { eligible, decision } = await chooseProviders(env, order, skip);
-    if (decision.mode !== 'legacy') await updateOrder(env, orderId, { routing: decision as unknown as Record<string, unknown> });
     const cand = eligible[0];
     if (!cand) return noProviderLeft(env, order, last, decision.candidates.some((c) => /Wallet/.test(c.reason)), opts.failMessage, decision.candidates);
+    // Workers Free plan: 50 outside requests per run. Rather than run out
+    // halfway through a provider attempt, stop here and let a fresh run
+    // (the every-minute job) continue with the next provider.
+    if (subrequestsLeft() < PROVIDER_ATTEMPT_REQUESTS) return handOff(env, order, skip, opts.failMessage, sentInPass);
+    if (decision.mode !== 'legacy') await updateOrder(env, orderId, { routing: decision as unknown as Record<string, unknown> });
     if (opts.slotTaken !== cand.provider) {
       const slot = await acquireProviderSlot(env, cand.provider);
       if (!slot.ok) {
@@ -422,6 +427,66 @@ async function sendToNextProvider(
     last = { kind: 'not_accepted', result: r.refusal, provider: cand.provider };
   }
   return (await getOrder(env, orderId))!;
+}
+
+/** Outside requests one provider attempt can need (routing, slot, attempt record, purchase, outcome). */
+const PROVIDER_ATTEMPT_REQUESTS = 24;
+
+/**
+ * Not enough of this run's request allowance left for another provider
+ * attempt: mark the order to be continued by a fresh run. It stays
+ * "processing" with no active attempt; providers that already refused it
+ * stay skipped. Not a retry: the order was never refused by the next provider.
+ */
+async function handOff(env: Env, order: DataOrder, skip: Set<DataProviderId>, failMessage: string | undefined, sentInPass: boolean): Promise<DataOrder> {
+  const now = new Date().toISOString();
+  const patch: Record<string, unknown> = {
+    continueAt: now,
+    continueSkip: [...skip],
+    continueFailMessage: failMessage ?? null,
+    activeAttemptId: null,
+  };
+  if (sentInPass) {
+    // The previous provider definitely didn't take it: a fresh reference for the next one.
+    const n = purchaseCallsOf(order) + 1;
+    Object.assign(patch, { providerReference: `${order.id}-r${n}`, attempts: n });
+  }
+  await withReserve(() => updateOrder(env, order.id, patch));
+  console.log(`[data] ${order.id} handed over to the next run (request limit)`);
+  return { ...order, ...(patch as Partial<DataOrder>) };
+}
+
+/**
+ * Every minute: continue orders handed over by a run that reached its
+ * request limit. Each is claimed first (continueAt cleared under a
+ * precondition), so two runs never continue the same order.
+ */
+export async function continueHandedOffOrders(env: Env): Promise<{ continued: number }> {
+  const due = await listOrdersToContinue(env, 3);
+  let continued = 0;
+  for (const o of due) {
+    if (subrequestsLeft() < PROVIDER_ATTEMPT_REQUESTS + 4) {
+      console.log(`[data] hand-over of ${o.id} waits for the next run (request limit)`);
+      break;
+    }
+    const claimed = await runTransaction(env, async (txn) => {
+      const doc = await txn.get('dataOrders', o.id);
+      if (!doc || !doc.data.continueAt) return false;
+      const ok = doc.data.orderStatus === 'processing' && !doc.data.activeAttemptId && !doc.data.refundClaimedAt;
+      txn.write({
+        path: `dataOrders/${o.id}`,
+        fields: { continueAt: null, updatedAt: new Date().toISOString() },
+        updateFieldPaths: ['continueAt', 'updatedAt'],
+        precondition: doc.updateTime ? { updateTime: doc.updateTime } : { exists: true },
+      });
+      return ok;
+    });
+    if (!claimed) continue;
+    const skip = new Set((o.continueSkip ?? []) as DataProviderId[]);
+    await sendToNextProvider(env, o.id, 'handoff', skip, { failMessage: o.continueFailMessage ?? undefined });
+    continued++;
+  }
+  return { continued };
 }
 
 /** No provider took the order in this pass: hold it, or refund it when waiting can't help. */
@@ -996,6 +1061,7 @@ export async function reconcileDataOrders(env: Env, limit = 25): Promise<{ check
   const cache: CheckCache = {};
   for (const o of pending) {
     if (o.refundError) continue;
+    if (o.continueAt) continue; // waiting for the next run to try the next provider
     const p = o.provider ?? 'elitedata';
     if (!openGuard.has(p)) openGuard.set(p, (await guardOf(env, p)).open);
     if (openGuard.get(p)) continue;
@@ -1605,6 +1671,7 @@ export async function processHeldOrders(env: Env): Promise<{ held: number; retri
       waiting.push(o);
       continue;
     }
+    if (subrequestsLeft() < 16) continue; // a provider check + refund needs room: the next run takes it
     let st: Awaited<ReturnType<typeof deliveredOnProvider>> = 'unknown';
     if (lastAttemptMayDeliver(o)) {
       try {
@@ -1651,6 +1718,7 @@ export async function processHeldOrders(env: Env): Promise<{ held: number; retri
   }
   for (const o of due) {
     if (retried >= MAX_AUTO_RETRIES_PER_RUN) break;
+    if (subrequestsLeft() < PROVIDER_ATTEMPT_REQUESTS + 12) break; // the next run takes the rest
     if (balance === null || balance < o.providerCostGhs) break;
     if (await recentRejection(env, o.recipientNumber)) continue;
     try {

@@ -13,6 +13,8 @@ import { classifyDataPlugPurchase, mapDataPlugStatus, matchDataPlugOrder } from 
 import { reconcileDataOrders } from '../src/services/dataOrders';
 import { checkProviderRefundsDue, clearRoutingMemo, syncProviderPrices } from '../src/services/dataRouting';
 import { PAYSTACK_SECRET, createHarness, finish, section, step } from './harness';
+import worker from '../src/index';
+import type { Env } from '../src/types/env';
 
 const OM_TOKEN = 'omtok_abcdefghijklmnop';
 const DP_TOKEN = 'dptok_abcdefghijklmnop';
@@ -57,9 +59,11 @@ await section_('notifications', { adminAlertEmails: ['ops@profjero.example'], em
 
 let seq = 0;
 const ikey = () => `route-${Date.now()}-${++seq}-xxxx`;
-const paidWebhook = (reference: string) => {
+const paidWebhook = async (reference: string) => {
   const raw = JSON.stringify({ event: 'charge.success', data: { reference, amount: cloud.gatewayAmounts.get(reference) ?? 0, currency: 'GHS', status: 'success' } });
-  return call('POST', '/webhooks/paystack', { raw, headers: { 'x-paystack-signature': createHmac('sha512', PAYSTACK_SECRET).update(raw).digest('hex') } });
+  const r = await call('POST', '/webhooks/paystack', { raw, headers: { 'x-paystack-signature': createHmac('sha512', PAYSTACK_SECRET).update(raw).digest('hex') } });
+  await drainHandoffs();
+  return r;
 };
 const esi = await h.signUp('esi', 'esi@example.com', 'Esi Ventures');
 // Checkout allows 10 orders a minute per account: spread orders over a few.
@@ -78,6 +82,20 @@ async function buyAndPay(bundleId = 'mtn_1gb', recipientNumber = '0241234567'): 
   return r.body.order.id as string;
 }
 const order = (id: string) => cloud.get(`dataOrders/${id}`)!;
+/**
+ * Production runs on the Workers Free plan (50 outside requests per run): a
+ * run that can't afford another provider attempt hands the order over, and
+ * the every-minute job continues it. Fire that job until nothing is waiting.
+ */
+async function drainHandoffs(): Promise<number> {
+  const scheduled = worker.scheduled as (c: unknown, e: Env, x: unknown) => Promise<void>;
+  let n = 0;
+  while (cloud.list('dataOrders').some((d) => d.data.continueAt) && n < 5) {
+    await scheduled({ cron: '* * * * *', scheduledTime: Date.UTC(2026, 0, 1, 10, 1), noRetry() {} }, h.env, { waitUntil() {}, passThroughOnException() {} });
+    n++;
+  }
+  return n;
+}
 const attempts = (id: string) => cloud.list('dataOrderAttempts').filter((a) => a.data.orderId === id).map((a) => a.data).sort((a, b) => Number(a.n) - Number(b.n));
 function age(id: string, minutes = 16) {
   const past = new Date(Date.now() - minutes * 60_000).toISOString();
@@ -85,7 +103,12 @@ function age(id: string, minutes = 16) {
 }
 
 /** A signed OrderMart event. */
-function omEvent(type: string, data: Record<string, unknown>, opts: { id?: string; t?: number; secret?: string; token?: string } = {}) {
+async function omEvent(type: string, data: Record<string, unknown>, opts: { id?: string; t?: number; secret?: string; token?: string } = {}) {
+  const r = await omEventOnly(type, data, opts);
+  await drainHandoffs();
+  return r;
+}
+function omEventOnly(type: string, data: Record<string, unknown>, opts: { id?: string; t?: number; secret?: string; token?: string } = {}) {
   const raw = JSON.stringify({ id: opts.id ?? `evt_${++seq}`, type, created_at: new Date().toISOString(), data });
   const t = opts.t ?? Math.floor(Date.now() / 1000);
   const v1 = createHmac('sha256', opts.secret ?? OM_SECRET).update(`${t}.${raw}`).digest('hex');
@@ -807,6 +830,71 @@ await step('webhook routes: unknown provider 404; missing token config refuses e
   assert.equal((await call('POST', '/webhooks/data/elitedata/x', { raw: '{}' })).status, 404);
   const r = await call('POST', `/webhooks/data/ordermart/${OM_TOKEN}`, { raw: '{}', env: { ORDERMART_WEBHOOK_TOKEN: undefined } as never });
   assert.equal(r.status, 401);
+});
+
+// =====================================================================
+section('Workers Free plan: 50 outside requests per run');
+// =====================================================================
+
+await step('a run that cannot afford another provider attempt hands the order over; the minute job continues it once', async () => {
+  cloud.ordermart.mode = 'noFunds';
+  cloud.dataplug.mode = 'processing';
+  freshGuards();
+  const r = await call('POST', '/customer/data/orders', { token: nextBuyer(), headers: { 'Idempotency-Key': ikey() }, body: { bundleId: 'mtn_1gb', recipientNumber: '0241234690' } });
+  const id = r.body.order.id as string;
+  const raw = JSON.stringify({ event: 'charge.success', data: { reference: id, amount: cloud.gatewayAmounts.get(id) ?? 0, currency: 'GHS', status: 'success' } });
+  const w = await call('POST', '/webhooks/paystack', { raw, headers: { 'x-paystack-signature': createHmac('sha512', PAYSTACK_SECRET).update(raw).digest('hex') } });
+  assert.equal(w.status, 200);
+  assert.ok(Number(w.headers.get('x-subrequests')) <= 45, `payment confirmation used ${w.headers.get('x-subrequests')} requests`);
+  let o = order(id);
+  assert.equal(o.orderStatus, 'processing');
+  assert.ok(o.continueAt, 'handed over instead of running out halfway');
+  assert.deepEqual(o.continueSkip, ['ordermart']);
+  assert.equal(o.activeAttemptId, null);
+  const dpBefore = cloud.dataplug.purchases.length;
+  assert.equal(await drainHandoffs(), 1);
+  o = order(id);
+  assert.equal(o.continueAt, null);
+  assert.deepEqual([o.provider, o.providerReference], ['dataplug', `${id}-r2`]);
+  assert.equal(cloud.dataplug.purchases.length, dpBefore + 1, 'sent to the next provider exactly once');
+  assert.deepEqual(attempts(id).map((a) => [a.provider, a.status]), [['ordermart', 'not_accepted'], ['dataplug', 'processing']]);
+  // Another minute changes nothing.
+  assert.equal(await drainHandoffs(), 0);
+  assert.equal(cloud.dataplug.purchases.length, dpBefore + 1);
+  cloud.ordermart.mode = 'processing';
+});
+
+await step('a run that reaches the request limit stops cleanly, is recorded, and shows in the admin bell', async () => {
+  const r = await call('GET', '/admin/alerts', { token: root, env: { SUBREQUEST_LIMIT: '12' } as never });
+  assert.ok(r.status >= 200, 'answered');
+  const st = cloud.get('systemStatus/subrequests')!;
+  assert.ok(st.lastHitAt);
+  assert.match(String(st.lastLabel), /GET \/admin\/alerts/);
+  const bell = await call('GET', '/admin/alerts', { token: root });
+  const alert = bell.body.alerts.find((a: { type: string }) => a.type === 'subrequest_limit');
+  assert.ok(alert, 'bell alert');
+  assert.equal(alert.severity, 'error');
+  // One email, at most every 6 hours.
+  const emails = cloud.emails.length;
+  const { emailSubrequestHits } = await import('../src/services/subrequestAlerts');
+  await emailSubrequestHits(h.env);
+  await emailSubrequestHits(h.env);
+  assert.equal(cloud.emails.length, emails + 1);
+});
+
+await step('customer paths stay well inside 50 requests per run', async () => {
+  freshGuards();
+  const r = await call('POST', '/customer/data/orders', { token: nextBuyer(), headers: { 'Idempotency-Key': ikey() }, body: { bundleId: 'mtn_1gb', recipientNumber: '0241234691' } });
+  assert.ok(Number(r.headers.get('x-subrequests')) <= 30, `checkout used ${r.headers.get('x-subrequests')}`);
+  const id = r.body.order.id as string;
+  const w = await paidWebhook(id);
+  assert.ok(Number(w.headers.get('x-subrequests')) <= 45, `payment confirmation used ${w.headers.get('x-subrequests')}`);
+  const t = await call('GET', `/public/data/orders/${id}`);
+  assert.ok(Number(t.headers.get('x-subrequests')) <= 10, `tracking used ${t.headers.get('x-subrequests')}`);
+  const ev = await omEventOnly('order.delivered', omOrderData(id, 'delivered'));
+  assert.equal(ev.status, 200);
+  assert.ok(Number(ev.headers.get('x-subrequests')) <= 45, `OrderMart webhook used ${ev.headers.get('x-subrequests')}`);
+  assert.equal(order(id).orderStatus, 'delivered');
 });
 
 finish('Routing suite');

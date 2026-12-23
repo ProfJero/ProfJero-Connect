@@ -78,6 +78,8 @@ export interface Env {
   ADMIN_APP_URL?: string;
   /** The API's own public address, for webhook URLs (default: the workers.dev address). */
   API_PUBLIC_URL?: string;
+  /** Outside requests allowed per invocation (default 50, the Workers Free limit; e.g. 10000 on Workers Paid). */
+  SUBREQUEST_LIMIT?: string;
 
   // ─────────────────────────────────────────────────────────────────
   // Data bundles (EliteData)
