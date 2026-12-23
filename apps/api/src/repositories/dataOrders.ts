@@ -83,6 +83,11 @@ function parse(id: string, d: Record<string, unknown>): DataOrder {
   };
 }
 
+/** A stored order document as a DataOrder (for reads inside a transaction). */
+export function parseOrderDoc(id: string, data: Record<string, unknown>): DataOrder {
+  return parse(id, data);
+}
+
 export async function getOrder(env: Env, id: string): Promise<DataOrder | null> {
   const doc = await firestoreGetDoc(env, COLLECTION, id);
   return doc ? parse(doc.id, doc.data) : null;

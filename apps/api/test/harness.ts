@@ -148,7 +148,10 @@ export async function createHarness(envOverrides: Partial<Env> = {}): Promise<Ha
     const started = performance.now();
     const res = await worker.fetch(req as never, { ...env, ...(opts.env ?? {}) } as Env, ctx);
     const ms = performance.now() - started;
+    const budget = (globalThis as { __pjLastBudget?: { count: number } }).__pjLastBudget;
     if (!opts.noWait) await drainBackground();
+    // Requests used by the whole run, including work done after the reply.
+    if (!opts.noWait && budget) res.headers.set('x-subrequests', String(budget.count));
     // Payment webhooks queue admin alerts; live, the next minute's job sends them.
     if (path.startsWith('/webhooks/paystack') && !opts.noWait) await flushAdminOutbox({ ...env, ...(opts.env ?? {}) } as Env);
     const text = await res.text();

@@ -46,6 +46,13 @@ export async function handleScheduled(
     } catch (err) {
       console.error('[cron] admin alert queue failed:', jobErrorSummary(err));
     }
+    // Paystack events whose after-the-reply work didn't finish (rare): one per run, if it fits.
+    try {
+      const { processStrandedPaystackEvents } = await import('./paystackEvents');
+      await processStrandedPaystackEvents(env);
+    } catch (err) {
+      console.error('[cron] stranded Paystack events failed:', jobErrorSummary(err));
+    }
     await flushMetrics(env);
     return;
   }
