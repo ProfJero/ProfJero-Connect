@@ -80,6 +80,7 @@ const RULES: ActionRule[] = [
   { method: 'PATCH', pattern: /^\/admin\/pricing\/packages\/([^/]+)$/, action: 'Updated package', category: 'pricing' },
   { method: 'POST', pattern: /^\/admin\/pricing\/bootstrap\/(\w+)$/, action: 'Bootstrapped pricing', category: 'pricing' },
   { method: 'POST', pattern: /^\/admin\/providers\/data\/orders\/([^/]+)\/mark-refunded$/, action: 'Marked data order refunded manually', category: 'payments' },
+  { method: 'POST', pattern: /^\/admin\/providers\/data\/orders\/([^/]+)\/mark-replaced$/, action: 'Resolved data order: replaced manually (no refund)', category: 'payments' },
   { method: 'POST', pattern: /^\/admin\/providers\/data\/orders\/([^/]+)\/refund$/, action: 'Refunded data order', category: 'payments' },
   { method: 'POST', pattern: /^\/admin\/providers\/data\/orders\/([^/]+)\/retry$/, action: 'Retried data order', category: 'providers' },
   { method: 'POST', pattern: /^\/admin\/providers\/data\/orders\/([^/]+)\/mark-delivered$/, action: 'Marked data order delivered (customer confirmed)', category: 'providers' },

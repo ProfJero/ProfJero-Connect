@@ -53,7 +53,7 @@ import {
   resolveDeliveryDispute,
   refreshDataOrder,
   refundDataOrderByAdmin,
-  markDataOrderRefundedManually,
+  markDataOrderRefundedManually, markDataOrderReplacedManually,
   retryDataOrder,
 } from '../services/dataOrders';
 import { firestoreBatchGet } from '../lib/firestore';
@@ -525,6 +525,14 @@ adminProvidersRouter.post('/data/orders/:orderId/mark-refunded', requireRole('su
   const note = typeof body?.note === 'string' ? body.note : '';
   const admin = c.get('admin');
   return orderAction(c, (env, id) => markDataOrderRefundedManually(env, id, note, `admin:${admin.email ?? admin.uid}`));
+});
+// "Resolved: replaced manually": the customer got the data another way; no money refunded.
+adminProvidersRouter.post('/data/orders/:orderId/mark-replaced', requireRole('super_admin', 'admin', 'finance'), async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { note?: unknown; costGhs?: unknown } | null;
+  const note = typeof body?.note === 'string' ? body.note : '';
+  const cost = body?.costGhs === undefined || body?.costGhs === null || body?.costGhs === '' ? null : Number(body.costGhs);
+  const admin = c.get('admin');
+  return orderAction(c, (env, id) => markDataOrderReplacedManually(env, id, note, cost, `admin:${admin.email ?? admin.uid}`));
 });
 // "Mark delivered (customer confirmed)": stuck in processing, the customer says it arrived. Note required.
 adminProvidersRouter.post('/data/orders/:orderId/mark-delivered', requireRole('super_admin', 'admin'), async (c) => {
