@@ -266,7 +266,7 @@ await step('the text fails: the order still completes, serial and PIN on the pag
   assert.ok(!JSON.stringify(a).includes(pin));
   const mail = cloud.emails.slice(emailsBefore).find((e) => /Checker text not sent/.test(e.subject));
   assert.ok(mail, 'admin emailed');
-  assert.ok(!mail.text.includes(pin) && !(mail.html ?? '').includes(pin), 'no PIN in the admin email');
+  assert.ok(!JSON.stringify(mail).includes(pin), 'no PIN in the admin email');
   const list = await call('GET', '/admin/checkers/orders?status=sms', { token: root });
   assert.ok(list.body.orders.some((x: { id: string }) => x.id === b.order.id));
   // Admin fixes the sender ID and resends: the flag and the alert clear.
