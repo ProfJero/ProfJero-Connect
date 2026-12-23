@@ -37,7 +37,7 @@ export const CheckerSettingsSchema = z.object({
   /** Pass the buyer's phone to the supplier (it may then send its own SMS). Off: we send the PIN ourselves. */
   sendPhoneToSupplier: z.boolean().default(false),
   /** Sender ID for PIN texts. Must be approved at the SMS provider. */
-  smsSenderId: z.string().trim().min(1).max(11).default('PROFJERO'),
+  smsSenderId: z.string().trim().min(1).max(11).default('PJ-Connect'),
   /** Alert when the supplier wallet falls below this (GHS). Null = off. */
   lowBalanceGhs: z.number().min(0).max(100000).nullable().default(50),
   /** Results-day banner on the home and checkers pages. */
@@ -50,7 +50,7 @@ export const DEFAULT_CHECKER_SETTINGS: CheckerSettings = {
   products: { bece: { enabled: false, priceGhs: null }, wassce: { enabled: false, priceGhs: null } },
   holdHours: 2,
   sendPhoneToSupplier: false,
-  smsSenderId: 'PROFJERO',
+  smsSenderId: 'PJ-Connect',
   lowBalanceGhs: 50,
   resultsBannerEnabled: false,
   resultsBannerMessage: null,
