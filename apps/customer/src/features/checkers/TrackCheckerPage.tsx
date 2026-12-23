@@ -9,6 +9,7 @@ import { inputClass } from '../../components/ui/buttons';
 import { checkerStatus, type CustomerCheckerOrder } from '../../lib/checkers';
 import { cn } from '../../lib/utils';
 import { displayPhone } from './BuyCheckerPage';
+import { useCheckerPaths } from '../../lib/checkerPaths';
 
 /**
  * Find a results checker again: by order ID or the phone number used.
@@ -16,6 +17,7 @@ import { displayPhone } from './BuyCheckerPage';
  * for the buyer (their device, the texted link, or their account).
  */
 export function TrackCheckerPage() {
+  const paths = useCheckerPaths();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const { isAuthenticated } = useAuth();
@@ -43,7 +45,7 @@ export function TrackCheckerPage() {
     try {
       const res = await api.get<{ orders: CustomerCheckerOrder[] }>(`/public/checkers/track?q=${encodeURIComponent(term)}`, { fresh: true });
       if (term.toLowerCase().startsWith('pjk_') && res.orders.length === 1) {
-        navigate(`/checkers/orders/${res.orders[0].id}`);
+        navigate(paths.order(res.orders[0].id));
         return;
       }
       setResults(res.orders);
@@ -100,7 +102,7 @@ export function TrackCheckerPage() {
         )}
 
         <p className="text-center text-xs text-slate-500 dark:text-slate-400">
-          Need one? <Link to="/checkers" className="font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Buy a results checker</Link>
+          Need one? <Link to={paths.buy} className="font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Buy a results checker</Link>
         </p>
       </div>
     </main>
@@ -108,13 +110,14 @@ export function TrackCheckerPage() {
 }
 
 function OrderList({ orders }: { orders: CustomerCheckerOrder[] }) {
+  const paths = useCheckerPaths();
   return (
     <ul className="divide-y divide-slate-100 dark:divide-slate-800">
       {orders.map((o) => {
         const st = checkerStatus(o);
         return (
           <li key={o.id}>
-            <Link to={`/checkers/orders/${o.id}`} className="flex items-center gap-3 px-4 sm:px-5 py-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/60">
+            <Link to={paths.order(o.id)} className="flex items-center gap-3 px-4 sm:px-5 py-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/60">
               <span className="px-1.5 py-px rounded text-[10px] font-bold shrink-0 bg-blue-100 text-blue-800 dark:bg-blue-500/20 dark:text-blue-200">{o.examName}</span>
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">{o.examName} results checker{o.quantity > 1 ? ` × ${o.quantity}` : ''}</span>

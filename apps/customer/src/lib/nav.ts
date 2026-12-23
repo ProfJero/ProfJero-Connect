@@ -37,7 +37,7 @@ const serviceItems: NavItem[] = SERVICES.filter((s) => s.kind === 'service').map
   children: s.pages.length > 0 ? s.pages : undefined,
   serviceId: s.id,
   live: s.status === 'live',
-  match: s.id === 'sms' ? ['/messaging'] : s.id === 'data' ? ['/services/data'] : undefined,
+  match: s.id === 'sms' ? ['/messaging'] : s.id === 'data' ? ['/services/data'] : s.id === 'checkers' ? ['/services/checkers'] : undefined,
 }));
 
 const developer = SERVICES.find((s) => s.id === 'api')!;

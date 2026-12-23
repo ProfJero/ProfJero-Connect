@@ -206,7 +206,8 @@ function NavEntry({ item, onNavigate }: { item: NavItem; onNavigate?: () => void
           type="button"
           onClick={() => setExpanded((v) => !v)}
           className="px-2 py-2.5 rounded-r-lg shrink-0"
-          aria-label={expanded ? 'Collapse section' : 'Expand section'}
+          aria-label={`${expanded ? 'Collapse' : 'Expand'} ${item.label}`}
+          aria-expanded={expanded}
         >
           <ChevronDown
             className={cn(

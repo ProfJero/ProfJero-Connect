@@ -7,6 +7,7 @@ import { formatDateTime, formatGhs } from '../../lib/format';
 import { Badge } from '../../components/ui/Badge';
 import { checkerStatus, loadCheckerKey, saveCheckerKey, type CheckerPin, type CustomerCheckerOrder } from '../../lib/checkers';
 import { displayPhone } from './BuyCheckerPage';
+import { useCheckerPaths } from '../../lib/checkerPaths';
 
 const FINAL = new Set(['delivered', 'refunded', 'cancelled']);
 
@@ -17,6 +18,7 @@ const FINAL = new Set(['delivered', 'refunded', 'cancelled']);
  * Anyone with just the order ID sees the status only.
  */
 export function CheckerOrderPage() {
+  const paths = useCheckerPaths();
   const { orderId = '' } = useParams();
   const { hash } = useLocation();
   const { isAuthenticated, isReady } = useAuth();
@@ -115,7 +117,7 @@ export function CheckerOrderPage() {
           <XCircle className="w-10 h-10 mx-auto text-slate-400" strokeWidth={1.5} />
           <h1 className="mt-3 text-lg font-bold text-slate-900 dark:text-slate-100">Order not found</h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Check the order ID, or search with the phone number you used.</p>
-          <Link to="/checkers/track" className="mt-4 inline-block text-sm font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Find my checker</Link>
+          <Link to={paths.mine} className="mt-4 inline-block text-sm font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">{paths.inApp ? 'My checkers' : 'Find my checker'}</Link>
         </div>
       </Shell>
     );
@@ -184,7 +186,7 @@ export function CheckerOrderPage() {
         )}
         {(order.paymentStatus === 'failed' || order.paymentStatus === 'abandoned' || order.orderStatus === 'cancelled') && order.orderStatus !== 'refunded' && (
           <Notice icon={XCircle} tone="neutral" title="Not paid">
-            This order wasn't paid, so nothing was charged. <Link to="/checkers" className="font-semibold underline">Buy a checker</Link>
+            This order wasn't paid, so nothing was charged. <Link to={paths.buy} className="font-semibold underline">Buy a checker</Link>
           </Notice>
         )}
       </div>
@@ -213,13 +215,14 @@ export function CheckerOrderPage() {
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
+  const paths = useCheckerPaths();
   return (
     <main className="px-4 sm:px-6 lg:px-8 py-8 flex-1">
       <div className="max-w-xl mx-auto">
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 sm:p-7 shadow-sm">{children}</div>
         <div className="mt-4 flex justify-center gap-5 text-xs font-semibold">
-          <Link to="/checkers" className="text-[#1764e0] dark:text-blue-400 hover:underline"><GraduationCap className="inline w-3.5 h-3.5 mr-1" aria-hidden="true" />Buy another checker</Link>
-          <Link to="/checkers/track" className="text-[#1764e0] dark:text-blue-400 hover:underline">Find my checker</Link>
+          <Link to={paths.buy} className="text-[#1764e0] dark:text-blue-400 hover:underline"><GraduationCap className="inline w-3.5 h-3.5 mr-1" aria-hidden="true" />Buy another checker</Link>
+          <Link to={paths.mine} className="text-[#1764e0] dark:text-blue-400 hover:underline">{paths.inApp ? 'My checkers' : 'Find my checker'}</Link>
         </div>
       </div>
     </main>

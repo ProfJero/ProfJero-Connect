@@ -40,7 +40,8 @@ router.post('/checkers/orders', async (c) => {
     customerEmail: body.email ?? customer.email ?? null,
     exam: body.exam,
     phone: body.phone,
-    callbackUrl: base ? `${base}/checkers/orders/${orderId}` : undefined,
+    // Back inside the signed-in dashboard after paying.
+    callbackUrl: base ? `${base}/services/checkers/orders/${orderId}` : undefined,
     channels: body.method ? [body.method] : undefined,
     serviceChargePercent: payments.serviceChargePercent,
   });

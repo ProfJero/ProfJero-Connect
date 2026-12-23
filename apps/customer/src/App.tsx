@@ -40,6 +40,8 @@ import { GuestShop } from './components/guest/GuestShop';
 import { BuyCheckerPage } from './features/checkers/BuyCheckerPage';
 import { CheckerOrderPage } from './features/checkers/CheckerOrderPage';
 import { TrackCheckerPage } from './features/checkers/TrackCheckerPage';
+import { MyCheckersPage } from './features/checkers/MyCheckersPage';
+import { CheckersSignedInRedirect } from './components/guest/SignedInRedirect';
 
 export default function App() {
   return (
@@ -65,9 +67,9 @@ export default function App() {
               <Route path="/data/orders/:orderId" element={<DataOrderPage guest />} />
               <Route path="/data/track" element={<TrackOrderPage />} />
               {/* Results checkers: same pages with or without an account */}
-              <Route path="/checkers" element={<BuyCheckerPage />} />
-              <Route path="/checkers/orders/:orderId" element={<CheckerOrderPage />} />
-              <Route path="/checkers/track" element={<TrackCheckerPage />} />
+              <Route path="/checkers" element={<CheckersSignedInRedirect to="buy"><BuyCheckerPage /></CheckersSignedInRedirect>} />
+              <Route path="/checkers/orders/:orderId" element={<CheckersSignedInRedirect to="order"><CheckerOrderPage /></CheckersSignedInRedirect>} />
+              <Route path="/checkers/track" element={<CheckersSignedInRedirect to="mine"><TrackCheckerPage /></CheckersSignedInRedirect>} />
             </Route>
 
             {/* Protected */}
@@ -96,7 +98,9 @@ export default function App() {
                 <Route path="/services/data/complete" element={<DataOrderPage />} />
                 <Route path="/services/data/orders" element={<DataOrdersPage />} />
                 <Route path="/services/data/orders/:orderId" element={<DataOrderPage />} />
-                <Route path="/services/checkers" element={<Navigate to="/checkers" replace />} />
+                <Route path="/services/checkers" element={<BuyCheckerPage />} />
+                <Route path="/services/checkers/orders" element={<MyCheckersPage />} />
+                <Route path="/services/checkers/orders/:orderId" element={<CheckerOrderPage />} />
                 <Route path="/services/airtime" element={<ComingSoonPage serviceId="airtime" />} />
 
                 {/* Other */}

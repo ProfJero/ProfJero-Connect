@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertTriangle, Check, GraduationCap, Loader2, Lock, Mail, Search, ShieldCheck, Smartphone, Zap } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -11,6 +11,8 @@ import { formatGhs } from '../../lib/format';
 import { inputClass, labelClass } from '../../components/ui/buttons';
 import { EXAM_BLURB, saveCheckerKey, type CheckerCatalog, type CustomerCheckerOrder } from '../../lib/checkers';
 import { cn } from '../../lib/utils';
+import { useCheckerPaths } from '../../lib/checkerPaths';
+import type { CustomerProfileData } from '../../lib/hooks';
 
 type Exam = 'bece' | 'wassce';
 
@@ -20,6 +22,7 @@ type Exam = 'bece' | 'wassce';
  * customers buy through their account so the order is in their history.
  */
 export function BuyCheckerPage() {
+  const paths = useCheckerPaths();
   const { isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const catalog = useApi<CheckerCatalog>('/public/checkers');
@@ -31,6 +34,20 @@ export function BuyCheckerPage() {
   const [error, setError] = useState<string | null>(null);
   const [closedNote, setClosedNote] = useState<string | null>(null);
   const [keyFor, setKeyFor] = useState<{ sig: string; key: string } | null>(null);
+
+  // Signed in: start with the account's phone and email (both can be changed).
+  const prefilled = useRef(false);
+  useEffect(() => {
+    if (!isAuthenticated || prefilled.current) return;
+    prefilled.current = true;
+    api
+      .get<CustomerProfileData>('/customer/me')
+      .then(({ customer }) => {
+        if (customer.phone) setPhone((p) => p || localPhone(customer.phone!));
+        if (customer.email) setEmail((e) => e || customer.email);
+      })
+      .catch(() => { /* typing them in still works */ });
+  }, [isAuthenticated]);
 
   const items = catalog.data?.items ?? [];
   const selected = items.find((i) => i.exam === exam) ?? null;
@@ -57,7 +74,7 @@ export function BuyCheckerPage() {
       );
       saveCheckerKey(res.order.id, res.accessKey);
       const outcome = await openCheckout(res.accessCode, res.checkoutUrl, { item: `${selected.name} results checker` });
-      if (outcome === 'paid') navigate(`/checkers/orders/${res.order.id}`);
+      if (outcome === 'paid') navigate(paths.order(res.order.id));
       else if (outcome === 'closed') {
         setBusy(false);
         setClosedNote('Payment window closed. Nothing was charged — you can pay whenever you are ready.');
@@ -76,8 +93,8 @@ export function BuyCheckerPage() {
         title="Results checkers"
         subtitle="Buy a BECE or WASSCE results checker. Your serial and PIN appear right after payment, and we text them to you."
         actions={
-          <Link to="/checkers/track" className="inline-flex items-center gap-1.5 text-xs font-semibold px-4 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">
-            <Search className="w-3.5 h-3.5" strokeWidth={2} /> Find my checker
+          <Link to={paths.mine} className="inline-flex items-center gap-1.5 text-xs font-semibold px-4 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">
+            <Search className="w-3.5 h-3.5" strokeWidth={2} /> {paths.inApp ? 'My checkers' : 'Find my checker'}
           </Link>
         }
       />
@@ -101,7 +118,7 @@ export function BuyCheckerPage() {
           <GraduationCap className="w-10 h-10 mx-auto text-[#1764e0] dark:text-blue-400" strokeWidth={1.5} />
           <h2 className="mt-3 text-base font-bold text-slate-900 dark:text-slate-100">Results checkers are back soon</h2>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">They're temporarily unavailable. Please check back shortly.</p>
-          <Link to="/checkers/track" className="mt-4 inline-block text-sm font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Already bought one? Find it here</Link>
+          <Link to={paths.mine} className="mt-4 inline-block text-sm font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Already bought one? Find it here</Link>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
