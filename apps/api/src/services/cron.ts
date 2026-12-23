@@ -73,13 +73,18 @@ export async function runQuarterHourSlot(env: Env, minute: number): Promise<void
   switch (minute % 15) {
     case 2: await runDataProviderSync(env); break;
     case 4: await runSenderIdRegistrations(env); break;
-    // Every other quarter hour → every 30 minutes.
-    case 6: if (minute % 30 < 15) await runDeliveryPoll(env); break;
+    case 6: await runDeliveryPoll(env); break;
     case 8: await runBalanceRefresh(env); break;
     case 10: await checkIncidents(env); break;
-    default: break;
+    // Spare minutes: a further small batch of delivery checks, so a backlog
+    // clears within hours (each record costs a few database calls, and each
+    // invocation may only make a limited number of outside requests).
+    default: await runDeliveryPoll(env, DELIVERY_POLL_BATCH, false); break;
   }
 }
+
+/** Records checked per run: Arkesel answers up to 100 in one call, but each record then costs 1–6 database calls. */
+const DELIVERY_POLL_BATCH = 8;
 
 /**
  * Every minute: continue SMS deliveries whose background worker stopped,
@@ -291,11 +296,13 @@ async function runPaymentExpiry(env: Env): Promise<void> {
 }
 
 /** Every 30 min: settle messages that never got a delivery receipt. */
-async function runDeliveryPoll(env: Env): Promise<void> {
+async function runDeliveryPoll(env: Env, limit = DELIVERY_POLL_BATCH, heartbeat = true): Promise<void> {
   const started = Date.now();
   try {
     const { pollPendingDeliveries } = await import('./deliveryPoll');
-    const r = await pollPendingDeliveries(env);
+    const r = await pollPendingDeliveries(env, limit);
+    // Small batches run most minutes: record the heartbeat when it did work or on its quarter-hour slot.
+    if (!heartbeat && r.polled === 0) return;
     await recordJobRun(env, 'deliveryPoll', {
       lastRunAt: new Date().toISOString(),
       ok: true,
