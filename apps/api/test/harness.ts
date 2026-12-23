@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { importPKCS8, SignJWT } from 'jose';
 import worker from '../src/index';
 import { subrequestTrace } from '../src/lib/subrequests';
+import { flushAdminOutbox } from '../src/services/adminNotify';
 import { appendFileSync } from 'node:fs';
 import type { Env } from '../src/types/env';
 import { createFakeCloud, type FakeCloud } from './fakeCloud';
@@ -148,6 +149,8 @@ export async function createHarness(envOverrides: Partial<Env> = {}): Promise<Ha
     const res = await worker.fetch(req as never, { ...env, ...(opts.env ?? {}) } as Env, ctx);
     const ms = performance.now() - started;
     if (!opts.noWait) await drainBackground();
+    // Payment webhooks queue admin alerts; live, the next minute's job sends them.
+    if (path.startsWith('/webhooks/paystack') && !opts.noWait) await flushAdminOutbox({ ...env, ...(opts.env ?? {}) } as Env);
     const text = await res.text();
     let body: unknown = null;
     try {

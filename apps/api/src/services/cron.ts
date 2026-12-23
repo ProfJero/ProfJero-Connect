@@ -39,6 +39,13 @@ export async function handleScheduled(
     await runDataHandoffs(env);
     await runDispatcher(env);
     await runQuarterHourSlot(env, new Date(controller.scheduledTime || Date.now()).getUTCMinutes());
+    // Admin alerts queued by payment webhooks (kept out of those runs to save requests).
+    try {
+      const { flushAdminOutbox } = await import('./adminNotify');
+      await flushAdminOutbox(env);
+    } catch (err) {
+      console.error('[cron] admin alert queue failed:', jobErrorSummary(err));
+    }
     await flushMetrics(env);
     return;
   }

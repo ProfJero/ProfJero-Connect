@@ -19,6 +19,7 @@ import { DATA_PROVIDERS } from '../providers/data';
 import { confirmCheckerPayment, handleCheckerWebhookEvent, isCheckerOrderReference, markCheckerPaymentUnsuccessful, seenWebhookEvent } from '../services/checkerOrders';
 import { noteWebhookReceived, supplierWebhookSecret } from '../services/vasSupplier';
 import { constantTimeEqual, hmacSha256Hex } from '../providers/data/http';
+import { withDeferredNotices } from '../lib/subrequests';
 import type { Env } from '../types/env';
 
 export const webhooksRouter = new Hono<{ Bindings: Env }>();
@@ -311,7 +312,11 @@ webhooksRouter.post('/paystack', async (c) => {
   }
 
   console.log(`[paystack webhook] event=${event} reference=${reference}`);
+  // Keep this run's outside requests low: admin alert emails/SMS go out from the next minute's job.
+  return withDeferredNotices(() => handlePaystackEvent(c, event, data, reference, payload));
+});
 
+async function handlePaystackEvent(c: Context<{ Bindings: Env }>, event: string, data: Record<string, unknown>, reference: string, payload: Record<string, unknown>): Promise<Response> {
   try {
     // Results checker orders (pjk_): buy and deliver once paid.
     if (isCheckerOrderReference(reference)) {
@@ -409,7 +414,7 @@ webhooksRouter.post('/paystack', async (c) => {
     // and we've already logged. Ops can trigger a manual verify.
     return c.json({ ok: false, reason: 'internal_error' }, 200);
   }
-});
+}
 // =================================================================
 // One-off diagnostics: only while the DIAG_TOKEN secret exists (it is
 // set for a single operator-approved test and deleted straight after).

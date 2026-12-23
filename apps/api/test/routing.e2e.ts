@@ -845,7 +845,7 @@ await step('a run that cannot afford another provider attempt hands the order ov
   const raw = JSON.stringify({ event: 'charge.success', data: { reference: id, amount: cloud.gatewayAmounts.get(id) ?? 0, currency: 'GHS', status: 'success' } });
   const w = await call('POST', '/webhooks/paystack', { raw, headers: { 'x-paystack-signature': createHmac('sha512', PAYSTACK_SECRET).update(raw).digest('hex') } });
   assert.equal(w.status, 200);
-  assert.ok(Number(w.headers.get('x-subrequests')) <= 45, `payment confirmation used ${w.headers.get('x-subrequests')} requests`);
+  assert.ok(Number(w.headers.get('x-subrequests')) <= 35, `payment confirmation used ${w.headers.get('x-subrequests')} requests`);
   let o = order(id);
   assert.equal(o.orderStatus, 'processing');
   assert.ok(o.continueAt, 'handed over instead of running out halfway');
@@ -888,7 +888,7 @@ await step('customer paths stay well inside 50 requests per run', async () => {
   assert.ok(Number(r.headers.get('x-subrequests')) <= 30, `checkout used ${r.headers.get('x-subrequests')}`);
   const id = r.body.order.id as string;
   const w = await paidWebhook(id);
-  assert.ok(Number(w.headers.get('x-subrequests')) <= 45, `payment confirmation used ${w.headers.get('x-subrequests')}`);
+  assert.ok(Number(w.headers.get('x-subrequests')) <= 35, `payment confirmation used ${w.headers.get('x-subrequests')}`);
   const t = await call('GET', `/public/data/orders/${id}`);
   assert.ok(Number(t.headers.get('x-subrequests')) <= 10, `tracking used ${t.headers.get('x-subrequests')}`);
   const ev = await omEventOnly('order.delivered', omOrderData(id, 'delivered'));

@@ -1102,4 +1102,49 @@ await step('night-time notice: window and wording come from Settings → Payment
   clearPublicMemo();
 });
 
+await step('payment confirmation stays at or under 35 requests in the worst cases (account refused → on hold; number rejected → refunded); admin alerts go out from the next minute job', async () => {
+  const { resetSettingsCache } = await import('../src/services/settings');
+  const n = await call('GET', '/admin/settings', { token: root });
+  await call('PUT', '/admin/settings/notifications', { token: root, body: { ...n.body.settings.notifications, adminAlertEmails: ['ops@profjero.example', 'owner@profjero.example'], emailOnIncidents: true, emailOnDataOrderHeld: true } });
+  for (const [mode, number, want] of [['locked', '0551000091', 'on_hold'], ['rejectNumber', '0551000092', 'refunded']] as const) {
+    resetGuard();
+    cloud.dataProvider.mode = 'live';
+    clearCheckoutLimits();
+    const { order } = await buy(buyers[buyerTurn++ % buyers.length], 'mtn_1gb', number);
+    cloud.dataProvider.mode = mode;
+    resetSettingsCache(); // a cold isolate reads settings too
+    const emails = cloud.emails.length;
+    const raw = JSON.stringify({ event: 'charge.success', data: { reference: order.id, amount: cloud.gatewayAmounts.get(order.id) ?? 0, currency: 'GHS', status: 'success' } });
+    const w = await call('POST', '/webhooks/paystack', { raw, headers: { 'x-paystack-signature': createHmac('sha512', PAYSTACK_SECRET).update(raw).digest('hex') } });
+    const used = Number(w.headers.get('x-subrequests'));
+    assert.ok(used > 0 && used <= 35, `${mode}: payment confirmation used ${used} requests`);
+    assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, want, mode);
+    const events = cloud.list('dataOrderEvents').filter((e) => e.data.orderId === order.id).map((e) => String(e.data.event));
+    assert.ok(events.includes(want === 'on_hold' ? 'on_hold' : 'rejected'), `${mode}: ${events.join(',')}`);
+    if (mode === 'locked') assert.ok(cloud.emails.slice(emails).filter((e) => /^Admin alert/.test(e.subject)).length >= 2, 'one alert per admin address');
+    assert.equal(cloud.list('adminOutbox').length, 0);
+  }
+  cloud.dataProvider.mode = 'live';
+  resetGuard();
+  await call('PUT', '/admin/settings/notifications', { token: root, body: { ...n.body.settings.notifications } });
+});
+
+await step('EliteDataGH card shows the stored key only as its length and last 4 characters', async () => {
+  const ov = await call('GET', '/admin/providers/data/routing/providers', { token: root });
+  const ed = ov.body.providers.find((p: { id: string }) => p.id === 'elitedata');
+  assert.equal(ed.keyInfo.length, 'ed_test'.length);
+  assert.equal(ed.keyInfo.last4, '', 'short keys show no characters');
+  assert.equal(ed.keyInfo.bearerPrefix, false);
+  assert.equal(ed.keyInfo.baseHost, 'elitedatagh.com');
+  assert.ok(!JSON.stringify(ov.body).includes('ed_test'), 'the key itself is never returned');
+  const { keyFingerprint } = await import('../src/routers/adminDataProviders');
+  const fake = 'Bearer ' + 'x'.repeat(60) + 'wxyz\n';
+  const k = keyFingerprint(fake)!;
+  assert.equal(k.last4, 'wxyz');
+  assert.equal(k.bearerPrefix, true);
+  assert.equal(k.lineBreak, true);
+  assert.equal(keyFingerprint('abcdefghijkl1234')!.last4, '1234');
+  assert.equal(keyFingerprint('abcdefghijkl1234')!.spaces, false);
+});
+
 finish('Data bundles suite');
