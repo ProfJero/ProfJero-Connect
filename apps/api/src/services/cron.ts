@@ -35,6 +35,7 @@ export async function handleScheduled(
 
   if (cron === '* * * * *') {
     await runDispatcher(env);
+    await runQuarterHourSlot(env, new Date(controller.scheduledTime || Date.now()).getUTCMinutes());
     await flushMetrics(env);
     return;
   }
@@ -42,12 +43,6 @@ export async function handleScheduled(
   if (cron === '*/15 * * * *') {
     await runReconciliation(env);
     await runDataOrderReconciliation(env);
-    await runDataProviderSync(env);
-    await runSenderIdRegistrations(env);
-    // Every other quarter hour → every 30 minutes.
-    if (new Date().getUTCMinutes() % 30 < 15) await runDeliveryPoll(env);
-    await runBalanceRefresh(env);
-    await checkIncidents(env);
     await flushMetrics(env);
     return;
   }
@@ -65,6 +60,25 @@ export async function handleScheduled(
   }
 
   console.warn(`[cron] no handler for expression: ${cron}`);
+}
+
+/**
+ * The rest of the quarter-hourly work, one job per minute after the
+ * quarter hour. Each cron firing is its own invocation with its own
+ * subrequest allowance, so one busy job can no longer use up the allowance
+ * and make every job after it fail (as happened when they all ran in the
+ * quarter-hour invocation: from the provider sync on, every database call failed).
+ */
+export async function runQuarterHourSlot(env: Env, minute: number): Promise<void> {
+  switch (minute % 15) {
+    case 2: await runDataProviderSync(env); break;
+    case 4: await runSenderIdRegistrations(env); break;
+    // Every other quarter hour → every 30 minutes.
+    case 6: if (minute % 30 < 15) await runDeliveryPoll(env); break;
+    case 8: await runBalanceRefresh(env); break;
+    case 10: await checkIncidents(env); break;
+    default: break;
+  }
 }
 
 /**
@@ -87,7 +101,7 @@ async function runDispatcher(env: Env): Promise<void> {
       durationMs: Date.now() - started,
     });
   } catch (err) {
-    console.error('[cron] dispatcher failed:', err);
+    console.error('[cron] dispatcher failed:', jobErrorSummary(err), err);
     await recordJobRun(env, 'dispatcher', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
   }
 }
@@ -98,7 +112,7 @@ async function runBalanceRefresh(env: Env): Promise<void> {
     const summary = await refreshProviderBalances(env);
     await recordJobRun(env, 'balanceRefresh', { lastRunAt: new Date().toISOString(), ok: true, summary, durationMs: Date.now() - started });
   } catch (err) {
-    console.error('[cron] balance refresh failed:', err);
+    console.error('[cron] balance refresh failed:', jobErrorSummary(err), err);
     await recordJobRun(env, 'balanceRefresh', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
   }
 }
@@ -116,7 +130,7 @@ async function runReconciliation(env: Env): Promise<void> {
     console.log(`[cron] reconciliation: ${summary}`);
     await recordJobRun(env, 'reconciliation', { lastRunAt: new Date().toISOString(), ok: result.errors === 0, summary, durationMs: Date.now() - started });
   } catch (err) {
-    console.error('[cron] reconciliation failed:', err);
+    console.error('[cron] reconciliation failed:', jobErrorSummary(err), err);
     await recordJobRun(env, 'reconciliation', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
   }
 }
@@ -165,7 +179,7 @@ async function runProviderRequestCleanup(env: Env): Promise<void> {
     );
     await recordJobRun(env, 'providerCleanup', { lastRunAt: new Date().toISOString(), ok: true, summary: `deleted=${deleted} skipped=${skipped}`, durationMs: 0 });
   } catch (err) {
-    console.error('[cron] provider cleanup failed:', err);
+    console.error('[cron] provider cleanup failed:', jobErrorSummary(err), err);
     await recordJobRun(env, 'providerCleanup', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: 0 });
   }
 }
@@ -212,7 +226,7 @@ async function runMonitorEventCleanup(env: Env): Promise<void> {
 
     console.log(`[cron] monitor event cleanup: deleted=${deleted}`);
   } catch (err) {
-    console.error('[cron] monitor event cleanup failed:', err);
+    console.error('[cron] monitor event cleanup failed:', jobErrorSummary(err), err);
   }
 }
 
@@ -242,7 +256,7 @@ async function runDataBundleSync(env: Env): Promise<void> {
       durationMs: Date.now() - started,
     });
   } catch (err) {
-    console.error('[cron] data bundle sync failed:', err);
+    console.error('[cron] data bundle sync failed:', jobErrorSummary(err), err);
     await recordJobRun(env, 'dataBundleSync', {
       lastRunAt: new Date().toISOString(),
       ok: false,
@@ -271,7 +285,7 @@ async function runPaymentExpiry(env: Env): Promise<void> {
       durationMs: Date.now() - started,
     });
   } catch (err) {
-    console.error('[cron] payment expiry failed:', err);
+    console.error('[cron] payment expiry failed:', jobErrorSummary(err), err);
     await recordJobRun(env, 'paymentExpiry', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
   }
 }
@@ -289,7 +303,7 @@ async function runDeliveryPoll(env: Env): Promise<void> {
       durationMs: Date.now() - started,
     });
   } catch (err) {
-    console.error('[cron] delivery poll failed:', err);
+    console.error('[cron] delivery poll failed:', jobErrorSummary(err), err);
     await recordJobRun(env, 'deliveryPoll', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
   }
 }
@@ -307,7 +321,7 @@ async function runSenderIdRegistrations(env: Env): Promise<void> {
       durationMs: Date.now() - started,
     });
   } catch (err) {
-    console.error('[cron] sender ID registrations failed:', err);
+    console.error('[cron] sender ID registrations failed:', jobErrorSummary(err), err);
     await recordJobRun(env, 'senderIdRegistrations', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
   }
 }
@@ -323,7 +337,7 @@ async function runDataProviderSync(env: Env): Promise<void> {
     const sync = await syncProviderPrices(env);
     const due = await checkProviderRefundsDue(env);
     const { refreshProviderPerformance } = await import('./routingPerformance');
-    const perf = await refreshProviderPerformance(env).catch((err) => { console.error('[cron] provider performance failed:', err); return null; });
+    const perf = await refreshProviderPerformance(env).catch((err) => { console.error('[cron] provider performance failed:', jobErrorSummary(err), err); return null; });
     await recordJobRun(env, 'dataProviders', {
       lastRunAt: new Date().toISOString(),
       ok: !Object.values(sync).some((v) => v.startsWith('error')),
@@ -331,7 +345,7 @@ async function runDataProviderSync(env: Env): Promise<void> {
       durationMs: Date.now() - started,
     });
   } catch (err) {
-    console.error('[cron] data provider sync failed:', err);
+    console.error('[cron] data provider sync failed:', jobErrorSummary(err), err);
     await recordJobRun(env, 'dataProviders', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
   }
 }
@@ -350,7 +364,7 @@ async function runDataOrderReconciliation(env: Env): Promise<void> {
       durationMs: Date.now() - started,
     });
   } catch (err) {
-    console.error('[cron] data order reconciliation failed:', err);
+    console.error('[cron] data order reconciliation failed:', jobErrorSummary(err), err);
     await recordJobRun(env, 'dataOrders', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
   }
 }

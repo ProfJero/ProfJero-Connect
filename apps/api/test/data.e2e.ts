@@ -155,7 +155,12 @@ await step('the customer sees the bundle price; only the gateway charge includes
   assert.match(a.body.order.id, /^pjd_[a-f0-9]{24}$/);
   assert.equal(a.body.order.amountGhs, 4.6);
   assert.equal(cloud.gatewayAmounts.get(a.body.order.id), 469, 'GH₵4.60 + 2% = GH₵4.69 at the gateway');
-  assert.ok(!/service|charge|469|4\.69/i.test(JSON.stringify(a.body.order)), 'the charge is never shown in our app');
+  // The charge is never shown in our app: no field about it, and no amount
+  // equal to the charged total. (Checking the raw text was flaky: the random
+  // order ID and timestamps sometimes contain "469".)
+  const shown = a.body.order as Record<string, unknown>;
+  assert.ok(!Object.keys(shown).some((k) => /service|charge|gateway/i.test(k)), 'no service-charge field');
+  assert.ok(!Object.values(shown).some((v) => v === 4.69 || v === 469 || v === '4.69' || v === '469'), 'no charged amount');
   assert.ok(a.body.accessCode, 'access code for the in-page payment window');
   assert.equal(a.body.order.recipientNumber, '233241234567');
   assert.equal(a.body.order.orderStatus, 'pending_payment');

@@ -864,10 +864,14 @@ await step('scheduled jobs record heartbeats that the System page reads', async 
   const scheduled = worker.scheduled as (c: unknown, e: Env, x: unknown) => Promise<void>;
   await scheduled({ cron: '*/15 * * * *', scheduledTime: Date.now(), noRetry() {} }, h.env, {});
   await scheduled({ cron: '0 4 * * *', scheduledTime: Date.now(), noRetry() {} }, h.env, {});
+  // The other quarter-hourly jobs run in their own every-minute firings, one per minute after the quarter hour.
+  for (const minute of [2, 4, 6, 8, 10]) {
+    await scheduled({ cron: '* * * * *', scheduledTime: Date.UTC(2026, 0, 1, 10, minute), noRetry() {} }, h.env, {});
+  }
   const sys = await call('GET', '/admin/system', { token: VIEWER });
   assert.equal(sys.status, 200);
   const jobs = sys.body.jobs;
-  for (const j of ['reconciliation', 'balanceRefresh', 'providerCleanup']) {
+  for (const j of ['reconciliation', 'dataOrders', 'dataProviders', 'senderIdRegistrations', 'deliveryPoll', 'balanceRefresh', 'providerCleanup']) {
     assert.ok(jobs[j]?.lastRunAt, `${j} heartbeat missing: ${JSON.stringify(jobs)}`);
     assert.equal(jobs[j].ok, true, j);
   }
