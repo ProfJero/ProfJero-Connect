@@ -241,6 +241,8 @@ export interface DataCatalog {
   networks: string[];
   checkoutEnabled: boolean;
   checkoutMessage: string | null;
+  /** Shown only between its hours (Ghana time). */
+  nightNotice?: { message: string; start: string; end: string } | null;
 }
 
 export type DataOrderStatus = 'pending_payment' | 'payment_confirmed' | 'processing' | 'on_hold' | 'delivered' | 'failed' | 'refunded';

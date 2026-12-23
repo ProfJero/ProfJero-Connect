@@ -261,6 +261,31 @@ export function PaymentsSection(props: SectionProps<PaymentSettings>) {
                 className={inputCls} />
             </Field>
           </div>
+          <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <Toggle
+              id="p-night"
+              label="Night-time delivery notice"
+              description="Shown at data checkout, on the home page's quick buy and on the order page, only between these hours (Ghana time). Providers mostly deliver in working hours."
+              checked={v.dataNightNoticeEnabled ?? true}
+              disabled={ro}
+              onChange={(b) => draft.set('dataNightNoticeEnabled', b)}
+            />
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-[8rem_8rem_1fr] gap-3 items-start">
+              <Field label="From" htmlFor="p-night-start" hint="24-hour, e.g. 22:00">
+                <input id="p-night-start" type="time" required disabled={ro || v.dataNightNoticeEnabled === false} value={v.dataNightNoticeStart ?? '22:00'}
+                  onChange={(e) => draft.set('dataNightNoticeStart', e.target.value)} className={inputCls} />
+              </Field>
+              <Field label="Until" htmlFor="p-night-end" hint="e.g. 06:00">
+                <input id="p-night-end" type="time" required disabled={ro || v.dataNightNoticeEnabled === false} value={v.dataNightNoticeEnd ?? '06:00'}
+                  onChange={(e) => draft.set('dataNightNoticeEnd', e.target.value)} className={inputCls} />
+              </Field>
+              <Field label="Notice wording" htmlFor="p-night-msg" hint="Up to 200 characters.">
+                <input id="p-night-msg" type="text" required maxLength={200} disabled={ro || v.dataNightNoticeEnabled === false}
+                  value={v.dataNightNoticeMessage ?? 'Orders placed late at night may be delivered in the morning.'}
+                  onChange={(e) => draft.set('dataNightNoticeMessage', e.target.value)} className={inputCls} />
+              </Field>
+            </div>
+          </div>
         </div>
         <SaveBar dirty={draft.dirty} saving={props.saving} onReset={draft.reset} message={message} disabled={ro} />
       </form>

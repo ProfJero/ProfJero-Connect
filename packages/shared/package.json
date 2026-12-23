@@ -45,6 +45,10 @@
     "./sms-tiers": {
       "types": "./src/lib/smsTiers.ts",
       "default": "./src/lib/smsTiers.ts"
+    },
+    "./night-notice": {
+      "types": "./src/lib/nightNotice.ts",
+      "default": "./src/lib/nightNotice.ts"
     }
   },
   "scripts": {

@@ -99,6 +99,11 @@ export const PaymentSettingsSchema = z.object({
   /** Stop new data bundle orders (customers see dataSalesPausedMessage). Paid orders still finish. */
   dataSalesPaused: z.boolean().default(false),
   dataSalesPausedMessage: z.string().trim().max(200).nullable().default(null),
+  /** Night-time notice at data checkout, the home quick-buy and the order page (Ghana time = UTC). */
+  dataNightNoticeEnabled: z.boolean().default(true),
+  dataNightNoticeStart: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM (24-hour)').default('22:00'),
+  dataNightNoticeEnd: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM (24-hour)').default('06:00'),
+  dataNightNoticeMessage: z.string().trim().min(1).max(200).default('Orders placed late at night may be delivered in the morning.'),
   /** Retries of a temporary failure per order (provider rejections are never retried). */
   dataMaxRetries: z.number().int().min(0).max(3).default(3),
   /** Most requests of any kind sent to the data provider per minute. */
@@ -193,6 +198,10 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
     dataHoldHours: 24,
     dataAutoRetryOnBalance: true,
     dataSalesPaused: false,
+    dataNightNoticeEnabled: true,
+    dataNightNoticeStart: '22:00',
+    dataNightNoticeEnd: '06:00',
+    dataNightNoticeMessage: 'Orders placed late at night may be delivered in the morning.',
     dataSalesPausedMessage: null,
     dataMaxRetries: 3,
     dataProviderMaxPerMinute: 20,

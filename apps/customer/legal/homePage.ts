@@ -134,6 +134,7 @@ html:not(.js) .panel-h{position:static;width:auto;height:auto;clip:auto;font-siz
 .qb-note{font-size:13px;text-align:center;margin:12px 0 0;color:var(--muted)}
 .qb-msg{display:none;border-radius:12px;padding:12px 14px;font-size:14px;margin:0 0 12px}
 .qb[data-state=paused] .qb-msg.qb-paused{display:block;background:var(--warn-bg);color:var(--warn)}
+.qb-msg.qb-night{display:block;background:var(--soft);color:var(--brand-ink)}.qb-msg.qb-night[hidden]{display:none}
 .qb[data-state=paused] button[type=submit]{opacity:.55;cursor:not-allowed}
 .qb[data-state=soon] .qb-fields{display:none}.qb[data-state=soon] .qb-msg.qb-soon{display:block;background:var(--soft);color:var(--brand-ink);padding:18px}
 .qb-soon strong{display:block;font-size:17px;margin-bottom:4px}.qb-soon a{font-weight:700;color:var(--brand)}
@@ -318,6 +319,7 @@ export function renderHomePage(opts: { apiUrl: string; siteUrl: string; publicAp
       <form class="qb" action="/data" method="get" aria-labelledby="qb-h" data-live="qb" data-state="open">
         <h2 id="qb-h">Buy data in seconds</h2>
         <p class="qb-msg qb-paused" role="status">Data purchases are temporarily paused. Prices are still shown; please try again shortly.</p>
+        <p class="qb-msg qb-night" role="status" data-testid="qb-night" hidden></p>
         <div class="qb-msg qb-soon" role="status"><strong>Data sales are back soon</strong>We are restocking bundles. Please check back shortly, or <a href="/data/track">track an existing order</a>.</div>
         <div class="qb-fields">
           <fieldset>

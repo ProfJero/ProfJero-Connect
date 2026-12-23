@@ -5,7 +5,7 @@ import { customerAppBaseUrl } from '../../lib/origins';
 import { durableLimit } from '../../lib/rateLimit';
 import { getCustomerCatalog } from '../../services/dataService';
 import { refreshDataOrder, startDataCheckout, toCustomerOrder } from '../../services/dataOrders';
-import { dataSalesStatus } from '../../services/dataProviderGuard';
+import { dataNightNotice, dataSalesStatus } from '../../services/dataProviderGuard';
 import { getOrder, listOrdersForProject } from '../../repositories/dataOrders';
 import { getSettings } from '../../services/settings';
 import { parseBody, parseLimit, requireIdempotencyKey, scopedId } from './helpers';
@@ -19,13 +19,14 @@ const router = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 /** GET /customer/data/bundles — what can be bought right now. */
 router.get('/data/bundles', async (c) => {
-  const [bundles, sales] = await Promise.all([getCustomerCatalog(c.env), dataSalesStatus(c.env)]);
+  const [bundles, sales, nightNotice] = await Promise.all([getCustomerCatalog(c.env), dataSalesStatus(c.env), dataNightNotice(c.env)]);
   const networks = [...new Set(bundles.map((b) => canonicalNetwork(b.network) ?? b.network))];
   return c.json({
     bundles: bundles.map((b) => ({ ...b, networkKey: canonicalNetwork(b.network) ?? b.network })),
     networks,
     checkoutEnabled: !sales.paused,
     checkoutMessage: sales.message,
+    nightNotice,
   });
 });
 

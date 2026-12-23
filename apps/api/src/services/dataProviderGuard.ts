@@ -219,6 +219,13 @@ export async function dataSalesStatus(env: Env): Promise<{ paused: boolean; mess
   return { paused: false, message: null };
 }
 
+/** The night-time delivery notice (window + wording); the browser shows it only inside the window. */
+export async function dataNightNotice(env: Env): Promise<{ message: string; start: string; end: string } | null> {
+  const { payments } = await getSettings(env);
+  if (!payments.dataNightNoticeEnabled) return null;
+  return { message: payments.dataNightNoticeMessage, start: payments.dataNightNoticeStart, end: payments.dataNightNoticeEnd };
+}
+
 // ─────────────────────────────────────────────────────────────────────
 // Rejected numbers
 // ─────────────────────────────────────────────────────────────────────
