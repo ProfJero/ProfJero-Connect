@@ -1570,6 +1570,57 @@ export async function markDataOrderRefundedManually(env: Env, orderId: string, n
   return (await getOrder(env, orderId))!;
 }
 
+/**
+ * "Resolved: replaced manually": the customer wasn't refunded; the operator
+ * gave them the data another way. The order counts as delivered (the
+ * payment is kept, so no money is refunded in reports), with the cost the
+ * operator paid for the replacement (default: the order's provider cost).
+ * Also corrects an order wrongly marked "refunded manually". Never for an
+ * order refunded through the gateway, or one a provider may still deliver.
+ */
+export async function markDataOrderReplacedManually(env: Env, orderId: string, note: string, costGhs: number | null, actor: string): Promise<DataOrder> {
+  const order = await getOrder(env, orderId);
+  if (!order) throw new DomainError('Order not found.', 404);
+  if (order.resolution === 'replaced_manually') return order;
+  if (order.paymentStatus !== 'paid') throw new DomainError('Only paid orders can be resolved this way.', 409);
+  if (order.orderStatus === 'delivered') throw new DomainError('This order was delivered by the provider.', 409);
+  if (order.orderStatus === 'refunded' && order.refundMethod !== 'manual') {
+    throw new DomainError('This order was refunded through the payment gateway, so the money went back to the customer.', 409);
+  }
+  const clean = note.trim();
+  if (clean.length < 3) throw new DomainError('Add a note saying how you replaced the data (e.g. "Sent 1GB from our own line, 22 Dec").', 400);
+  if (costGhs !== null && (!Number.isFinite(costGhs) || costGhs < 0 || costGhs > 10_000)) throw new DomainError('Enter the replacement cost in GH₵ (0 or more), or leave it empty.', 400);
+  if (order.orderStatus !== 'refunded') {
+    const settled = order.orderStatus === 'failed' || order.rejectedAt || order.refundClaimedAt
+      || (order.orderStatus === 'on_hold' && !lastAttemptMayDeliver(order))
+      || (order.orderStatus === 'payment_confirmed' && !order.providerSubmittedAt);
+    if (!settled) throw new DomainError('The provider may still deliver this order. Check it before resolving it manually.', 409);
+    // Lock it: no provider attempt and no refund after this.
+    if (!order.refundClaimedAt && !(await claimRefund(env, orderId, `Replaced manually by ${actor}: ${clean}`))) {
+      throw new DomainError('This order changed just now. Reload and try again.', 409);
+    }
+  }
+  const now = new Date().toISOString();
+  const wasRefunded = order.orderStatus === 'refunded';
+  await updateOrder(env, orderId, {
+    orderStatus: 'delivered',
+    completedAt: now,
+    resolution: 'replaced_manually',
+    resolutionNote: clean.slice(0, 300),
+    resolvedBy: actor,
+    resolvedAt: now,
+    ...(costGhs !== null ? { actualCostGhs: Math.round(costGhs * 100) / 100 } : {}),
+    // Not refunded after all: clear the refund record and any refund failure.
+    refundedAt: null,
+    refundMethod: null,
+    refundError: null,
+    needsReview: false,
+  });
+  await logOrderEvent(env, orderId, 'replaced_manually', `${wasRefunded ? 'Corrected from "refunded manually". ' : ''}${clean.slice(0, 280)}`, actor);
+  resetAlertsCache();
+  return (await getOrder(env, orderId))!;
+}
+
 export const DATA_ORDER_STATUSES: DataOrderStatus[] = ['pending_payment', 'payment_confirmed', 'processing', 'on_hold', 'delivered', 'failed', 'refunded'];
 
 // ─────────────────────────────────────────────────────────────────────

@@ -273,6 +273,7 @@ webhooksRouter.post('/elitedata', async (c) => {
  * fine — this is a misconfiguration the operator needs to fix.
  */
 webhooksRouter.post('/paystack', async (c) => {
+  const started = Date.now();
   if (!c.env.PAYSTACK_SECRET_KEY) {
     console.error('[paystack webhook] PAYSTACK_SECRET_KEY not configured');
     return c.json({ ok: false, reason: 'not_configured' }, 503);
@@ -328,14 +329,18 @@ webhooksRouter.post('/paystack', async (c) => {
     return c.json(res.body, res.ok ? 200 : 500);
   }
   const id = eventId;
+  const repliedMs = Date.now() - started;
+  let outcome = 'ok';
   c.executionCtx.waitUntil(
     processPaystackEvent(c.env, event, data, reference, payload)
-      .then((res) => finishPaystackEvent(c.env, id, res))
-      .catch((err) => console.error('[paystack webhook] background processing failed:', err))
+      .then((res) => { if (!res.ok) outcome = String(res.body.reason ?? 'failed'); return finishPaystackEvent(c.env, id, res); })
+      .catch((err) => { outcome = 'error'; console.error('[paystack webhook] background processing failed:', err); })
       .finally(async () => {
         // The reply has gone, so the request-limit check after it can't see this work: check here.
         const b = currentBudget();
         if (b?.hitLimit) await recordSubrequestLimitHit(c.env, b).catch(() => {});
+        // One line per webhook (no extra requests): reply time, total time, and requests used by the whole run.
+        console.log(`[paystack webhook] done reference=${reference} replied_ms=${repliedMs} total_ms=${Date.now() - started} requests=${b?.count ?? '?'}/${b?.limit ?? '?'} outcome=${outcome}`);
       }),
   );
   return c.json({ ok: true, reference, queued: true });

@@ -50,6 +50,10 @@ interface AdminDataOrder {
   manualDeliveryDisputed?: { at: string; providerStatus: string } | null;
   deliveryDisputeOpen?: boolean;
   refundMethod?: 'gateway' | 'manual' | null;
+  resolution?: 'replaced_manually' | null;
+  resolutionNote?: string | null;
+  resolvedBy?: string | null;
+  resolvedAt?: string | null;
   refundNote?: string | null;
   refundedBy?: string | null;
   providerSubmittedAt?: string | null;
@@ -211,6 +215,27 @@ export function DataOrdersPage() {
     }
   };
 
+  const markReplaced = async (o: AdminDataOrder) => {
+    const note = window.prompt(
+      `Resolve ${o.bundleLabel} to ${phone(o.recipientNumber)} as "replaced manually"?\n\nUse this when you gave the customer the data another way instead of refunding. No money is counted as refunded, and the order shows as delivered. Nothing is sent to the provider or the payment gateway.\n\nSay how and when you replaced it (kept in the order history and the audit log):`,
+      '',
+    );
+    if (note === null) return;
+    const cost = window.prompt('What did the replacement cost you, in GH₵? Leave empty to use the order\'s provider cost.', '');
+    if (cost === null) return;
+    setBusy(`${o.id}:mark-replaced`);
+    setNote(null);
+    try {
+      await apiFetch(`/admin/providers/data/orders/${o.id}/mark-replaced`, { method: 'POST', body: JSON.stringify({ note, costGhs: cost.trim() === '' ? null : Number(cost.trim().replace(/^GH₵\s*/i, '')) }) });
+      setNote({ tone: 'ok', text: `${o.bundleLabel} to ${phone(o.recipientNumber)}: resolved, replaced manually.` });
+      reload();
+    } catch (err) {
+      setNote({ tone: 'error', text: err instanceof Error ? err.message : 'Action failed.' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const all = useMemo(() => data?.orders ?? [], [data]);
   const orders = useMemo(() => {
     const term = q.trim().toLowerCase().replace(/\s+/g, '');
@@ -359,7 +384,7 @@ export function DataOrdersPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {orders.map((o) => {
-                  const st = STATUS[o.orderStatus];
+                  const st = o.resolution === 'replaced_manually' ? { ...STATUS.delivered, label: 'Replaced manually' } : STATUS[o.orderStatus];
                   const paid = o.paymentStatus === 'paid';
                   const isBusy = (a: Action) => busy === `${o.id}:${a}`;
                   const p = profitOf(o);
@@ -448,6 +473,14 @@ export function DataOrdersPage() {
                                 {busy === `${o.id}:mark-refunded` ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3" />} Mark refunded
                               </button>
                             )}
+                            {can.refund && paid && !o.resolution && (
+                              (!closed && (o.orderStatus === 'failed' || o.orderStatus === 'on_hold' || Boolean(o.refundError)))
+                              || (o.orderStatus === 'refunded' && o.refundMethod === 'manual')
+                            ) && (
+                              <button type="button" disabled={busy !== null} onClick={() => markReplaced(o)} className={cn(btn, 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50')}>
+                                {busy === `${o.id}:mark-replaced` ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3" />} {o.orderStatus === 'refunded' ? 'Change to replaced manually' : 'Resolved: replaced manually'}
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -470,6 +503,9 @@ export function DataOrdersPage() {
                               {o.holdUntil && o.orderStatus === 'on_hold' && <Detail label="Auto-refund at" value={formatDateTime(o.holdUntil)} />}
                               {o.attempts && o.attempts > 1 && <Detail label="Delivery attempts" value={String(o.attempts)} />}
                               {o.refundedAt && <Detail label="Refunded" value={`${formatDateTime(o.refundedAt)}${o.refundMethod === 'manual' ? ' (outside the platform)' : ''}`} />}
+                              {o.resolution === 'replaced_manually' && (
+                                <Detail label="Resolved" value={`Replaced manually, not refunded${o.resolvedAt ? ` (${formatDateTime(o.resolvedAt)})` : ''}${o.resolutionNote ? `: ${o.resolutionNote}` : ''}${o.resolvedBy ? ` — ${o.resolvedBy.replace(/^admin:/, '')}` : ''}`} />
+                              )}
                               {o.refundNote && <Detail label="Refund note" value={`${o.refundNote}${o.refundedBy ? ` — ${o.refundedBy.replace(/^admin:/, '')}` : ''}`} />}
                               {o.manualDelivery && (
                                 <div className="col-span-2 md:col-span-4">

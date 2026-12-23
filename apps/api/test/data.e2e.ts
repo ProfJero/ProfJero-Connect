@@ -443,6 +443,75 @@ await step('an admin can record a refund made outside the platform, with a note 
   cloud.dataProvider.mode = 'processing';
 });
 
+await step('"Resolved: replaced manually": no money counted as refunded, shown as delivered; also corrects an order wrongly marked refunded; never for a gateway refund', async () => {
+  const { resetProfitReportCache } = await import('../src/services/profitReport');
+  const failedRefund = async (number: string) => {
+    resetGuard();
+    clearCheckoutLimits();
+    cloud.dataProvider.mode = 'reject';
+    const { order } = await buy(yaw, 'mtn_1gb', number);
+    await paidWebhook(order.id);
+    cloud.refundMode = 'error';
+    await call('POST', `/admin/providers/data/orders/${order.id}/refund`, { token: root, body: {} });
+    cloud.refundMode = 'ok';
+    assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'failed');
+    return order;
+  };
+  resetProfitReportCache();
+  const before = (await call('GET', '/admin/reports/profit?days=30', { token: root })).body.data;
+  const refundsBefore = cloud.refunds.length;
+
+  // 1. Straight from "Refunds needing action".
+  const a = await failedRefund('0241230011');
+  assert.equal((await call('POST', `/admin/providers/data/orders/${a.id}/mark-replaced`, { token: root, body: {} })).status, 400);
+  assert.equal((await call('POST', `/admin/providers/data/orders/${a.id}/mark-replaced`, { token: viewer, body: { note: 'sent from our line' } })).status, 403);
+  const r = await call('POST', `/admin/providers/data/orders/${a.id}/mark-replaced`, { token: root, body: { note: 'Sent 1GB from our own line, 22 Dec', costGhs: 4.2 } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.order.orderStatus, 'delivered');
+  assert.equal(r.body.order.resolution, 'replaced_manually');
+  assert.equal(r.body.order.refundError, null);
+  assert.equal(r.body.order.costGhs, 4.2);
+  const owed = await call('GET', '/admin/providers/data/orders?refunds=1', { token: root });
+  assert.ok(!owed.body.orders.some((o: { id: string }) => o.id === a.id), 'off the action list');
+  assert.ok(cloud.list('auditLogs').some((d) => d.data.action === 'Resolved data order: replaced manually (no refund)' && d.data.targetId === a.id), 'audited');
+  assert.ok(cloud.list('dataOrderEvents').some((e) => e.data.orderId === a.id && e.data.event === 'replaced_manually'));
+  assert.equal((await call('GET', `/customer/data/orders/${a.id}`, { token: yaw })).body.order.orderStatus, 'delivered');
+
+  // 2. Correct an order already marked "refunded manually" (as for the two real orders).
+  const b = await failedRefund('0241230012');
+  await call('POST', `/admin/providers/data/orders/${b.id}/mark-refunded`, { token: root, body: { note: 'Refunded' } });
+  assert.equal(cloud.get(`dataOrders/${b.id}`)!.orderStatus, 'refunded');
+  const fix = await call('POST', `/admin/providers/data/orders/${b.id}/mark-replaced`, { token: root, body: { note: 'Actually replaced the data, not refunded' } });
+  assert.equal(fix.status, 200, JSON.stringify(fix.body));
+  assert.equal(fix.body.order.orderStatus, 'delivered');
+  assert.equal(fix.body.order.refundedAt, null);
+  assert.equal(fix.body.order.refundMethod, null);
+  assert.match(String(cloud.list('dataOrderEvents').find((e) => e.data.orderId === b.id && e.data.event === 'replaced_manually')!.data.detail), /Corrected from/);
+  // Repeating changes nothing.
+  assert.equal((await call('POST', `/admin/providers/data/orders/${b.id}/mark-replaced`, { token: root, body: { note: 'again' } })).status, 200);
+  assert.equal(cloud.refunds.length, refundsBefore, 'nothing sent to the gateway');
+
+  // Reports: both count as delivered, none as refunded.
+  resetProfitReportCache();
+  const after = (await call('GET', '/admin/reports/profit?days=30', { token: root })).body.data;
+  assert.equal(after.delivered - before.delivered, 2);
+  assert.equal(after.refunded - before.refunded, 0);
+
+  // 3. Never for an order refunded through the gateway, or one a provider may still deliver.
+  const c = await failedRefund('0241230013');
+  await call('POST', `/admin/providers/data/orders/${c.id}/refund`, { token: root, body: {} });
+  assert.equal(cloud.get(`dataOrders/${c.id}`)!.refundMethod ?? 'gateway', 'gateway');
+  const gw = await call('POST', `/admin/providers/data/orders/${c.id}/mark-replaced`, { token: root, body: { note: 'replaced' } });
+  assert.equal(gw.status, 409);
+  assert.match(gw.body.error.message, /payment gateway/);
+  clearCheckoutLimits();
+  cloud.dataProvider.mode = 'live';
+  const { order: live } = await buy(yaw, 'mtn_1gb', '0241230014');
+  await paidWebhook(live.id);
+  assert.equal((await call('POST', `/admin/providers/data/orders/${live.id}/mark-replaced`, { token: root, body: { note: 'replaced' } })).status, 409);
+  cloud.dataProvider.mode = 'processing';
+});
+
 // =====================================================================
 section('Live provider replies and automatic status');
 // =====================================================================
@@ -786,7 +855,7 @@ await step('the data bundle report counts every delivered order with its real pr
   let expected = 0;
   for (const o of delivered) {
     const price = Number(o.amountPesewas) / 100;
-    expected += dataProfit({ priceGhs: price, providerCostGhs: Number(o.providerCostGhs), chargedPesewas: Number(o.chargePesewas ?? o.amountPesewas), fees }).profitGhs;
+    expected += dataProfit({ priceGhs: price, providerCostGhs: Number(o.actualCostGhs ?? o.routedCostGhs ?? o.providerCostGhs), chargedPesewas: Number(o.chargePesewas ?? o.amountPesewas), fees }).profitGhs;
   }
   const lost = all.filter((o) => o.paymentStatus === 'paid' && (o.orderStatus === 'refunded' || o.orderStatus === 'failed'))
     .reduce((s, o) => s + (Number(o.chargePesewas ?? o.amountPesewas) / 100) * fees.gatewayFeePercent / 100, 0);
@@ -1290,6 +1359,9 @@ await step('the webhook replies 200 before doing the work, then delivers in the 
   cloud.dataProvider.mode = 'delivered';
   const { order } = await buy(kojo, 'mtn_1gb', '0241117711');
   const before = purchasesTo('0241117711');
+  const logged: string[] = [];
+  const realLog = console.log;
+  console.log = (...args: unknown[]) => { logged.push(args.map(String).join(' ')); realLog(...args); };
   const r = await call('POST', '/webhooks/paystack', { ...signedPaid(order.id), noWait: true });
   assert.equal(r.status, 200);
   assert.deepEqual(r.body, { ok: true, reference: order.id, queued: true });
@@ -1297,8 +1369,16 @@ await step('the webhook replies 200 before doing the work, then delivers in the 
   const ev = cloud.get(`paystackEvents/charge.success__${order.id}`)!;
   assert.ok(ev.raw && ev.receivedAt);
   await drainBackground();
+  console.log = realLog;
   assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'delivered');
   assert.equal(purchasesTo('0241117711') - before, 1);
+  // One summary line: reply time, total time, requests used by the whole run.
+  const line = logged.find((l) => l.startsWith(`[paystack webhook] done reference=${order.id}`));
+  assert.ok(line, 'summary line logged');
+  const m = /replied_ms=(\d+) total_ms=(\d+) requests=(\d+)\/50 outcome=ok$/.exec(line!);
+  assert.ok(m, line);
+  assert.ok(Number(m![1]) <= Number(m![2]));
+  assert.ok(Number(m![3]) > 0 && Number(m![3]) <= 35, line);
   const done = cloud.get(`paystackEvents/charge.success__${order.id}`)!;
   assert.equal(done.pending, false);
   assert.equal(done.raw, null);

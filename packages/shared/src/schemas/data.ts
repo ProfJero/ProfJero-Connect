@@ -108,6 +108,11 @@ export const DataOrderSchema = z.object({
   /** 'manual': the operator refunded outside the platform and recorded it. */
   refundMethod: z.enum(['gateway', 'manual']).nullable().optional(),
   refundNote: z.string().nullable().optional(),
+  /** 'replaced_manually': not refunded; the operator gave the customer the data another way. */
+  resolution: z.enum(['replaced_manually']).nullable().optional(),
+  resolutionNote: z.string().nullable().optional(),
+  resolvedBy: z.string().nullable().optional(),
+  resolvedAt: z.string().nullable().optional(),
   refundedBy: z.string().nullable().optional(),
   /** When admins were last emailed that this order's refund failed. */
   refundAlertedAt: z.string().nullable().optional(),
