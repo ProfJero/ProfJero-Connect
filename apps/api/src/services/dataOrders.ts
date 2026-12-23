@@ -299,17 +299,23 @@ export async function confirmDataPayment(
       });
       return (await getOrder(env, orderId))!;
     }
-    await runTransaction(env, async (txn) => {
+    // Paid and claimed for sending in one transaction: whoever wins sends it, once.
+    const claimed = await runTransaction(env, async (txn) => {
       const doc = await txn.get('dataOrders', orderId);
-      if (!doc || doc.data.orderStatus !== 'pending_payment') return;
+      if (!doc || doc.data.orderStatus !== 'pending_payment' || doc.data.providerSubmittedAt) return false;
       const now = new Date().toISOString();
       txn.write({
         path: `dataOrders/${orderId}`,
-        fields: { paymentStatus: 'paid', orderStatus: 'payment_confirmed', paymentConfirmedAt: now, updatedAt: now },
-        updateFieldPaths: ['paymentStatus', 'orderStatus', 'paymentConfirmedAt', 'updatedAt'],
+        fields: { paymentStatus: 'paid', paymentConfirmedAt: now, orderStatus: 'processing', providerSubmittedAt: now, needsReview: false, updatedAt: now },
+        updateFieldPaths: ['paymentStatus', 'paymentConfirmedAt', 'orderStatus', 'providerSubmittedAt', 'needsReview', 'updatedAt'],
         precondition: doc.updateTime ? { updateTime: doc.updateTime } : { exists: true },
       });
+      return true;
     });
+    if (claimed) {
+      const now = new Date().toISOString();
+      return afterClaim(env, orderId, 'checkout', { ...order, paymentStatus: 'paid', paymentConfirmedAt: now, orderStatus: 'processing', providerSubmittedAt: now, needsReview: false });
+    }
   }
   return submitToProvider(env, orderId);
 }
@@ -364,11 +370,16 @@ async function submitToProvider(env: Env, orderId: string, opts: { force?: boole
     });
     return true;
   });
-  const order = (await getOrder(env, orderId))!;
-  if (!claimed) return order;
+  if (!claimed) return (await getOrder(env, orderId))!;
+  return afterClaim(env, orderId, opts.trigger ?? 'checkout');
+}
+
+/** A claimed order: blocked number → refund without sending; otherwise to the providers. */
+async function afterClaim(env: Env, orderId: string, trigger: string, claimedCopy?: DataOrder): Promise<DataOrder> {
+  const order = claimedCopy ?? (await getOrder(env, orderId))!;
   const rejected = await recentRejection(env, order.recipientNumber);
   if (rejected) return refundWithoutSending(env, order, rejected);
-  return sendToNextProvider(env, orderId, opts.trigger ?? 'checkout');
+  return sendToNextProvider(env, orderId, trigger, new Set(), {}, order);
 }
 
 /** Why the last provider in this pass didn't take the order. */
@@ -390,11 +401,13 @@ async function sendToNextProvider(
   trigger: string,
   skip: Set<DataProviderId> = new Set(),
   opts: { slotTaken?: DataProviderId; failMessage?: string } = {},
+  fresh?: DataOrder,
 ): Promise<DataOrder> {
   let last: Refusal | null = null;
   let sentInPass = false;
   for (let pass = 0; pass < 4; pass++) {
-    const order = (await getOrder(env, orderId))!;
+    // The caller's just-read copy saves one read on the first pass.
+    const order = pass === 0 && fresh ? fresh : (await getOrder(env, orderId))!;
     if (order.orderStatus !== 'processing' || order.refundClaimedAt) return order;
     const { eligible, decision } = await chooseProviders(env, order, skip);
     const cand = eligible[0];
@@ -648,9 +661,9 @@ async function purchaseAttempt(
           refusal: { kind: 'not_accepted', reason: 'invalid_request', httpStatus: res.httpStatus, message: numberProblemMessage('not_approved', res.message) },
         };
       }
-      return { order: await rejectOrder(env, orderId, numberProblemMessage(res.reason, res.message), true) };
+      return { order: await rejectOrder(env, orderId, numberProblemMessage(res.reason, res.message), true, { attemptSettled: true }) };
     case 'rejected':
-      return { order: await rejectOrder(env, orderId, res.message, res.blameNumber) };
+      return { order: await rejectOrder(env, orderId, res.message, res.blameNumber, { attemptSettled: true }) };
     case 'needs_attention':
       await updateOrder(env, orderId, { needsReview: true, providerError: `${DATA_PROVIDER_NAMES[provider]} refused it and it needs a person: ${res.message}`.slice(0, 500) });
       await logOrderEvent(env, orderId, 'needs_attention', `${DATA_PROVIDER_NAMES[provider]}: ${res.message}`);
@@ -684,11 +697,12 @@ export function customerRejectionReason(providerMessage: string): string {
  * The provider rejected the order: final. Blocks the number for 24 h,
  * refunds in full straight away and shows the reason. Never retried.
  */
-async function rejectOrder(env: Env, orderId: string, providerMessage: string, blameNumber: boolean): Promise<DataOrder> {
+async function rejectOrder(env: Env, orderId: string, providerMessage: string, blameNumber: boolean, opts: { attemptSettled?: boolean } = {}): Promise<DataOrder> {
   const order = (await getOrder(env, orderId))!;
   const reason = customerRejectionReason(providerMessage);
   if (blameNumber) await markRejectedNumber(env, order.recipientNumber, orderId, providerMessage);
-  if (order.activeAttemptId) {
+  // attemptSettled: the caller has just recorded this attempt as rejected.
+  if (order.activeAttemptId && !opts.attemptSettled) {
     const a = await getAttempt(env, order.activeAttemptId);
     if (a && !['failed', 'delivered'].includes(a.status)) await updateAttempt(env, a.id, { status: 'rejected', failedAt: new Date().toISOString(), message: providerMessage.slice(0, 300) });
   }
@@ -856,7 +870,7 @@ export async function refundOrder(env: Env, orderId: string): Promise<DataOrder>
     link: `/services/data/orders/${orderId}`,
     email: true,
   });
-  return (await getOrder(env, orderId))!;
+  return { ...order, orderStatus: 'refunded', refundedAt: now, refundError: null, needsReview: false } as DataOrder;
 }
 
 function displayNumber(normalized: string): string {

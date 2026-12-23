@@ -46,6 +46,7 @@ interface ProviderRow {
   packages: number;
   packagesSyncedAt: string | null;
   last24h: { orders: number; delivered: number; failed: number; successRate: number | null; typicalMinutes: number | null; p90Minutes: number | null };
+  keyInfo?: { length?: number; last4?: string; spaces?: boolean; lineBreak?: boolean; bearerPrefix?: boolean; baseHost: string } | null;
   record?: { windowDays: number | null; computedAt: string | null; delivered: number; failed: number; successRate: number | null; typicalMinutes: number | null };
   status: 'no_key' | 'circuit_open' | 'off' | 'active';
 }
@@ -245,6 +246,20 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
                   <dd className="font-bold text-slate-900">{p.packagesSyncedAt ? p.packages : p.id === 'elitedata' ? 'Catalogue prices' : p.packages}</dd>
                   <dd className="text-[11px] text-slate-600">{p.packagesSyncedAt ? `synced ${timeAgo(p.packagesSyncedAt)}` : p.id === 'elitedata' ? 'Sync prices for live costs' : 'never synced'}</dd>
                 </div>
+                {p.keyInfo && (
+                  <div className="col-span-2">
+                    <dt className="text-slate-600 font-semibold">Stored API key</dt>
+                    <dd className="text-slate-900 font-mono text-[11.5px]">
+                      {p.keyInfo.length ? `••••${p.keyInfo.last4 ?? ''} · ${p.keyInfo.length} characters` : 'Not set'}
+                    </dd>
+                    <dd className="text-[11px] text-slate-600">Sent as "Authorization: Bearer …" to {p.keyInfo.baseHost}</dd>
+                    {(p.keyInfo.spaces || p.keyInfo.lineBreak || p.keyInfo.bearerPrefix) && (
+                      <dd className="text-[11px] font-semibold text-rose-800">
+                        Check the pasted key: {[p.keyInfo.bearerPrefix && 'it starts with "Bearer"', p.keyInfo.spaces && 'it has spaces', p.keyInfo.lineBreak && 'it has a line break'].filter(Boolean).join(', ')}. Paste only the token.
+                      </dd>
+                    )}
+                  </div>
+                )}
                 <div className="col-span-2">
                   <dt className="text-slate-600 font-semibold">Delivery record{p.record?.windowDays ? ` (last ${p.record.windowDays} days)` : ''}</dt>
                   <dd className="text-slate-900">

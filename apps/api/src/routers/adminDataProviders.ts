@@ -50,6 +50,21 @@ function actorOf(c: { get(k: 'admin'): { email?: string | null; uid: string } })
   return `admin:${a.email ?? a.uid}`;
 }
 
+/**
+ * What the stored API key looks like, without revealing it: length, last 4
+ * characters, and signs of a bad paste (spaces, line breaks, a "Bearer" prefix).
+ */
+export function keyFingerprint(raw: string | undefined | null): { length: number; last4: string; spaces: boolean; lineBreak: boolean; bearerPrefix: boolean } | null {
+  if (!raw) return null;
+  return {
+    length: raw.length,
+    last4: raw.trim().length >= 12 ? raw.trim().slice(-4) : '',
+    spaces: /^\s|\s$| /.test(raw.replace(/[\r\n]/g, '')),
+    lineBreak: /[\r\n]/.test(raw),
+    bearerPrefix: /^\s*bearer\b/i.test(raw),
+  };
+}
+
 async function overview(env: Env) {
   const { dataRouting } = await getSettings(env);
   const dayAgo = new Date(Date.now() - 86400_000).toISOString();
@@ -101,6 +116,7 @@ async function overview(env: Env) {
         const typical = meds.length ? Math.round((meds.reduce((n, r) => n + r.medianMinutes! * r.delivered, 0) / meds.reduce((n, r) => n + r.delivered, 0)) * 10) / 10 : null;
         return { windowDays: perf.windowDays, computedAt: perf.computedAt, delivered, failed, successRate: delivered + failed ? Math.round((delivered / (delivered + failed)) * 1000) / 10 : null, typicalMinutes: typical };
       })(),
+      keyInfo: id === 'elitedata' ? { ...keyFingerprint(env.ELITEDATA_API_KEY), baseHost: (() => { try { return new URL(env.ELITEDATA_BASE_URL ?? 'https://elitedatagh.com').host; } catch { return 'invalid address'; } })() } : null,
       status: !a.configured(env) ? 'no_key' : guard.open ? 'circuit_open' : !cfg.enabled ? 'off' : 'active',
     };
   }));

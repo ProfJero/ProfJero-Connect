@@ -26,6 +26,8 @@ export interface Budget {
   hitLimit: boolean;
   /** Bookkeeping may use the reserve. */
   reserve: boolean;
+  /** Admin alert emails/SMS are queued for the minute job instead of sent (payment webhooks). */
+  deferNotices?: boolean;
   /** Tests only: what each request was for. */
   urls?: string[];
 }
@@ -96,6 +98,24 @@ export function currentBudget(): Budget | undefined {
 export function subrequestsLeft(): number {
   const b = als.getStore();
   return b ? Math.max(0, b.limit - RESERVE - b.count) : Number.POSITIVE_INFINITY;
+}
+
+/** In a payment webhook: admin alerts are queued (one write) instead of sent here. */
+export function deferringNotices(): boolean {
+  return als.getStore()?.deferNotices === true;
+}
+
+/** Queue admin alerts raised inside fn for the minute job, to keep this run's requests low. */
+export async function withDeferredNotices<T>(fn: () => Promise<T>): Promise<T> {
+  const b = als.getStore();
+  if (!b) return fn();
+  const before = b.deferNotices;
+  b.deferNotices = true;
+  try {
+    return await fn();
+  } finally {
+    b.deferNotices = before;
+  }
 }
 
 /** Bookkeeping that may dip into the reserve (job status, the limit alert). */
