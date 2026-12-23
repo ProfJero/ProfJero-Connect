@@ -124,7 +124,7 @@ export function CheckersPage() {
   const ov = overview.data;
 
   return (
-    <div className="space-y-6">
+    <main className="p-4 sm:p-6 lg:p-7 space-y-6 flex-1">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">
           <span className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center"><GraduationCap className="w-5 h-5" /></span>
@@ -183,7 +183,7 @@ export function CheckersPage() {
                 <th scope="col" className="px-4 py-2.5 text-right">Paid</th>
                 <th scope="col" className="px-4 py-2.5 text-right">Cost</th>
                 <th scope="col" className="px-4 py-2.5 text-right">Profit</th>
-                <th scope="col" className="px-4 py-2.5">Actions</th>
+                <th scope="col" className="pl-4 pr-8 py-2.5">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -216,7 +216,7 @@ export function CheckersPage() {
                     <td className="px-4 py-3 text-right tabular-nums text-slate-900">{ghs(o.customerPaidGhs)}</td>
                     <td className="px-4 py-3 text-right tabular-nums text-slate-800">{bought ? ghs(o.costGhs) : '—'}</td>
                     <td className={cn('px-4 py-3 text-right tabular-nums font-semibold', o.profitGhs !== null && o.profitGhs < 0 ? 'text-rose-700' : 'text-slate-900')}>{ghs(o.profitGhs)}</td>
-                    <td className="px-4 py-3">
+                    <td className="pl-4 pr-8 py-3">
                       <div className="flex flex-wrap gap-1.5">
                         {can.operate && ['on_hold', 'needs_attention', 'processing'].includes(o.orderStatus) && !o.refundError && (
                           <Btn onClick={() => orderAction(o, 'retry')} busy={k('retry')} icon={Send}>Retry</Btn>
@@ -244,7 +244,7 @@ export function CheckersPage() {
           </table>
         </TableScroll>
       </Card>
-    </div>
+    </main>
   );
 }
 
@@ -392,7 +392,7 @@ function ProductsCard({ ov, canEdit, onSaved, onError }: { ov: Overview; canEdit
       <TableScroll>
         <table className="w-full text-sm">
           <thead className="text-left text-xs font-semibold text-slate-700 bg-slate-50">
-            <tr><th scope="col" className="px-3 py-2">Exam</th><th scope="col" className="px-3 py-2">On sale</th><th scope="col" className="px-3 py-2">Your price</th><th scope="col" className="px-3 py-2 text-right">iDataGH cost</th><th scope="col" className="px-3 py-2">Stock</th><th scope="col" className="px-3 py-2 text-right">Profit / sale</th></tr>
+            <tr><th scope="col" className="px-3 py-2">Exam</th><th scope="col" className="px-3 py-2">On sale</th><th scope="col" className="px-3 py-2">Your price</th><th scope="col" className="px-3 py-2 text-right">iDataGH cost</th><th scope="col" className="px-3 py-2">Stock</th><th scope="col" className="pl-3 pr-8 py-2 text-right">Profit / sale</th></tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {ov.products.map((p) => {
@@ -413,7 +413,7 @@ function ProductsCard({ ov, canEdit, onSaved, onError }: { ov: Overview; canEdit
                   </td>
                   <td className="px-3 py-2.5 text-right tabular-nums text-slate-800">{ghs(p.costGhs)}</td>
                   <td className="px-3 py-2.5 text-xs">{p.inStock === null ? <span className="text-slate-600">Unknown</span> : p.inStock ? <span className="text-emerald-700 font-semibold">In stock</span> : <span className="text-rose-700 font-semibold">Out of stock</span>}</td>
-                  <td className={cn('px-3 py-2.5 text-right tabular-nums font-semibold', p.belowCost ? 'text-rose-700' : 'text-slate-900')}>
+                  <td className={cn('pl-3 pr-8 py-2.5 text-right tabular-nums font-semibold', p.belowCost ? 'text-rose-700' : 'text-slate-900')}>
                     {ghs(p.profitGhs)}{p.belowCost && <span className="block text-[11px]">Below cost</span>}
                   </td>
                 </tr>

@@ -204,6 +204,9 @@ function localPhone(input: string): string {
 }
 
 /** "0241234567" → "024 123 4567". */
-export function displayPhone(local: string): string {
-  return /^0\d{9}$/.test(local) ? `${local.slice(0, 3)} ${local.slice(3, 6)} ${local.slice(6)}` : local;
+/** 0241234567 or 233241234567 → "024 123 4567". */
+export function displayPhone(phone: string): string {
+  const digits = (phone ?? '').replace(/\D/g, '');
+  const local = /^233\d{9}$/.test(digits) ? `0${digits.slice(3)}` : digits;
+  return /^0\d{9}$/.test(local) ? `${local.slice(0, 3)} ${local.slice(3, 6)} ${local.slice(6)}` : phone;
 }
