@@ -163,7 +163,7 @@ await step('a payment of the wrong amount buys nothing and needs review', async 
   assert.equal(cloud.idatagh.purchases.filter((p) => String(p.client_reference).startsWith(b.order.id)).length, 0);
 });
 
-await step('after Paystack confirms: bought once, PIN encrypted, texted from PROFJERO (the default), emailed', async () => {
+await step('after Paystack confirms: bought once, PIN encrypted, texted from PJ-Connect (the default), emailed', async () => {
   const smsBefore = cloud.provider.messages.length;
   const w = await paidWebhook(guestOrder);
   assert.equal(w.status, 200, JSON.stringify(w.body));
@@ -179,7 +179,7 @@ await step('after Paystack confirms: bought once, PIN encrypted, texted from PRO
   assert.ok(pinDoc.sealed && !JSON.stringify(pinDoc).includes(pin), 'stored encrypted only');
   const sms = cloud.provider.messages.slice(smsBefore);
   assert.equal(sms.length, 1);
-  assert.equal(sms[0].sender, 'PROFJERO');
+  assert.equal(sms[0].sender, 'PJ-Connect');
   assert.deepEqual(sms[0].to, ['233241234567']);
   assert.ok(sms[0].message.includes(pin) && sms[0].message.includes('eresults.waecgh.org'));
   assert.ok(!/\bPIN\b/.test(sms[0].message), 'avoids the word "PIN" (SMS filters)');
