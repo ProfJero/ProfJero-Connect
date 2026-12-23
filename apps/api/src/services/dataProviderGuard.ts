@@ -82,14 +82,18 @@ export class ProviderBlockedError extends Error {
  * Take one request slot. Refuses while the circuit is open or when this
  * minute's budget is spent. Every provider request goes through here.
  */
-export async function acquireProviderSlot(env: Env, provider: DataProviderId = 'elitedata'): Promise<{ ok: true } | { ok: false; reason: 'paused' | 'rate' }> {
-  const { payments, dataRouting } = await getSettings(env);
-  const limit = provider === 'elitedata' ? payments.dataProviderMaxPerMinute : dataRouting.providers[provider].maxPerMinute;
+export async function acquireProviderSlot(
+  env: Env,
+  provider: DataProviderId = 'elitedata',
+  opts: { readOnlyWhilePaused?: boolean } = {},
+): Promise<{ ok: true } | { ok: false; reason: 'paused' | 'rate' }> {
+  const limit = await providerMaxPerMinute(env, provider);
   const minute = minuteKey();
   const id = guardDocId(provider);
   return runTransaction(env, async (txn) => {
     const doc = await txn.get(STATE_COLLECTION, id);
-    if (doc?.data.open === true) return { ok: false as const, reason: 'paused' as const };
+    // A paused provider gets no requests, except an admin's read-only key check (balance), still rate-limited and logged.
+    if (doc?.data.open === true && !opts.readOnlyWhilePaused) return { ok: false as const, reason: 'paused' as const };
     const used = doc?.data.minute === minute ? Number(doc.data.minuteCount ?? 0) : 0;
     if (used >= limit) return { ok: false as const, reason: 'rate' as const };
     txn.write({
@@ -100,6 +104,11 @@ export async function acquireProviderSlot(env: Env, provider: DataProviderId = '
     });
     return { ok: true as const };
   }, { maxAttempts: 5 });
+}
+
+/** Requests per minute allowed to a provider: its card in admin → Data providers. */
+export async function providerMaxPerMinute(env: Env, provider: DataProviderId): Promise<number> {
+  return (await getSettings(env)).dataRouting.providers[provider].maxPerMinute;
 }
 
 /** acquireProviderSlot, throwing ProviderBlockedError when refused. */
@@ -152,7 +161,7 @@ export async function recordPurchaseOutcome(env: Env, outcome: PurchaseOutcome, 
 
 async function alertOpened(env: Env, reason: string, provider: DataProviderId): Promise<void> {
   console.error(`[data guard] ${provider} requests paused: ${reason}`);
-  if (provider === 'elitedata') {
+  if (provider === 'elitedata' && (await getSettings(env)).dataRouting.mode === 'legacy') {
     const text = `All requests to the data bundle provider have been STOPPED automatically to protect the provider account.\n\nReason: ${reason}\n\nNew data purchases are paused for customers. Orders already paid wait on hold and are refunded automatically if not delivered in time.\n\nWhen the provider problem is fixed, resume in admin → Data Orders → "Resume provider".`;
     await notifyAdmins(env, 'emailOnIncidents', 'Data provider requests stopped', text);
     await notifyAdminsBySms(env, `ProfJero: data provider requests STOPPED. ${reason.slice(0, 120)} Resume in admin when fixed.`);

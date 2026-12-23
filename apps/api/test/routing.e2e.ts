@@ -44,7 +44,7 @@ async function section_<K extends string>(name: K, patch: Record<string, unknown
 }
 const routing = (patch: Record<string, unknown>) => section_('dataRouting', patch);
 const providersCfg = (om: boolean, dp: boolean, ed = false) => ({
-  elitedata: { enabled: ed, lowBalanceGhs: null, maxPerMinute: 20 },
+  elitedata: { enabled: ed, lowBalanceGhs: null, maxPerMinute: 120 },
   ordermart: { enabled: om, lowBalanceGhs: 50, maxPerMinute: 300 },
   dataplug: { enabled: dp, lowBalanceGhs: 50, maxPerMinute: 50 },
 });
@@ -895,6 +895,75 @@ await step('customer paths stay well inside 50 requests per run', async () => {
   assert.equal(ev.status, 200);
   assert.ok(Number(ev.headers.get('x-subrequests')) <= 45, `OrderMart webhook used ${ev.headers.get('x-subrequests')}`);
   assert.equal(order(id).orderStatus, 'delivered');
+});
+
+await step('EliteDataGH like the others: key check while paused reads the balance only; sync gives live prices; its own limit and wallet alert; delivery record from past orders', async () => {
+  freshGuards();
+  await routing({ mode: 'priority', priority: ['elitedata', 'ordermart', 'dataplug'], providers: { ...providersCfg(true, false, true), elitedata: { enabled: true, lowBalanceGhs: 1000, maxPerMinute: 20 } } });
+  await call('POST', '/admin/providers/data/routing/providers/elitedata/pause', { token: root });
+  const before = cloud.dataProvider.requests.length;
+  const purchasesBefore = cloud.dataProvider.purchases.length;
+  // Key check while paused: one balance read, nothing else; still paused.
+  const chk = await call('POST', '/admin/providers/data/routing/providers/elitedata/balance', { token: root });
+  assert.equal(chk.status, 200, JSON.stringify(chk.body));
+  const ed = chk.body.providers.find((p: { id: string }) => p.id === 'elitedata');
+  assert.equal(ed.balance, cloud.dataProvider.balance);
+  assert.equal(ed.guard.open, true, 'still paused');
+  assert.deepEqual(cloud.dataProvider.requests.slice(before), ['GET /api/v1/balance']);
+  const log = cloud.list('providerCalls').filter((d) => d.data.provider === 'elitedata' && d.data.trigger === 'admin:key-check');
+  assert.ok(log.length >= 1, 'key check is logged');
+  // Sync while paused sends nothing; no order goes to a paused provider.
+  await call('POST', '/admin/providers/data/routing/providers/elitedata/sync', { token: root });
+  assert.deepEqual(cloud.dataProvider.requests.slice(before), ['GET /api/v1/balance']);
+  // The hourly job's balance read respects the pause too.
+  const { refreshProviderBalances } = await import('../src/services/providerBalance');
+  await refreshProviderBalances(h.env).catch(() => undefined);
+  assert.ok(!cloud.dataProvider.requests.slice(before + 1).includes('GET /api/v1/balance'), 'no hourly balance read while paused');
+  assert.equal(cloud.dataProvider.purchases.length, purchasesBefore);
+  // Low wallet: the alert uses its card level.
+  const bell = await call('GET', '/admin/alerts', { token: root });
+  assert.ok(bell.body.alerts.some((a: { id: string }) => a.id === 'data_provider_low_elitedata'), 'low-wallet alert');
+
+  // Resume, then Sync prices: live costs from its price list win over the catalogue cost.
+  await call('POST', '/admin/providers/data/routing/providers/elitedata/resume', { token: root });
+  const live = cloud.dataProvider.bundles.find((b) => b.bundleId === 'mtn_1gb')!;
+  const oldPrice = live.price;
+  live.price = 4.33;
+  try {
+    const sync = await call('POST', '/admin/providers/data/routing/providers/elitedata/sync', { token: root });
+    assert.equal(sync.status, 200, JSON.stringify(sync.body));
+    const card = sync.body.providers.find((p: { id: string }) => p.id === 'elitedata');
+    assert.equal(card.packages, cloud.dataProvider.bundles.length);
+    clearRoutingMemo();
+    const cmp = await call('GET', '/admin/providers/data/routing/comparison', { token: root });
+    const row = cmp.body.rows.find((r: { bundleId: string }) => r.bundleId === 'mtn_1gb');
+    const c = row.providers.find((x: { provider: string }) => x.provider === 'elitedata');
+    assert.equal(c.listCostGhs, 4.33, 'live list price');
+    assert.equal(c.source, 'auto');
+  } finally {
+    live.price = oldPrice;
+  }
+
+  // Its own requests-per-minute limit (card), not the old general setting.
+  await routing({ providers: { ...providersCfg(true, false, true), elitedata: { enabled: true, lowBalanceGhs: null, maxPerMinute: 1 } } });
+  cloud.put('systemStatus/dataProvider', { ...cloud.get('systemStatus/dataProvider')!, minute: '', minuteCount: 0 });
+  assert.equal((await call('POST', '/admin/providers/data/routing/providers/elitedata/balance', { token: root })).status, 200);
+  assert.equal((await call('POST', '/admin/providers/data/routing/providers/elitedata/balance', { token: root })).status, 429);
+
+  // Delivery record from an order sent before attempt records existed.
+  const t0 = new Date(Date.now() - 3 * 3600_000);
+  cloud.put('dataOrders/pjd_legacyelite0000000000001', {
+    network: 'MTN', orderStatus: 'delivered', createdAt: t0.toISOString(), providerSubmittedAt: t0.toISOString(),
+    completedAt: new Date(t0.getTime() + 7 * 60_000).toISOString(), bundleId: 'mtn_1gb',
+  });
+  const { refreshProviderPerformance } = await import('../src/services/routingPerformance');
+  await refreshProviderPerformance(h.env);
+  const ov = await call('GET', '/admin/providers/data/routing/providers', { token: root });
+  const rec = ov.body.providers.find((p: { id: string }) => p.id === 'elitedata').record;
+  assert.ok(rec.delivered >= 1, JSON.stringify(rec));
+  assert.ok(rec.typicalMinutes !== null);
+  await routing({ mode: 'priority', providers: providersCfg(true, false), priority: ['ordermart', 'dataplug', 'elitedata'] });
+  freshGuards();
 });
 
 finish('Routing suite');
