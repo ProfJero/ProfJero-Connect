@@ -6,7 +6,7 @@ import { getBundle } from '../repositories/dataBundles';
 import { getOrder, getOrderByProviderOrderId, getOrderByReference, listHeldOrders, listOrdersPendingReconciliation, listOrdersToContinue, updateOrder } from '../repositories/dataOrders';
 import { getSettings } from './settings';
 import { notifyAdminsBySms } from './adminNotify';
-import { firestoreCreateDoc, runTransaction } from '../lib/firestore';
+import { firestoreCreateDoc, firestoreQuery, runTransaction } from '../lib/firestore';
 import type { DataHoldReason } from '@profjero/shared';
 import { DomainError } from '../lib/domainError';
 import { isValidNormalizedPhone, normalizePhone } from '../lib/phone';
@@ -731,7 +731,7 @@ export function mapProviderStatus(raw: string | null | undefined): 'delivered' |
   return 'processing';
 }
 
-async function finishDelivered(env: Env, orderId: string): Promise<DataOrder> {
+async function finishDelivered(env: Env, orderId: string, manual?: { note: string; actor: string }): Promise<DataOrder> {
   const order = (await getOrder(env, orderId))!;
   if (order.orderStatus === 'delivered') return order;
   const now = new Date().toISOString();
@@ -757,14 +757,20 @@ async function finishDelivered(env: Env, orderId: string): Promise<DataOrder> {
     return (await getOrder(env, orderId))!;
   }
   if (outcome !== 'delivered') return (await getOrder(env, orderId))!;
-  if (order.activeAttemptId) {
+  if (manual) {
+    // Delivered by an operator on the customer's word: the provider hasn't confirmed yet.
+    // The attempt stays open (no delivery time recorded for the provider's record) and
+    // the order stays on a watch list until the provider confirms or reports a failure.
+    await updateOrder(env, orderId, { manualDelivery: { by: manual.actor, at: now, note: manual.note.slice(0, 300) }, providerConfirmPending: true });
+    await logOrderEvent(env, orderId, 'marked_delivered', `Marked delivered (customer confirmed): ${manual.note.slice(0, 300)}`, manual.actor);
+  } else if (order.activeAttemptId) {
     const a = await getAttempt(env, order.activeAttemptId);
     if (a) {
       await updateAttempt(env, a.id, { status: 'delivered', deliveredAt: a.deliveredAt ?? now });
       await updateOrder(env, orderId, { actualCostGhs: a.chargedGhs ?? a.expectedCostGhs ?? null });
     }
   }
-  await logOrderEvent(env, orderId, 'delivered', order.orderStatus === 'on_hold' ? 'Delivered after being on hold.' : `Delivered${order.provider && order.provider !== 'elitedata' ? ` by ${DATA_PROVIDER_NAMES[order.provider]}` : ''}.`);
+  if (!manual) await logOrderEvent(env, orderId, 'delivered', order.orderStatus === 'on_hold' ? 'Delivered after being on hold.' : `Delivered${order.provider && order.provider !== 'elitedata' ? ` by ${DATA_PROVIDER_NAMES[order.provider]}` : ''}.`);
   count({ data_delivered: 1 });
   await tellBuyer(env, order, {
     id: `data_delivered__${orderId}`,
@@ -1036,7 +1042,11 @@ export async function handleProviderWebhook(
     await updateOrder(env, order.id, { providerOrderId: providerId });
     order = (await getOrder(env, order.id))!;
   }
-  if (order.orderStatus !== 'processing') return { matched: true, orderId: order.id, orderStatus: order.orderStatus };
+  if (order.orderStatus !== 'processing') {
+    // Marked delivered on the customer's word: record the provider's confirmation, or alert on a failure.
+    if (order.manualDelivery && body.status) await noteLateProviderStatus(env, order, mapProviderStatus(body.status), body.status);
+    return { matched: true, orderId: order.id, orderStatus: order.orderStatus };
+  }
 
   let confirmed: Awaited<ReturnType<typeof checkWithProvider>> = null;
   try {
@@ -1313,6 +1323,12 @@ export async function handleDataProviderWebhook(env: Env, provider: DataProvider
     await updateOrder(env, order.id, { providerOrderId: st.providerOrderId, ...(order.needsReview && !order.refundError ? { needsReview: false, providerError: null } : {}) });
     attempt.status = 'processing';
   }
+  if (order.orderStatus === 'delivered' && order.manualDelivery) {
+    // Marked delivered on the customer's word: the provider's answer is recorded, the order isn't changed.
+    if (st.state === 'failed') await updateAttempt(env, attempt.id, { status: 'failed', failedAt: new Date().toISOString(), providerStatus: st.providerStatus, ...(st.refunded === true ? { providerRefunded: true, providerRefundedAt: new Date().toISOString() } : {}) });
+    await noteLateProviderStatus(env, order, st.state === 'needs_attention' ? 'processing' : st.state, st.providerStatus ?? st.state);
+    return result('marked delivered by an operator');
+  }
   await applyAttemptStatus(env, (await getOrder(env, order.id))!, attempt, st, `${provider}-webhook`);
   const after = (await getOrder(env, order.id))!;
   return { matched: true, orderId: after.id, orderStatus: after.orderStatus };
@@ -1385,12 +1401,94 @@ export async function retryDataOrder(env: Env, orderId: string, actor = 'admin')
   return submitToProvider(env, orderId, { force: true, trigger: actor });
 }
 
-export async function markDataOrderDelivered(env: Env, orderId: string): Promise<DataOrder> {
+/**
+ * "Mark delivered (customer confirmed)": for a paid order stuck in
+ * processing that the customer says arrived. Needs a note; never on failed,
+ * refunded or refund-claimed orders. The provider is still asked until it
+ * confirms; a later failure or refund report raises an alert, never a change.
+ */
+export async function markDataOrderDelivered(env: Env, orderId: string, note = '', actor = 'admin'): Promise<DataOrder> {
   const order = await getOrder(env, orderId);
   if (!order) throw new DomainError('Order not found.', 404);
+  if (note.trim().length < 5) throw new DomainError('Add a note (at least 5 characters): who confirmed it and how.', 400);
   if (order.paymentStatus !== 'paid') throw new DomainError('This order has not been paid.', 409);
-  if (order.orderStatus === 'refunded') throw new DomainError('This order was refunded.', 409);
-  return finishDelivered(env, orderId);
+  if (order.orderStatus === 'refunded' || order.orderStatus === 'failed' || order.refundClaimedAt) {
+    throw new DomainError('This order failed or was refunded, so it cannot be marked delivered.', 409);
+  }
+  if (order.orderStatus === 'delivered') return order;
+  if (order.orderStatus !== 'processing') throw new DomainError(`Only orders still processing can be marked delivered (this one is ${order.orderStatus.replace('_', ' ')}).`, 409);
+  return finishDelivered(env, orderId, { note: note.trim(), actor });
+}
+
+/**
+ * A provider reported failure or refund for an order an operator marked
+ * delivered: the order is left as it is and an operator is alerted.
+ */
+async function disputeManualDelivery(env: Env, order: DataOrder, providerStatus: string): Promise<void> {
+  if (order.manualDeliveryDisputed) return;
+  const now = new Date().toISOString();
+  await updateOrder(env, order.id, { providerConfirmPending: false, manualDeliveryDisputed: { at: now, providerStatus: providerStatus.slice(0, 120) }, deliveryDisputeOpen: true });
+  await logOrderEvent(env, order.id, 'delivery_disputed', `Marked delivered by an operator, but the provider now reports "${providerStatus}". Order left as delivered; check with the customer and the provider.`);
+  resetAlertsCache();
+  await notifyAdmins(env, 'emailOnIncidents', `Check order ${order.id}: provider reports "${providerStatus}"`,
+    `Order ${order.id} (${order.bundleLabel} to ${displayNumber(order.recipientNumber)}) was marked delivered on the customer's word, but the provider now reports "${providerStatus}".\n\nThe order was not changed. Check with the customer and the provider, then refund from the payment gateway if the bundle really didn't arrive.`);
+}
+
+/** An operator checked a disputed manual delivery (refunded at the gateway, or confirmed with the customer). */
+export async function resolveDeliveryDispute(env: Env, orderId: string, note: string, actor: string): Promise<DataOrder> {
+  const order = await getOrder(env, orderId);
+  if (!order) throw new DomainError('Order not found.', 404);
+  if (!order.deliveryDisputeOpen) throw new DomainError('This order has no open delivery question.', 409);
+  if (note.trim().length < 5) throw new DomainError('Add a note (at least 5 characters): what you found and did.', 400);
+  await updateOrder(env, orderId, { deliveryDisputeOpen: false });
+  await logOrderEvent(env, orderId, 'dispute_resolved', `Checked by an operator: ${note.trim().slice(0, 300)}`, actor);
+  resetAlertsCache();
+  return (await getOrder(env, orderId))!;
+}
+
+/** What a provider later says about an order an operator marked delivered. */
+export async function noteLateProviderStatus(env: Env, order: DataOrder, state: 'delivered' | 'failed' | 'processing' | 'unknown', providerStatus: string): Promise<void> {
+  if (order.orderStatus !== 'delivered' || !order.manualDelivery) return;
+  if (state === 'delivered' && order.providerConfirmPending) {
+    // For the provider's delivery record, the customer-confirmed time is closer to the real
+    // delivery than the provider's late confirmation.
+    if (order.activeAttemptId) {
+      const a = await getAttempt(env, order.activeAttemptId);
+      if (a && a.status !== 'delivered') {
+        await updateAttempt(env, a.id, { status: 'delivered', deliveredAt: order.manualDelivery.at, providerStatus: providerStatus.slice(0, 60) });
+        if (a.chargedGhs ?? a.expectedCostGhs) await updateOrder(env, order.id, { actualCostGhs: a.chargedGhs ?? a.expectedCostGhs ?? null });
+      }
+    }
+    await updateOrder(env, order.id, { providerConfirmPending: false, providerConfirmedAt: new Date().toISOString() });
+    await logOrderEvent(env, order.id, 'provider_confirmed', `The provider confirmed delivery ("${providerStatus}").`);
+  } else if (state === 'failed') {
+    await disputeManualDelivery(env, order, providerStatus);
+  }
+}
+
+/** Every 15 minutes: ask providers about orders marked delivered on the customer's word (up to 7 days). */
+export async function checkManualDeliveries(env: Env, limit = 5): Promise<number> {
+  const since = new Date(Date.now() - 7 * 86400_000).toISOString();
+  const docs = await firestoreQuery(env, 'dataOrders', [{ field: 'providerConfirmPending', op: 'EQUAL', value: true }], { limit: 20 }).catch(() => []);
+  let checked = 0;
+  for (const d of docs) {
+    if (checked >= limit || subrequestsLeft() < 12) break;
+    const order = (await getOrder(env, d.id))!;
+    if (!order.manualDelivery) continue;
+    if (order.manualDelivery.at < since) {
+      await updateOrder(env, order.id, { providerConfirmPending: false });
+      continue;
+    }
+    if ((await guardOf(env, order.provider ?? 'elitedata')).open) continue;
+    try {
+      const st = await deliveredOnProvider(env, order, 'cron:manual-check');
+      await noteLateProviderStatus(env, order, st, st);
+    } catch (err) {
+      console.error(`[data] manual-delivery check ${order.id} failed:`, err instanceof Error ? err.message : err);
+    }
+    checked++;
+  }
+  return checked;
 }
 
 export async function refundDataOrderByAdmin(env: Env, orderId: string, actor = 'admin'): Promise<DataOrder> {

@@ -138,6 +138,14 @@ export const DataOrderSchema = z.object({
   routing: z.record(z.unknown()).nullable().optional(),
   /** MTN number check at checkout: what was found and whether the buyer accepted the risk. */
   numberCheck: z.object({ status: z.string(), checkedAt: z.string().nullable(), acceptedRisk: z.boolean() }).nullable().optional(),
+  /** Marked delivered by an operator on the customer's word (provider hadn't confirmed). */
+  manualDelivery: z.object({ by: z.string(), at: z.string(), note: z.string() }).nullable().optional(),
+  /** Still asking the provider to confirm a manual delivery. */
+  providerConfirmPending: z.boolean().optional(),
+  providerConfirmedAt: z.string().nullable().optional(),
+  /** The provider later reported failure/refund for a manual delivery: an operator must check. */
+  manualDeliveryDisputed: z.object({ at: z.string(), providerStatus: z.string() }).nullable().optional(),
+  deliveryDisputeOpen: z.boolean().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

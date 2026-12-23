@@ -44,6 +44,11 @@ interface AdminDataOrder {
   issue?: string | null;
   needsReview: boolean;
   refundError: string | null;
+  manualDelivery?: { by: string; at: string; note: string } | null;
+  providerConfirmPending?: boolean;
+  providerConfirmedAt?: string | null;
+  manualDeliveryDisputed?: { at: string; providerStatus: string } | null;
+  deliveryDisputeOpen?: boolean;
   refundMethod?: 'gateway' | 'manual' | null;
   refundNote?: string | null;
   refundedBy?: string | null;
@@ -64,6 +69,7 @@ const FILTERS: Array<{ id: string; label: string; query: string }> = [
   { id: 'on_hold', label: 'On hold', query: 'status=on_hold' },
   { id: 'review', label: 'Needs attention', query: 'review=1' },
   { id: 'refunds', label: 'Refunds needing action', query: 'refunds=1' },
+  { id: 'disputed', label: 'Delivery questioned', query: 'disputed=1' },
   { id: 'processing', label: 'Pending', query: 'status=processing' },
   { id: 'delivered', label: 'Delivered', query: 'status=delivered' },
   { id: 'failed', label: 'Failed', query: 'status=failed' },
@@ -102,7 +108,7 @@ const phone = (n: string) => {
 };
 const profitOf = (o: AdminDataOrder) => o.profitGhs ?? o.marginGhs;
 
-type Action = 'refresh' | 'retry' | 'mark-delivered' | 'refund';
+type Action = 'refresh' | 'retry' | 'mark-delivered' | 'refund' | 'resolve-dispute';
 
 /** Provider rejections are final: never offered for retry (refund only). */
 function isRejected(o: AdminDataOrder): boolean {
@@ -158,14 +164,28 @@ export function DataOrdersPage() {
   const act = async (o: AdminDataOrder, action: Action) => {
     const confirmText: Partial<Record<Action, string>> = {
       retry: `Send ${o.bundleLabel} to ${phone(o.recipientNumber)} again?\n\nWe check the provider first and won't resend if it already has this order.`,
-      'mark-delivered': `Mark ${o.bundleLabel} to ${phone(o.recipientNumber)} as delivered?\n\nOnly do this after confirming delivery on the provider dashboard.`,
       refund: `Refund the customer in full for ${o.bundleLabel} (${ghs(o.amountGhs)})?`,
     };
     if (confirmText[action] && !window.confirm(confirmText[action])) return;
     setBusy(`${o.id}:${action}`);
     setNote(null);
     try {
-      const res = await apiFetch<{ order: AdminDataOrder }>(`/admin/providers/data/orders/${o.id}/${action}`, { method: 'POST', body: '{}' });
+      let body = '{}';
+      if (action === 'mark-delivered') {
+        const note = window.prompt(
+          `Mark ${o.bundleLabel} to ${phone(o.recipientNumber)} as delivered (customer confirmed)?\n\nUse this only when the provider still says "processing" but the customer confirms the data arrived. We keep asking the provider; if it later reports a failure or refund, you get an alert and the order is not changed.\n\nNote (required): who confirmed it and how.`,
+          '',
+        );
+        if (note === null) return;
+        body = JSON.stringify({ note });
+      }
+      if (action === 'resolve-dispute') {
+        const note = window.prompt(`What did you find for ${o.bundleLabel} to ${phone(o.recipientNumber)}, and what did you do? (Kept in the order history and the audit log.)`, '');
+        if (note === null) return;
+        body = JSON.stringify({ note });
+      }
+      setBusy(`${o.id}:${action}`);
+      const res = await apiFetch<{ order: AdminDataOrder }>(`/admin/providers/data/orders/${o.id}/${action}`, { method: 'POST', body });
       setNote({ tone: 'ok', text: `${o.bundleLabel} to ${phone(o.recipientNumber)}: ${STATUS[res.order.orderStatus].label}.` });
       reload();
     } catch (err) {
@@ -408,9 +428,14 @@ export function DataOrdersPage() {
                                 {isBusy('retry') ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />} {o.orderStatus === 'on_hold' ? 'Retry' : 'Resend'}
                               </button>
                             )}
-                            {can.deliver && paid && (o.orderStatus === 'processing' || o.orderStatus === 'payment_confirmed' || (o.needsReview && o.orderStatus === 'pending_payment')) && (
-                              <button type="button" disabled={busy !== null} onClick={() => act(o, 'mark-delivered')} className={cn(btn, 'border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50')}>
-                                {isBusy('mark-delivered') ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3" />} Delivered
+                            {can.deliver && paid && o.orderStatus === 'processing' && (
+                              <button type="button" disabled={busy !== null} onClick={() => act(o, 'mark-delivered')} title="The provider still says processing, but the customer confirms the data arrived." className={cn(btn, 'border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50')}>
+                                {isBusy('mark-delivered') ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3" />} Mark delivered (customer confirmed)
+                              </button>
+                            )}
+                            {can.deliver && o.deliveryDisputeOpen && (
+                              <button type="button" disabled={busy !== null} onClick={() => act(o, 'resolve-dispute')} className={cn(btn, 'border-rose-300 bg-white text-rose-800 hover:bg-rose-50')}>
+                                {isBusy('resolve-dispute') ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3" />} Checked
                               </button>
                             )}
                             {can.refund && paid && !closed && (
@@ -446,6 +471,19 @@ export function DataOrdersPage() {
                               {o.attempts && o.attempts > 1 && <Detail label="Delivery attempts" value={String(o.attempts)} />}
                               {o.refundedAt && <Detail label="Refunded" value={`${formatDateTime(o.refundedAt)}${o.refundMethod === 'manual' ? ' (outside the platform)' : ''}`} />}
                               {o.refundNote && <Detail label="Refund note" value={`${o.refundNote}${o.refundedBy ? ` — ${o.refundedBy.replace(/^admin:/, '')}` : ''}`} />}
+                              {o.manualDelivery && (
+                                <div className="col-span-2 md:col-span-4">
+                                  <dt className="text-slate-600 font-semibold">Marked delivered (customer confirmed)</dt>
+                                  <dd className="text-slate-900">
+                                    {formatDateTime(o.manualDelivery.at)} by {o.manualDelivery.by.replace(/^admin:/, '')}: {o.manualDelivery.note}
+                                  </dd>
+                                  <dd className={cn('text-[11px] font-semibold', o.deliveryDisputeOpen ? 'text-rose-800' : 'text-slate-700')}>
+                                    {o.manualDeliveryDisputed
+                                      ? `Provider later reported "${o.manualDeliveryDisputed.providerStatus}" (${formatDateTime(o.manualDeliveryDisputed.at)}).${o.deliveryDisputeOpen ? ' Check with the customer, then click Checked.' : ' Checked.'}`
+                                      : o.providerConfirmedAt ? `Provider confirmed ${formatDateTime(o.providerConfirmedAt)}.` : o.providerConfirmPending ? 'Waiting for the provider to confirm (checked every 15 minutes).' : ''}
+                                  </dd>
+                                </div>
+                              )}
                               {(o.providerError || o.refundError) && (
                                 <div className="col-span-2 md:col-span-4">
                                   <dt className="text-slate-600 font-semibold">Technical detail</dt>

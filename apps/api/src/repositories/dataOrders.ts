@@ -73,6 +73,11 @@ function parse(id: string, d: Record<string, unknown>): DataOrder {
     continueFailMessage: (d.continueFailMessage as string) ?? null,
     routing: (d.routing as Record<string, unknown> | null) ?? null,
     numberCheck: (d.numberCheck as { status: string; checkedAt: string | null; acceptedRisk: boolean } | null) ?? null,
+    manualDelivery: (d.manualDelivery as { by: string; at: string; note: string } | null) ?? null,
+    providerConfirmPending: d.providerConfirmPending === true,
+    providerConfirmedAt: (d.providerConfirmedAt as string | null) ?? null,
+    manualDeliveryDisputed: (d.manualDeliveryDisputed as { at: string; providerStatus: string } | null) ?? null,
+    deliveryDisputeOpen: d.deliveryDisputeOpen === true,
     createdAt: String(d.createdAt ?? ''),
     updatedAt: String(d.updatedAt ?? ''),
   };
@@ -160,6 +165,12 @@ export async function listOrdersToContinue(env: Env, limit: number): Promise<Dat
     orderBy: { field: 'continueAt', direction: 'ASCENDING' },
     limit,
   });
+  return docs.map((d) => parse(d.id, d.data));
+}
+
+/** Orders marked delivered on the customer's word that a provider later reported as failed. */
+export async function listDisputedDeliveries(env: Env, limit: number): Promise<DataOrder[]> {
+  const docs = await firestoreQuery(env, COLLECTION, [{ field: 'deliveryDisputeOpen', op: 'EQUAL', value: true }], { limit });
   return docs.map((d) => parse(d.id, d.data));
 }
 

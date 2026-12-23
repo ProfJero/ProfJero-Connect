@@ -353,8 +353,12 @@ await step('admins see orders needing review in the bell and can retry, mark del
   age(first.id);
   const retried = await call('POST', `/admin/providers/data/orders/${first.id}/retry`, { token: root, body: {} });
   assert.equal(retried.body.order.orderStatus, 'delivered', JSON.stringify(retried.body));
-  const marked = await call('POST', `/admin/providers/data/orders/${second.id}/mark-delivered`, { token: root, body: {} });
-  assert.equal(marked.body.order.orderStatus, 'delivered');
+  // Mark delivered needs a note, and only applies to orders still processing.
+  assert.equal((await call('POST', `/admin/providers/data/orders/${second.id}/mark-delivered`, { token: root, body: {} })).status, 400);
+  const secondNow = cloud.get(`dataOrders/${second.id}`)!;
+  const marked = await call('POST', `/admin/providers/data/orders/${second.id}/mark-delivered`, { token: root, body: { note: 'Customer confirmed by phone' } });
+  if (secondNow.orderStatus === 'processing') assert.equal(marked.body.order.orderStatus, 'delivered');
+  else assert.equal(marked.status, 409, JSON.stringify(marked.body));
   if (third) {
     const refunded = await call('POST', `/admin/providers/data/orders/${third.id}/refund`, { token: root, body: {} });
     assert.equal(refunded.body.order.orderStatus, 'refunded');
@@ -1145,6 +1149,65 @@ await step('EliteDataGH card shows the stored key only as its length and last 4 
   assert.equal(k.lineBreak, true);
   assert.equal(keyFingerprint('abcdefghijkl1234')!.last4, '1234');
   assert.equal(keyFingerprint('abcdefghijkl1234')!.spaces, false);
+});
+
+await step('mark delivered (customer confirmed): note required, admins only, never on refunded orders; provider confirmation recorded; a later failure only raises an alert', async () => {
+  resetGuard();
+  cloud.dataProvider.mode = 'live';
+  clearCheckoutLimits();
+  const { order } = await buy(buyers[buyerTurn++ % buyers.length], 'mtn_1gb', '0551000081');
+  await paidWebhook(order.id);
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'processing');
+  const url = `/admin/providers/data/orders/${order.id}/mark-delivered`;
+  assert.equal((await call('POST', url, { token: viewer, body: { note: 'Customer confirmed' } })).status, 403);
+  assert.equal((await call('POST', url, { token: root, body: { note: 'ok' } })).status, 400, 'note of at least 5 characters');
+  const m = await call('POST', url, { token: root, body: { note: 'Customer confirmed on WhatsApp at 15:31' } });
+  assert.equal(m.status, 200, JSON.stringify(m.body));
+  const o = cloud.get(`dataOrders/${order.id}`)!;
+  assert.equal(o.orderStatus, 'delivered');
+  assert.equal(o.providerConfirmPending, true);
+  assert.match(String((o.manualDelivery as { note: string }).note), /WhatsApp/);
+  assert.ok(cloud.list('dataOrderEvents').some((e) => e.data.orderId === order.id && e.data.event === 'marked_delivered'));
+  assert.ok(cloud.list('auditLogs').some((e) => String(e.data.action ?? '').includes('customer confirmed')), 'audit-logged');
+  // The provider attempt isn't marked delivered by hand (no delivery time for its record).
+  if (o.activeAttemptId) assert.notEqual(cloud.get(`dataOrderAttempts/${o.activeAttemptId}`)?.status, 'delivered');
+
+  // Later the provider reports a failure: the order stays delivered, an operator is alerted.
+  const emails = cloud.emails.length;
+  const pid = String(o.providerOrderId);
+  cloud.dataProvider.orders.get(pid)!.status = 'REJECTED';
+  const w = await call('POST', `/webhooks/elitedata?token=${encodeURIComponent(WEBHOOK_SECRET)}`, { raw: JSON.stringify({ orderId: Number(pid), apiReference: order.id, status: 'REJECTED' }) });
+  assert.equal(w.status, 200, JSON.stringify(w.body));
+  const after = cloud.get(`dataOrders/${order.id}`)!;
+  assert.equal(after.orderStatus, 'delivered', 'never changed by the late report');
+  assert.equal(after.deliveryDisputeOpen, true);
+  const bell = await call('GET', '/admin/alerts', { token: root });
+  assert.ok(bell.body.alerts.some((a: { type: string }) => a.type === 'data_delivery_disputed'));
+  assert.ok(cloud.emails.slice(emails).some((e) => /provider reports/.test(e.subject)), 'admin emailed');
+  const list = await call('GET', '/admin/providers/data/orders?disputed=1', { token: root });
+  assert.ok(list.body.orders.some((x: { id: string }) => x.id === order.id));
+  assert.equal((await call('POST', `/admin/providers/data/orders/${order.id}/resolve-dispute`, { token: root, body: { note: 'x' } })).status, 400);
+  assert.equal((await call('POST', `/admin/providers/data/orders/${order.id}/resolve-dispute`, { token: root, body: { note: 'Customer confirmed data works; no refund needed' } })).status, 200);
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.deliveryDisputeOpen, false);
+  const bell2 = await call('GET', '/admin/alerts', { token: root });
+  assert.ok(!bell2.body.alerts.some((a: { type: string }) => a.type === 'data_delivery_disputed'), 'alert cleared');
+
+  // Another one: the watch list picks up the provider's confirmation.
+  clearCheckoutLimits();
+  const { order: two } = await buy(buyers[buyerTurn++ % buyers.length], 'mtn_1gb', '0551000082');
+  await paidWebhook(two.id);
+  await call('POST', `/admin/providers/data/orders/${two.id}/mark-delivered`, { token: root, body: { note: 'Customer confirmed by phone' } });
+  cloud.dataProvider.orders.get(String(cloud.get(`dataOrders/${two.id}`)!.providerOrderId))!.status = 'DELIVERED';
+  const { checkManualDeliveries } = await import('../src/services/dataOrders');
+  await checkManualDeliveries(h.env);
+  const t = cloud.get(`dataOrders/${two.id}`)!;
+  assert.equal(t.providerConfirmPending, false);
+  assert.ok(t.providerConfirmedAt);
+  assert.equal(t.deliveryDisputeOpen ?? false, false);
+
+  // Never on a refunded order.
+  const refunded = cloud.list('dataOrders').find((d) => d.data.orderStatus === 'refunded')!;
+  assert.equal((await call('POST', `/admin/providers/data/orders/${refunded.id}/mark-delivered`, { token: root, body: { note: 'Customer confirmed' } })).status, 409);
 });
 
 finish('Data bundles suite');

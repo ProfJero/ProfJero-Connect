@@ -45,11 +45,12 @@ import type { AuthVariables, Env } from '../types/env';
 import { DATA_PROVIDER_ID, ensureDataProvider } from '../services/providerBalance';
 import type { Context } from 'hono';
 import type { DataOrder, DataOrderStatus } from '@profjero/shared';
-import { listAllOrders, listRefundsNeedingAction } from '../repositories/dataOrders';
+import { listAllOrders, listDisputedDeliveries, listRefundsNeedingAction } from '../repositories/dataOrders';
 import {
   DATA_ORDER_STATUSES,
   GUEST_PROJECT_ID,
   markDataOrderDelivered,
+  resolveDeliveryDispute,
   refreshDataOrder,
   refundDataOrderByAdmin,
   markDataOrderRefundedManually,
@@ -386,6 +387,11 @@ adminProvidersRouter.get('/data/orders', requireRole('super_admin', 'admin', 'fi
     throw new HTTPException(400, { message: 'Unknown status.' });
   }
   const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 50) || 50, 1), 200);
+  if (c.req.query('disputed') === '1') {
+    const list = await listDisputedDeliveries(c.env, limit);
+    const [n, f] = await Promise.all([projectNames(c.env, list.map((o) => o.projectId)), orderFees(c.env)]);
+    return c.json({ orders: list.map((o) => toAdminOrder(o, n, f)), nextCursor: null });
+  }
   if (c.req.query('refunds') === '1') {
     const owed = await listRefundsNeedingAction(c.env, limit);
     const [n, f] = await Promise.all([projectNames(c.env, owed.map((o) => o.projectId)), orderFees(c.env)]);
@@ -520,10 +526,20 @@ adminProvidersRouter.post('/data/orders/:orderId/mark-refunded', requireRole('su
   const admin = c.get('admin');
   return orderAction(c, (env, id) => markDataOrderRefundedManually(env, id, note, `admin:${admin.email ?? admin.uid}`));
 });
-// Operator confirmed with the provider that it was delivered.
-adminProvidersRouter.post('/data/orders/:orderId/mark-delivered', requireRole('super_admin', 'admin'), (c) =>
-  orderAction(c, markDataOrderDelivered),
-);
+// "Mark delivered (customer confirmed)": stuck in processing, the customer says it arrived. Note required.
+adminProvidersRouter.post('/data/orders/:orderId/mark-delivered', requireRole('super_admin', 'admin'), async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { note?: unknown } | null;
+  const note = typeof body?.note === 'string' ? body.note : '';
+  const admin = c.get('admin');
+  return orderAction(c, (env, id) => markDataOrderDelivered(env, id, note, `admin:${admin.email ?? admin.uid}`));
+});
+// A provider reported failure after a manual delivery: the operator checked it.
+adminProvidersRouter.post('/data/orders/:orderId/resolve-dispute', requireRole('super_admin', 'admin'), async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { note?: unknown } | null;
+  const note = typeof body?.note === 'string' ? body.note : '';
+  const admin = c.get('admin');
+  return orderAction(c, (env, id) => resolveDeliveryDispute(env, id, note, `admin:${admin.email ?? admin.uid}`));
+});
 
 // ─────────────────────────────────────────────────────────────────────
 // Wildcard provider routes — MUST come after the /data/* block above
