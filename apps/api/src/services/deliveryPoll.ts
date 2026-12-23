@@ -39,7 +39,11 @@ export async function pollPendingDeliveries(env: Env, limit = 200): Promise<{ po
         await updateRecord(env, record.id, {});
       }
     } catch (err) {
-      console.error(`[delivery poll] record ${record.id} failed:`, err);
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[delivery poll] record ${record.id} failed: ${msg.slice(0, 200)}`);
+      // Out of outside requests for this run: every further call would fail
+      // too. Stop; the rest are picked up by the next run.
+      if (/subrequest/i.test(msg)) break;
     }
   }
   return { polled: records.length, updated, stillPending, unknownToProvider: unknown };
