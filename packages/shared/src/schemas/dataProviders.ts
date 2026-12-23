@@ -24,6 +24,8 @@ const ProviderConfigSchema = z.object({
   lowBalanceGhs: z.number().min(0).max(1_000_000).nullable(),
   /** Most requests of any kind per minute (kept below the provider's own limit). */
   maxPerMinute: z.number().int().min(1).max(500),
+  /** Fee (%) paid when topping up this provider's wallet. null/absent = the general setting in Settings → Payments. */
+  depositFeePercent: z.number().min(0).max(20).nullable().optional(),
 });
 export type DataProviderConfig = z.infer<typeof ProviderConfigSchema>;
 
@@ -157,7 +159,11 @@ export const RoutingCandidateSchema = z.object({
   eligible: z.boolean(),
   reason: z.string(),
   packageCode: z.string().nullable(),
+  /** Cost used for routing: the provider's recent actual charges for this package when known, else its list price. */
   costGhs: z.number().nullable(),
+  /** The provider's list price for the package. */
+  listCostGhs: z.number().nullable().optional(),
+  costSource: z.enum(['observed', 'list']).optional(),
 });
 export type RoutingCandidate = z.infer<typeof RoutingCandidateSchema>;
 

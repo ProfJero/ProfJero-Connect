@@ -67,6 +67,7 @@ function parse(id: string, d: Record<string, unknown>): DataOrder {
     activeAttemptId: (d.activeAttemptId as string | null) ?? null,
     providersTried: Array.isArray(d.providersTried) ? (d.providersTried as unknown[]).map(String) : undefined,
     actualCostGhs: d.actualCostGhs === null || d.actualCostGhs === undefined ? null : Number(d.actualCostGhs),
+    routedCostGhs: d.routedCostGhs === null || d.routedCostGhs === undefined ? null : Number(d.routedCostGhs),
     routing: (d.routing as Record<string, unknown> | null) ?? null,
     numberCheck: (d.numberCheck as { status: string; checkedAt: string | null; acceptedRisk: boolean } | null) ?? null,
     createdAt: String(d.createdAt ?? ''),

@@ -634,6 +634,53 @@ await step('score maths: price plus failure and slowness penalties; a new provid
   assert.ok(Math.abs(smoothedSuccessRate(10, 10, 20) - (10 + 18) / 40) < 1e-9);
 });
 
+await step('routing and the comparison use each provider\'s recent actual charges, falling back to the list price; order cost and fees follow the provider that handled it', async () => {
+  const { refreshObservedCharges, clearPerformanceMemo: clearMemo } = await import('../src/services/routingPerformance');
+  await routing({ mode: 'priority', priority: ['dataplug', 'ordermart', 'elitedata'], providers: providersCfg(true, true), smartShadow: false });
+  freshGuards();
+  cloud.dataplug.mode = 'processing';
+  // No delivered history for this package yet: the list price is used.
+  const first = await buyAndPay('mtn_1gb', '0241234701');
+  const c0 = (order(first).routing as { candidates: Array<{ provider: string; costGhs: number; listCostGhs: number; costSource: string; packageCode: string }> }).candidates.find((c) => c.provider === 'dataplug')!;
+  const list = c0.listCostGhs;
+  assert.equal(c0.costSource, 'list');
+  assert.equal(c0.costGhs, list);
+  assert.equal(order(first).routedCostGhs, list, 'the order carries the routed provider\'s cost before delivery');
+  // DataPlug really charged a little more on its last orders for this package.
+  const now = Date.now();
+  [3.94, 3.94, 3.96].forEach((ghs, i) => cloud.put(`dataOrderAttempts/charge_test_${i}`, {
+    orderId: `pjd_charge_${i}`, provider: 'dataplug', packageCode: c0.packageCode, network: 'MTN', status: 'delivered', chargedGhs: ghs,
+    createdAt: new Date(now - (i + 1) * 60_000).toISOString(), sentAt: new Date(now - (i + 1) * 60_000).toISOString(), deliveredAt: new Date(now - i * 60_000).toISOString(),
+  }));
+  // Not counted: failed, or no charge recorded.
+  cloud.put('dataOrderAttempts/charge_test_failed', { provider: 'dataplug', packageCode: c0.packageCode, status: 'failed', chargedGhs: 9, createdAt: new Date(now).toISOString() });
+  const rows = await refreshObservedCharges(h.env);
+  const dp = rows.find((r) => r.provider === 'dataplug' && r.packageCode === c0.packageCode)!;
+  assert.deepEqual([dp.avgGhs, dp.n], [Math.round(((3.94 + 3.94 + 3.96) / 3) * 10000) / 10000, 3]);
+  clearMemo();
+  const second = await buyAndPay('mtn_1gb', '0241234702');
+  const c1 = (order(second).routing as { candidates: Array<{ provider: string; costGhs: number; listCostGhs: number; costSource: string }> }).candidates.find((c) => c.provider === 'dataplug')!;
+  assert.deepEqual([c1.costSource, c1.costGhs, c1.listCostGhs], ['observed', dp.avgGhs, list]);
+  assert.equal(order(second).routedCostGhs, dp.avgGhs);
+  const cmp = await call('GET', '/admin/providers/data/routing/comparison', { token: viewer });
+  const cell = cmp.body.rows.find((r: { bundleId: string }) => r.bundleId === 'mtn_1gb').providers.find((p: { provider: string }) => p.provider === 'dataplug');
+  assert.deepEqual([cell.costSource, cell.costGhs, cell.listCostGhs, cell.costSamples], ['observed', dp.avgGhs, list, 3]);
+
+  // Admin order: cost is the routed provider's (not the bundle's old EliteData cost), with that provider's own top-up fee.
+  await routing({ providers: { ...providersCfg(true, true), dataplug: { enabled: true, lowBalanceGhs: 50, maxPerMinute: 50, depositFeePercent: 0 } } });
+  const list2 = await call('GET', '/admin/providers/data/orders?limit=200', { token: root });
+  const row = list2.body.orders.find((o: { id: string }) => o.id === second);
+  assert.equal(row.costGhs, dp.avgGhs);
+  assert.equal(row.totalCostGhs, Math.round(dp.avgGhs * 100) / 100, 'no top-up fee for a provider set to 0%');
+  await routing({ providers: providersCfg(true, true) });
+  const row3 = (await call('GET', '/admin/providers/data/orders?limit=200', { token: root })).body.orders.find((o: { id: string }) => o.id === second);
+  assert.equal(row3.totalCostGhs, Math.round(dp.avgGhs * 1.03 * 100) / 100, 'otherwise the general 3%');
+  // Keep these fixture attempts out of later performance figures.
+  for (const k of ['charge_test_0', 'charge_test_1', 'charge_test_2', 'charge_test_failed']) cloud.put(`dataOrderAttempts/${k}`, { provider: 'none', status: 'fixture', createdAt: '2000-01-01T00:00:00.000Z' });
+  cloud.put('providerStats/charges', { rows: [], computedAt: new Date().toISOString() });
+  clearMemo();
+});
+
 await step('priority mode + shadow: the order goes by priority, and the smart pick is recorded beside it', async () => {
   await routing({ mode: 'priority', priority: ['ordermart', 'dataplug', 'elitedata'], providers: providersCfg(true, true), smartShadow: true });
   cloud.ordermart.mode = 'processing';

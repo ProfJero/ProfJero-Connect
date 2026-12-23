@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { feesFor } from '../services/dataCost';
+import { effectiveCost, getObservedCharges } from '../services/routingPerformance';
 import { HTTPException } from 'hono/http-exception';
 import { DATA_PROVIDER_IDS, DATA_PROVIDER_NAMES, DataProviderIdSchema, dataProfit, type DataProviderId } from '@profjero/shared';
 import { requireRole } from '../middleware/roles';
@@ -139,16 +141,23 @@ adminDataProvidersRouter.post('/providers/:id/sync', OPERATORS, async (c) => {
  * after fees, and which provider the router would pick right now.
  */
 adminDataProvidersRouter.get('/comparison', READERS, async (c) => {
-  const { dataRouting: s, payments } = await getSettings(c.env);
-  const fees = { gatewayFeePercent: payments.gatewayFeePercent, providerDepositFeePercent: payments.providerDepositFeePercent, serviceChargePercent: payments.serviceChargePercent };
+  const settings = await getSettings(c.env);
+  const s = settings.dataRouting;
   const bundles = await listAllBundles(c.env);
+  const charges = await getObservedCharges(c.env).catch(() => new Map());
   const packages = Object.fromEntries(await Promise.all(DATA_PROVIDER_IDS.map(async (id) => [id, (await getProviderPackages(c.env, id)).packages] as const)));
   const rows = await Promise.all(bundles.map(async (b) => {
     const overrides = await getMappingOverrides(c.env, b.id);
     const providers = DATA_PROVIDER_IDS.map((id) => {
       const pkg = resolvePackage(b, id, packages[id], overrides[id], s);
-      const profit = pkg ? dataProfit({ priceGhs: b.sellPriceGhs, providerCostGhs: pkg.costGhs, fees }).profitGhs : null;
-      return { provider: id, packageCode: pkg?.code ?? null, source: pkg?.source ?? null, override: overrides[id] ?? null, costGhs: pkg?.costGhs ?? null, profitGhs: profit, atOrAbovePrice: pkg ? pkg.costGhs >= b.sellPriceGhs : false };
+      // Recent actual charges for this package when there are any, else the list price.
+      const cost = pkg ? effectiveCost(charges, id, pkg.code, pkg.costGhs) : null;
+      const profit = pkg && cost ? dataProfit({ priceGhs: b.sellPriceGhs, providerCostGhs: cost.costGhs, fees: feesFor(settings, id) }).profitGhs : null;
+      return {
+        provider: id, packageCode: pkg?.code ?? null, source: pkg?.source ?? null, override: overrides[id] ?? null,
+        costGhs: cost?.costGhs ?? null, listCostGhs: pkg?.costGhs ?? null, costSource: cost?.source ?? null, costSamples: cost?.samples ?? 0,
+        profitGhs: profit, atOrAbovePrice: cost ? cost.costGhs >= b.sellPriceGhs : false,
+      };
     });
     // Which provider would take an order for this bundle now (no order history).
     const fake = { id: 'preview', bundleId: b.id, providerCostGhs: b.providerCostGhs, sellPriceGhs: b.sellPriceGhs, providersTried: [] } as unknown as Parameters<typeof chooseProviders>[1];

@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { feesFor, orderCostGhs, orderProvider } from '../services/dataCost';
 import { HTTPException } from 'hono/http-exception';
 import {
   ProviderIdSchema,
@@ -334,12 +335,15 @@ export function orderIssue(o: DataOrder): string | null {
   return null;
 }
 
-function toAdminOrder(o: DataOrder, names: Map<string, string>, fees: Partial<FeeModel>) {
+function toAdminOrder(o: DataOrder, names: Map<string, string>, feesOf: (provider: string) => Partial<FeeModel>) {
   const amountGhs = (o.amountPesewas ?? Math.round(o.sellPriceGhs * 100)) / 100;
   const charged = o.chargePesewas ?? o.amountPesewas ?? Math.round(o.sellPriceGhs * 100);
-  const profit = dataProfit({ priceGhs: amountGhs, providerCostGhs: o.actualCostGhs ?? o.providerCostGhs, chargedPesewas: charged, fees });
+  const costGhs = orderCostGhs(o);
+  const profit = dataProfit({ priceGhs: amountGhs, providerCostGhs: costGhs, chargedPesewas: charged, fees: feesOf(orderProvider(o)) });
   return {
     ...o,
+    /** Cost at the provider that handled the order (actual charge when known). */
+    costGhs,
     projectName: o.guest || o.projectId === GUEST_PROJECT_ID ? 'Guest' : names.get(o.projectId) ?? null,
     amountGhs,
     chargedGhs: charged / 100,
@@ -362,6 +366,11 @@ async function feeModel(env: Env): Promise<Partial<FeeModel>> {
     serviceChargePercent: payments.serviceChargePercent,
   };
 }
+/** Fee model per provider (each provider's own top-up fee when set). */
+async function orderFees(env: Env): Promise<(provider: string) => Partial<FeeModel>> {
+  const settings = await getSettings(env);
+  return (provider: string) => feesFor(settings, provider);
+}
 async function projectNames(env: Env, ids: string[]): Promise<Map<string, string>> {
   const unique = [...new Set(ids)].filter(Boolean);
   if (unique.length === 0) return new Map();
@@ -378,7 +387,7 @@ adminProvidersRouter.get('/data/orders', requireRole('super_admin', 'admin', 'fi
   const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 50) || 50, 1), 200);
   if (c.req.query('refunds') === '1') {
     const owed = await listRefundsNeedingAction(c.env, limit);
-    const [n, f] = await Promise.all([projectNames(c.env, owed.map((o) => o.projectId)), feeModel(c.env)]);
+    const [n, f] = await Promise.all([projectNames(c.env, owed.map((o) => o.projectId)), orderFees(c.env)]);
     return c.json({ orders: owed.map((o) => toAdminOrder(o, n, f)), nextCursor: null });
   }
   const { orders, nextCursor } = await listAllOrders(c.env, {
@@ -387,7 +396,7 @@ adminProvidersRouter.get('/data/orders', requireRole('super_admin', 'admin', 'fi
     limit,
     before: c.req.query('before') || undefined,
   });
-  const [names, fees] = await Promise.all([projectNames(c.env, orders.map((o) => o.projectId)), feeModel(c.env)]);
+  const [names, fees] = await Promise.all([projectNames(c.env, orders.map((o) => o.projectId)), orderFees(c.env)]);
   return c.json({ orders: orders.map((o) => toAdminOrder(o, names, fees)), nextCursor });
 });
 
@@ -395,7 +404,7 @@ async function orderAction(c: Context<{ Bindings: Env; Variables: AuthVariables 
   const id = orderIdParam(c.req.param('orderId') ?? '');
   try {
     const order = await action(c.env, id);
-    const [names, fees] = await Promise.all([projectNames(c.env, [order.projectId]), feeModel(c.env)]);
+    const [names, fees] = await Promise.all([projectNames(c.env, [order.projectId]), orderFees(c.env)]);
     return c.json({ order: toAdminOrder(order, names, fees) });
   } catch (err) {
     if (err instanceof DomainError) throw new HTTPException(err.status as 400, { message: err.message });

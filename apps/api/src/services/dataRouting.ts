@@ -19,7 +19,7 @@ import { getSettings } from './settings';
 import { getProviderGuardState, logProviderCall, setCachedBalance, acquireProviderSlot } from './dataProviderGuard';
 import { notifyAdmins } from './adminNotify';
 import { resetAlertsCache } from './alerts';
-import { scoreProviders } from './routingPerformance';
+import { effectiveCost, getObservedCharges, scoreProviders, type ObservedCharge } from './routingPerformance';
 import type { Env } from '../types/env';
 
 /**
@@ -158,6 +158,7 @@ export async function chooseProviders(env: Env, order: DataOrder, skip: Set<Data
   const tried = providersTriedOf(order);
   const candidates: RoutingCandidate[] = [];
   const eligible: EligibleProvider[] = [];
+  let charges: Map<string, ObservedCharge> | undefined;
   for (const id of s.priority) {
     const c: RoutingCandidate = { provider: id, eligible: false, reason: '', packageCode: null, costGhs: null };
     candidates.push(c);
@@ -173,12 +174,16 @@ export async function chooseProviders(env: Env, order: DataOrder, skip: Set<Data
     const pkg = resolvePackage(bundle, id, (await getProviderPackages(env, id)).packages, overrides[id], s);
     if (!pkg) { c.reason = 'Bundle not offered (no package mapped)'; continue; }
     c.packageCode = pkg.code;
-    c.costGhs = pkg.costGhs;
-    if (pkg.costGhs > order.sellPriceGhs) { c.reason = `Cost GH₵${pkg.costGhs.toFixed(2)} is above our price GH₵${order.sellPriceGhs.toFixed(2)}`; continue; }
-    if (guard.cachedBalance !== null && guard.cachedBalance < pkg.costGhs) { c.reason = `Wallet GH₵${guard.cachedBalance.toFixed(2)} doesn't cover GH₵${pkg.costGhs.toFixed(2)}`; continue; }
+    // Route on what the provider really charges for this package lately; its list price until there are orders.
+    const cost = effectiveCost(charges ??= await getObservedCharges(env).catch(() => new Map()), id, pkg.code, pkg.costGhs);
+    c.costGhs = cost.costGhs;
+    c.listCostGhs = pkg.costGhs;
+    c.costSource = cost.source;
+    if (cost.costGhs > order.sellPriceGhs) { c.reason = `Cost GH₵${cost.costGhs.toFixed(2)} is above our price GH₵${order.sellPriceGhs.toFixed(2)}`; continue; }
+    if (guard.cachedBalance !== null && guard.cachedBalance < cost.costGhs) { c.reason = `Wallet GH₵${guard.cachedBalance.toFixed(2)} doesn't cover GH₵${cost.costGhs.toFixed(2)}`; continue; }
     c.eligible = true;
     c.reason = eligible.length === 0 ? 'First eligible in priority order' : 'Eligible (lower priority)';
-    eligible.push({ provider: id, packageCode: pkg.code, costGhs: pkg.costGhs });
+    eligible.push({ provider: id, packageCode: pkg.code, costGhs: cost.costGhs });
   }
   const decision: RoutingDecision = { mode: s.mode, at, chosen: eligible[0]?.provider ?? null, candidates };
   if ((s.mode === 'smart' || s.smartShadow) && eligible.length > 0) {

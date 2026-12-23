@@ -513,6 +513,7 @@ async function purchaseAttempt(
     lastAttemptAt: sentAt,
     nextRetryAt: null,
     provider,
+    routedCostGhs: cand.costGhs,
     activeAttemptId: aid,
     providersTried: [...new Set([...providersTriedOf(order), provider])],
   });
