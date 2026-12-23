@@ -381,7 +381,10 @@ await step('a signed webhook with the wrong amount or currency is not credited',
   const ref = await pendingPayment(alice.token);
   const before = walletOf(alice.pid);
   const low = await webhook(JSON.stringify({ event: 'charge.success', data: { reference: ref, amount: 100, currency: 'GHS' } }));
-  assert.equal(low.body.reason, 'amount_mismatch');
+  // Paystack gets 200 at once; the check runs after the reply and its outcome is stored.
+  assert.equal(low.status, 200);
+  assert.equal(low.body.queued, true);
+  assert.match(String(cloud.get(`paystackEvents/charge.success__${ref}`)!.result), /amount_mismatch/);
   assert.equal(walletOf(alice.pid), before);
   const pay = cloud.get(`payments/${ref}`)!;
   assert.equal(pay.status, 'failed');
@@ -389,7 +392,7 @@ await step('a signed webhook with the wrong amount or currency is not credited',
 
   const ref2 = await pendingPayment(alice.token);
   const usd = await webhook(JSON.stringify({ event: 'charge.success', data: { reference: ref2, amount: 2000, currency: 'USD' } }));
-  assert.equal(usd.body.reason, 'amount_mismatch');
+  assert.match(String(cloud.get(`paystackEvents/charge.success__${ref2}`)!.result), /amount_mismatch/);
   assert.equal(walletOf(alice.pid), before);
 });
 

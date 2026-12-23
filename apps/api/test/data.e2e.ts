@@ -10,7 +10,8 @@ import { createHmac } from 'node:crypto';
 import { detectGhanaNetwork, canonicalNetwork } from '@profjero/shared';
 import { reconcileDataOrders, mapProviderStatus } from '../src/services/dataOrders';
 import { dataProfit, gatewayAmountPesewas } from '@profjero/shared';
-import { PAYSTACK_SECRET, createHarness, finish, section, step } from './harness';
+import { PAYSTACK_SECRET, createHarness, drainBackground, finish, section, step } from './harness';
+import { processStrandedPaystackEvents } from '../src/services/paystackEvents';
 import { clearPublicMemo } from '../src/lib/publicMemo';
 
 const WEBHOOK_SECRET = 'whsec_test_123';
@@ -207,7 +208,8 @@ await step('payment webhook delivers the bundle once, even when the webhook repe
   const { order } = await buy(esi, 'mtn_1gb', '0551234567');
   const before = cloud.dataProvider.purchases.length;
   const w1 = await paidWebhook(order.id);
-  assert.equal(w1.body.orderStatus, 'delivered', JSON.stringify(w1.body));
+  assert.equal(w1.status, 200);
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'delivered');
   await paidWebhook(order.id);
   await call('POST', `/customer/data/orders/${order.id}/refresh`, { token: esi });
   assert.equal(cloud.dataProvider.purchases.length, before + 1, 'bought exactly once');
@@ -1156,7 +1158,8 @@ await step('admin dashboard overview: every service with sales, orders and succe
   assert.ok(ov.recent.some((i: { kind: string }) => i.kind === 'data'));
   const times = ov.recent.map((i: { at: string }) => i.at);
   assert.deepEqual(times, [...times].sort().reverse());
-  assert.doesNotMatch(JSON.stringify(ov.recent), /0\d{9}/);
+  // Whole phone numbers only: a random order ID can contain a run of digits.
+  assert.doesNotMatch(JSON.stringify(ov.recent), /(?<![0-9a-zA-Z])0\d{9}(?![0-9a-zA-Z])/);
   // Viewers see everything but profit.
   const v = await call('GET', '/admin/dashboard/overview?range=7', { token: viewer });
   assert.equal(v.status, 200);
@@ -1272,6 +1275,64 @@ await step("the customer's own check confirms a payment straight from the gatewa
   // Checking again changes nothing and buys nothing.
   await call('POST', `/customer/data/orders/${order.id}/refresh`, { token: kofi });
   assert.equal(purchasesTo('0241112299') - before, 1);
+});
+
+section('Paystack webhook answers at once');
+
+const signedPaid = (reference: string) => {
+  const raw = JSON.stringify({ event: 'charge.success', data: { reference, amount: cloud.gatewayAmounts.get(reference) ?? 0, currency: 'GHS', status: 'success' } });
+  return { raw, headers: { 'x-paystack-signature': createHmac('sha512', PAYSTACK_SECRET).update(raw).digest('hex') } };
+};
+
+await step('the webhook replies 200 before doing the work, then delivers in the background; the stored body is dropped once done', async () => {
+  resetGuard();
+  clearCheckoutLimits();
+  cloud.dataProvider.mode = 'delivered';
+  const { order } = await buy(kojo, 'mtn_1gb', '0241117711');
+  const before = purchasesTo('0241117711');
+  const r = await call('POST', '/webhooks/paystack', { ...signedPaid(order.id), noWait: true });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { ok: true, reference: order.id, queued: true });
+  // Replied: the event is recorded; the order is still being handled.
+  const ev = cloud.get(`paystackEvents/charge.success__${order.id}`)!;
+  assert.ok(ev.raw && ev.receivedAt);
+  await drainBackground();
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'delivered');
+  assert.equal(purchasesTo('0241117711') - before, 1);
+  const done = cloud.get(`paystackEvents/charge.success__${order.id}`)!;
+  assert.equal(done.pending, false);
+  assert.equal(done.raw, null);
+  // A rejected signature is still refused before anything is recorded.
+  const bad = signedPaid(order.id);
+  const forged = await call('POST', '/webhooks/paystack', { raw: bad.raw.replace('"GHS"', '"USD"'), headers: bad.headers });
+  assert.equal(forged.status, 401);
+});
+
+await step('work that never finished after the reply is picked up by the every-minute job, once, and Paystack repeats change nothing', async () => {
+  resetGuard();
+  clearCheckoutLimits();
+  const { order } = await buy(ama, 'mtn_1gb', '0241117722');
+  const before = purchasesTo('0241117722');
+  // As if the run stopped right after replying: recorded, never processed.
+  const { raw } = signedPaid(order.id);
+  cloud.put(`paystackEvents/charge.success__${order.id}`, { event: 'charge.success', reference: order.id, raw, pending: true, receivedAt: new Date(Date.now() - 5 * 60_000).toISOString() });
+  assert.equal(await processStrandedPaystackEvents(h.env), 1);
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'delivered');
+  assert.equal(cloud.get(`paystackEvents/charge.success__${order.id}`)!.pending, false);
+  // Nothing left: the next run does nothing.
+  assert.equal(await processStrandedPaystackEvents(h.env), 0);
+  // Paystack sends it twice more at once: still one purchase.
+  await Promise.all([call('POST', '/webhooks/paystack', signedPaid(order.id)), call('POST', '/webhooks/paystack', signedPaid(order.id))]);
+  assert.equal(purchasesTo('0241117722') - before, 1, 'bought exactly once');
+});
+
+await step('a recent recorded event is left alone (its background work may still be running)', async () => {
+  clearCheckoutLimits();
+  const { order } = await buy(yaw, 'mtn_1gb', '0241117733');
+  cloud.put(`paystackEvents/charge.success__${order.id}`, { event: 'charge.success', reference: order.id, raw: signedPaid(order.id).raw, pending: true, receivedAt: new Date().toISOString() });
+  assert.equal(await processStrandedPaystackEvents(h.env), 0);
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'pending_payment');
+  cloud.put(`paystackEvents/charge.success__${order.id}`, { ...cloud.get(`paystackEvents/charge.success__${order.id}`)!, pending: false });
 });
 
 finish('Data bundles suite');

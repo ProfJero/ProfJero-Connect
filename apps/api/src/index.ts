@@ -87,6 +87,8 @@ export default {
         // Measured in tests: worst-case requests per customer path.
         const out = new Response(res.body, res);
         out.headers.set('x-subrequests', String(budget.count));
+        // Tests read the final count once work after the reply has finished.
+        (globalThis as { __pjLastBudget?: unknown }).__pjLastBudget = budget;
         return out;
       }
       return res;

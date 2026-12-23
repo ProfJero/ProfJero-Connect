@@ -1,3 +1,5 @@
+import { recordSubrequestLimitHit } from '../services/subrequestAlerts';
+import { recordPaystackEvent, finishPaystackEvent } from '../services/paystackEvents';
 import { Hono, type Context } from 'hono';
 import {
   applyDeliveryStatusByProviderId,
@@ -19,7 +21,7 @@ import { DATA_PROVIDERS } from '../providers/data';
 import { confirmCheckerPayment, handleCheckerWebhookEvent, isCheckerOrderReference, markCheckerPaymentUnsuccessful, seenWebhookEvent } from '../services/checkerOrders';
 import { noteWebhookReceived, supplierWebhookSecret } from '../services/vasSupplier';
 import { constantTimeEqual, hmacSha256Hex } from '../providers/data/http';
-import { withDeferredNotices } from '../lib/subrequests';
+import { currentBudget, withDeferredNotices } from '../lib/subrequests';
 import type { Env } from '../types/env';
 
 export const webhooksRouter = new Hono<{ Bindings: Env }>();
@@ -312,11 +314,51 @@ webhooksRouter.post('/paystack', async (c) => {
   }
 
   console.log(`[paystack webhook] event=${event} reference=${reference}`);
-  // Keep this run's outside requests low: admin alert emails/SMS go out from the next minute's job.
-  return withDeferredNotices(() => handlePaystackEvent(c, event, data, reference, payload));
+  // Answer Paystack at once: record the event (one write), reply 200, and
+  // process it after the reply. If processing doesn't finish, the
+  // every-minute job picks the recorded event up. Processing is safe to
+  // repeat: an order is claimed for delivery once, a wallet credited once.
+  let eventId: string | null = null;
+  try {
+    eventId = await recordPaystackEvent(c.env, event, reference, rawBody);
+  } catch (err) {
+    // Couldn't record it: process now and let Paystack retry if that fails too.
+    console.error('[paystack webhook] could not record the event, processing inline:', err);
+    const res = await processPaystackEvent(c.env, event, data, reference, payload);
+    return c.json(res.body, res.ok ? 200 : 500);
+  }
+  const id = eventId;
+  c.executionCtx.waitUntil(
+    processPaystackEvent(c.env, event, data, reference, payload)
+      .then((res) => finishPaystackEvent(c.env, id, res))
+      .catch((err) => console.error('[paystack webhook] background processing failed:', err))
+      .finally(async () => {
+        // The reply has gone, so the request-limit check after it can't see this work: check here.
+        const b = currentBudget();
+        if (b?.hitLimit) await recordSubrequestLimitHit(c.env, b).catch(() => {});
+      }),
+  );
+  return c.json({ ok: true, reference, queued: true });
 });
 
-async function handlePaystackEvent(c: Context<{ Bindings: Env }>, event: string, data: Record<string, unknown>, reference: string, payload: Record<string, unknown>): Promise<Response> {
+/** Outcome of handling one Paystack event (logged and stored on the event record). */
+interface PaystackOutcome { ok: boolean; body: Record<string, unknown> }
+
+/** Handle one verified Paystack event; admin alerts are queued for the next minute. */
+export function processPaystackEvent(env: Env, event: string, data: Record<string, unknown>, reference: string, payload: Record<string, unknown>): Promise<PaystackOutcome> {
+  return withDeferredNotices(async () => {
+    const res = await handlePaystackEvent({ env, json: (body: Record<string, unknown>, status?: number) => ({ body, status: status ?? 200 }) }, event, data, reference, payload);
+    return { ok: res.status < 400 && res.body.reason !== 'internal_error', body: res.body };
+  });
+}
+
+/** The minimal context the handler needs (so it can also run from the cron). */
+interface HandlerCtx {
+  env: Env;
+  json: (body: Record<string, unknown>, status?: number) => { body: Record<string, unknown>; status: number };
+}
+
+async function handlePaystackEvent(c: HandlerCtx, event: string, data: Record<string, unknown>, reference: string, payload: Record<string, unknown>): Promise<{ body: Record<string, unknown>; status: number }> {
   try {
     // Results checker orders (pjk_): buy and deliver once paid.
     if (isCheckerOrderReference(reference)) {

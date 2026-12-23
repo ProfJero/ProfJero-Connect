@@ -3,7 +3,7 @@ import { gatewayAmountPesewas, type CustomerDataOrder, type DataOrder, type Data
 import { elitedata, EliteDataError } from '../providers/elitedataClient';
 import { initializeTransaction, refundTransaction, verifyTransaction } from '../providers/paystackClient';
 import { getBundle } from '../repositories/dataBundles';
-import { getOrder, getOrderByProviderOrderId, getOrderByReference, listHeldOrders, listOrdersPendingReconciliation, listOrdersToContinue, updateOrder } from '../repositories/dataOrders';
+import { getOrder, parseOrderDoc, getOrderByProviderOrderId, getOrderByReference, listHeldOrders, listOrdersPendingReconciliation, listOrdersToContinue, updateOrder } from '../repositories/dataOrders';
 import { getSettings } from './settings';
 import { notifyAdminsBySms } from './adminNotify';
 import { firestoreCreateDoc, firestoreQuery, runTransaction } from '../lib/firestore';
@@ -285,37 +285,40 @@ export async function confirmDataPayment(
   orderId: string,
   paid: { amountPesewas: number; currency: string },
 ): Promise<DataOrder> {
-  const order = await getOrder(env, orderId);
-  if (!order) throw new DomainError('Order not found.', 404);
-  // The gateway charged price + service charge (older orders: price only).
-  const expected = order.chargePesewas ?? order.amountPesewas ?? Math.round(order.sellPriceGhs * 100);
-
-  if (order.orderStatus === 'pending_payment') {
-    if (paid.amountPesewas !== expected || paid.currency.toUpperCase() !== 'GHS') {
-      await updateOrder(env, orderId, {
-        paymentStatus: 'paid',
-        needsReview: true,
-        providerError: `Amount mismatch: expected ${expected} GHS pesewas, gateway reported ${paid.amountPesewas} ${paid.currency}. Not delivered — needs review.`,
-      });
-      return (await getOrder(env, orderId))!;
-    }
-    // Paid and claimed for sending in one transaction: whoever wins sends it, once.
-    const claimed = await runTransaction(env, async (txn) => {
-      const doc = await txn.get('dataOrders', orderId);
-      if (!doc || doc.data.orderStatus !== 'pending_payment' || doc.data.providerSubmittedAt) return false;
-      const now = new Date().toISOString();
-      txn.write({
-        path: `dataOrders/${orderId}`,
-        fields: { paymentStatus: 'paid', paymentConfirmedAt: now, orderStatus: 'processing', providerSubmittedAt: now, needsReview: false, updatedAt: now },
-        updateFieldPaths: ['paymentStatus', 'paymentConfirmedAt', 'orderStatus', 'providerSubmittedAt', 'needsReview', 'updatedAt'],
-        precondition: doc.updateTime ? { updateTime: doc.updateTime } : { exists: true },
-      });
-      return true;
+  // One read, inside the claim: paid and claimed for sending in one
+  // transaction, so whoever wins sends it, once.
+  type Claim = { kind: 'claimed' | 'mismatch' | 'not_pending'; order: DataOrder };
+  const claim = await runTransaction<Claim | null>(env, async (txn) => {
+    const doc = await txn.get('dataOrders', orderId);
+    if (!doc) return null;
+    const order = parseOrderDoc(doc.id, doc.data);
+    if (order.orderStatus !== 'pending_payment' || order.providerSubmittedAt) return { kind: 'not_pending', order };
+    // The gateway charged price + service charge (older orders: price only).
+    const expected = order.chargePesewas ?? order.amountPesewas ?? Math.round(order.sellPriceGhs * 100);
+    if (paid.amountPesewas !== expected || paid.currency.toUpperCase() !== 'GHS') return { kind: 'mismatch', order };
+    const now = new Date().toISOString();
+    txn.write({
+      path: `dataOrders/${orderId}`,
+      fields: { paymentStatus: 'paid', paymentConfirmedAt: now, orderStatus: 'processing', providerSubmittedAt: now, needsReview: false, updatedAt: now },
+      updateFieldPaths: ['paymentStatus', 'paymentConfirmedAt', 'orderStatus', 'providerSubmittedAt', 'needsReview', 'updatedAt'],
+      precondition: doc.updateTime ? { updateTime: doc.updateTime } : { exists: true },
     });
-    if (claimed) {
-      const now = new Date().toISOString();
-      return afterClaim(env, orderId, 'checkout', { ...order, paymentStatus: 'paid', paymentConfirmedAt: now, orderStatus: 'processing', providerSubmittedAt: now, needsReview: false });
-    }
+    return { kind: 'claimed', order };
+  });
+  if (!claim) throw new DomainError('Order not found.', 404);
+  const { order } = claim;
+  if (claim.kind === 'mismatch') {
+    const expected = order.chargePesewas ?? order.amountPesewas ?? Math.round(order.sellPriceGhs * 100);
+    await updateOrder(env, orderId, {
+      paymentStatus: 'paid',
+      needsReview: true,
+      providerError: `Amount mismatch: expected ${expected} GHS pesewas, gateway reported ${paid.amountPesewas} ${paid.currency}. Not delivered — needs review.`,
+    });
+    return (await getOrder(env, orderId))!;
+  }
+  if (claim.kind === 'claimed') {
+    const now = new Date().toISOString();
+    return afterClaim(env, orderId, 'checkout', { ...order, paymentStatus: 'paid', paymentConfirmedAt: now, orderStatus: 'processing', providerSubmittedAt: now, needsReview: false });
   }
   return submitToProvider(env, orderId);
 }
