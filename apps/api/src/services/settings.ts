@@ -5,6 +5,7 @@ import {
   type PlatformSettings,
   type SettingsSection,
 } from '@profjero/shared';
+import { clearPublicMemo } from '../lib/publicMemo';
 import { firestoreBatchGet, firestoreUpdateDoc } from '../lib/firestore';
 import type { Env } from '../types/env';
 
@@ -75,6 +76,8 @@ export async function writeSettingsSection<S extends SettingsSection>(
     updatedBy: actor,
   });
   cache = null;
+  // Public answers built from settings (business details, catalogues) show the change at once in this isolate.
+  clearPublicMemo();
 }
 
 /** For tests: forget cached settings. */
