@@ -19,7 +19,7 @@ import { getSettings } from './settings';
 import { getProviderGuardState, logProviderCall, setCachedBalance, acquireProviderSlot } from './dataProviderGuard';
 import { notifyAdmins } from './adminNotify';
 import { resetAlertsCache } from './alerts';
-import { scoreProviders } from './routingPerformance';
+import { effectiveCost, getObservedCharges, scoreProviders, type ObservedCharge } from './routingPerformance';
 import type { Env } from '../types/env';
 
 /**
@@ -59,20 +59,29 @@ export async function getProviderPackages(env: Env, provider: DataProviderId): P
 
 /** Admin overrides per bundle: { ordermart: 'MTN-1GB' | 'none', … }. */
 export async function getMappingOverrides(env: Env, bundleId: string): Promise<Partial<Record<DataProviderId, string>>> {
-  return memoised(`map:${bundleId}`, async () => {
-    const doc = await firestoreGetDoc(env, 'bundleProviderMap', bundleId).catch(() => null);
-    const out: Partial<Record<DataProviderId, string>> = {};
-    for (const id of DATA_PROVIDER_IDS) {
-      const v = doc?.data[id];
-      if (typeof v === 'string' && v) out[id] = v;
+  return (await getAllMappingOverrides(env)).get(bundleId) ?? {};
+}
+
+/** Every bundle's overrides in one read (a read per bundle would use up the Free plan's 50 requests per run). */
+async function getAllMappingOverrides(env: Env): Promise<Map<string, Partial<Record<DataProviderId, string>>>> {
+  return memoised('map:all', async () => {
+    const docs = await firestoreQuery(env, 'bundleProviderMap', []).catch(() => []);
+    const all = new Map<string, Partial<Record<DataProviderId, string>>>();
+    for (const doc of docs) {
+      const out: Partial<Record<DataProviderId, string>> = {};
+      for (const id of DATA_PROVIDER_IDS) {
+        const v = doc.data[id];
+        if (typeof v === 'string' && v) out[id] = v;
+      }
+      all.set(doc.id, out);
     }
-    return out;
+    return all;
   });
 }
 
 export async function setMappingOverride(env: Env, bundleId: string, provider: DataProviderId, code: string | null, actor: string): Promise<void> {
   await firestoreUpdateDoc(env, 'bundleProviderMap', bundleId, { [provider]: code, updatedAt: new Date().toISOString(), updatedBy: actor });
-  memo.delete(`map:${bundleId}`);
+  memo.delete('map:all');
 }
 
 /** The provider network our bundle's network maps to. */
@@ -158,6 +167,7 @@ export async function chooseProviders(env: Env, order: DataOrder, skip: Set<Data
   const tried = providersTriedOf(order);
   const candidates: RoutingCandidate[] = [];
   const eligible: EligibleProvider[] = [];
+  let charges: Map<string, ObservedCharge> | undefined;
   for (const id of s.priority) {
     const c: RoutingCandidate = { provider: id, eligible: false, reason: '', packageCode: null, costGhs: null };
     candidates.push(c);
@@ -173,12 +183,16 @@ export async function chooseProviders(env: Env, order: DataOrder, skip: Set<Data
     const pkg = resolvePackage(bundle, id, (await getProviderPackages(env, id)).packages, overrides[id], s);
     if (!pkg) { c.reason = 'Bundle not offered (no package mapped)'; continue; }
     c.packageCode = pkg.code;
-    c.costGhs = pkg.costGhs;
-    if (pkg.costGhs > order.sellPriceGhs) { c.reason = `Cost GH₵${pkg.costGhs.toFixed(2)} is above our price GH₵${order.sellPriceGhs.toFixed(2)}`; continue; }
-    if (guard.cachedBalance !== null && guard.cachedBalance < pkg.costGhs) { c.reason = `Wallet GH₵${guard.cachedBalance.toFixed(2)} doesn't cover GH₵${pkg.costGhs.toFixed(2)}`; continue; }
+    // Route on what the provider really charges for this package lately; its list price until there are orders.
+    const cost = effectiveCost(charges ??= await getObservedCharges(env).catch(() => new Map()), id, pkg.code, pkg.costGhs);
+    c.costGhs = cost.costGhs;
+    c.listCostGhs = pkg.costGhs;
+    c.costSource = cost.source;
+    if (cost.costGhs > order.sellPriceGhs) { c.reason = `Cost GH₵${cost.costGhs.toFixed(2)} is above our price GH₵${order.sellPriceGhs.toFixed(2)}`; continue; }
+    if (guard.cachedBalance !== null && guard.cachedBalance < cost.costGhs) { c.reason = `Wallet GH₵${guard.cachedBalance.toFixed(2)} doesn't cover GH₵${cost.costGhs.toFixed(2)}`; continue; }
     c.eligible = true;
     c.reason = eligible.length === 0 ? 'First eligible in priority order' : 'Eligible (lower priority)';
-    eligible.push({ provider: id, packageCode: pkg.code, costGhs: pkg.costGhs });
+    eligible.push({ provider: id, packageCode: pkg.code, costGhs: cost.costGhs });
   }
   const decision: RoutingDecision = { mode: s.mode, at, chosen: eligible[0]?.provider ?? null, candidates };
   if ((s.mode === 'smart' || s.smartShadow) && eligible.length > 0) {

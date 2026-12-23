@@ -261,6 +261,8 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
   const matches = (data: Record<string, unknown>, f: FieldFilter) => {
     const actual = data[f.field.fieldPath];
     const expected = decodeValue(f.value);
+    // Like Firestore: range filters only match values of the same type (a null never matches a string range).
+    if (f.op !== 'EQUAL' && (actual === null || typeof actual !== typeof expected)) return false;
     switch (f.op) {
       case 'EQUAL':
         return actual === expected;

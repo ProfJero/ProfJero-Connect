@@ -1,3 +1,4 @@
+import { subrequestsLeft, withReserve } from '../lib/subrequests';
 import { noteSenderIdUse } from './senderIds';
 import { applyLedgerEntries, ensureWallet } from './wallet';
 import {
@@ -14,7 +15,7 @@ import { assertSenderIdAllowed } from './senderIds';
 import { describeContentBlock, getSegmentInfo, matchContentRules } from '@profjero/shared';
 import { DomainError } from '../lib/domainError';
 import { getSettings } from './settings';
-import { firestoreBatchWrite, firestoreGetDoc, runTransaction, type FirestoreWrite } from '../lib/firestore';
+import { firestoreBatchWrite, firestoreGetDoc, firestoreUpdateDoc, runTransaction, type FirestoreWrite } from '../lib/firestore';
 import { notifyProject } from './notifications';
 import { count, flushMetrics } from '../lib/monitor';
 import type { SendResult } from '../providers/sms';
@@ -254,8 +255,18 @@ export async function deliverBatch(env: Env, batchId: string, actor: string): Pr
   let chunkNo = 0;
   while (pending.length > 0) {
     if (Date.now() - started > TIME_BUDGET_MS) return; // resume job continues
-    const chunk = pending.slice(0, CHUNK);
-    pending = pending.slice(CHUNK);
+    // Workers Free plan: 50 outside requests per run. A chunk is marked (1),
+    // sent (one call per distinct text) and settled (up to 5); never start one
+    // that can't finish, so messages are never left "submitting". When too
+    // few requests are left, free the lease so the next minute's job resumes.
+    const room = Math.min(subrequestsLeft(), 10_000) - CHUNK_OVERHEAD_REQUESTS;
+    const chunk = takeChunk(pending, room);
+    if (chunk.length === 0) {
+      await withReserve(() => firestoreUpdateDoc(env, 'smsBatches', batchId, { leaseUntil: new Date().toISOString() })).catch(() => undefined);
+      console.log(`[sms] ${batchId}: continuing in the next run (request limit)`);
+      return;
+    }
+    pending = pending.slice(chunk.length);
     chunkNo += 1;
 
     // Mark in-flight and renew the lease before talking to the provider.
@@ -305,6 +316,25 @@ export async function deliverBatch(env: Env, batchId: string, actor: string): Pr
  * update in one transaction. Ledger IDs are per (batch, chunk, attempt
  * marker) and created with exists:false, so a retry can't double-apply.
  */
+/** Requests a chunk needs besides its provider calls: mark in flight (1) and settle (up to 5). */
+const CHUNK_OVERHEAD_REQUESTS = 6;
+
+/** The next records to send: at most CHUNK, with no more distinct texts than provider calls allowed. */
+export function takeChunk<T extends { message: string }>(pending: T[], providerCalls: number): T[] {
+  if (providerCalls < 1) return [];
+  const texts = new Set<string>();
+  const out: T[] = [];
+  for (const r of pending) {
+    if (out.length >= CHUNK) break;
+    if (!texts.has(r.message)) {
+      if (texts.size >= providerCalls) break;
+      texts.add(r.message);
+    }
+    out.push(r);
+  }
+  return out;
+}
+
 async function settleChunk(
   env: Env,
   batch: SmsBatch,

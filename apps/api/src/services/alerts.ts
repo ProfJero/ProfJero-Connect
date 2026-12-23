@@ -1,3 +1,4 @@
+import { getSubrequestStatus } from './subrequestAlerts';
 import { DATA_PROVIDER_NAMES } from '@profjero/shared';
 import { listProviderRefundsDue } from './dataRouting';
 import { listRefundsNeedingAction } from '../repositories/dataOrders';
@@ -229,6 +230,21 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       link: '/providers/data/providers?tab=refunds',
       count: overdue.length,
       latestAt: newest(overdue.map((a) => a.failedAt ?? a.sentAt)),
+    });
+  }
+
+  // A request or job that reached Cloudflare's per-run request limit (Workers Free: 50).
+  const sub = await getSubrequestStatus(env).catch(() => null);
+  if (sub?.lastHitAt && Date.now() - Date.parse(sub.lastHitAt) < 24 * 3600_000) {
+    alerts.push({
+      id: 'subrequest_limit',
+      type: 'subrequest_limit',
+      severity: 'error',
+      title: 'A job or request reached the per-run request limit',
+      body: `Latest: "${sub.lastLabel}" stopped at ${sub.lastCount} requests (${new Date(sub.lastHitAt).toUTCString()}). Work stopped at a safe point and continues on the next run; if this repeats, the plan's limit of 50 requests per run is too small for it. Clears 24 hours after the last time.`,
+      link: '/settings?tab=system',
+      count: 1,
+      latestAt: sub.lastHitAt,
     });
   }
 

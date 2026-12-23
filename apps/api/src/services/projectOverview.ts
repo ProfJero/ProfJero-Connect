@@ -1,4 +1,5 @@
 import { dataProfit, type DataOrder, type SmsBatch } from '@profjero/shared';
+import { feesFor, orderCostGhs, orderProvider } from './dataCost';
 import { firestoreQuery } from '../lib/firestore';
 import { getWalletForProject, listTransactions } from '../repositories/wallets';
 import { listBatchesSince } from '../repositories/sms';
@@ -69,7 +70,7 @@ export async function getProjectOverview(env: Env, projectId: string, days: numb
     }),
     panel(async () => {
       const orders = await listOrdersSince(env, projectId, since, 300);
-      return summariseData(orders, fees);
+      return summariseData(orders, fees, (provider) => feesFor(settings, provider));
     }),
     panel(async () => {
       const list = await listApiKeysForProject(env, projectId);
@@ -167,14 +168,14 @@ function summariseSms(batches: SmsBatch[], days: number, costPerUnitGhs: number 
   };
 }
 
-function summariseData(orders: DataOrder[], fees: { serviceChargePercent: number; gatewayFeePercent: number; providerDepositFeePercent: number }) {
+function summariseData(orders: DataOrder[], fees: { serviceChargePercent: number; gatewayFeePercent: number; providerDepositFeePercent: number }, feesOf?: (provider: string) => { providerDepositFeePercent: number }) {
   const delivered = orders.filter((o) => o.orderStatus === 'delivered');
   let sales = 0;
   let profit = 0;
   for (const o of delivered) {
     const price = (o.amountPesewas ?? Math.round(o.sellPriceGhs * 100)) / 100;
     sales += price;
-    profit += dataProfit({ priceGhs: price, providerCostGhs: o.actualCostGhs ?? o.providerCostGhs, chargedPesewas: o.chargePesewas ?? o.amountPesewas, fees }).profitGhs;
+    profit += dataProfit({ priceGhs: price, providerCostGhs: orderCostGhs(o), chargedPesewas: o.chargePesewas ?? o.amountPesewas, fees: { ...fees, ...(feesOf ? feesOf(orderProvider(o)) : {}) } }).profitGhs;
   }
   return {
     orders: orders.filter((o) => o.paymentStatus === 'paid').length,

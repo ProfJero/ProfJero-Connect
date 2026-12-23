@@ -10,7 +10,7 @@ import { formatDateTime, timeAgo } from '../../lib/datetime';
 import { cn } from '../../lib/utils';
 
 type ProviderId = 'elitedata' | 'ordermart' | 'dataplug';
-interface ProviderCfg { enabled: boolean; lowBalanceGhs: number | null; maxPerMinute: number }
+interface ProviderCfg { enabled: boolean; lowBalanceGhs: number | null; maxPerMinute: number; depositFeePercent?: number | null }
 interface RoutingSettings {
   mode: 'legacy' | 'priority' | 'smart';
   smartShadow: boolean;
@@ -49,7 +49,7 @@ interface ProviderRow {
   status: 'no_key' | 'circuit_open' | 'off' | 'active';
 }
 interface Overview { routing: RoutingSettings; providers: ProviderRow[] }
-interface CompareCell { provider: ProviderId; packageCode: string | null; source: string | null; override: string | null; costGhs: number | null; profitGhs: number | null; atOrAbovePrice: boolean }
+interface CompareCell { provider: ProviderId; packageCode: string | null; source: string | null; override: string | null; costGhs: number | null; listCostGhs?: number | null; costSource?: 'observed' | 'list' | null; costSamples?: number; profitGhs: number | null; atOrAbovePrice: boolean }
 interface CompareRow { bundleId: string; label: string; network: string; size: string; sellPriceGhs: number; onSale: boolean; providers: CompareCell[]; routerChoice: ProviderId | null }
 interface Comparison { mode: string; rows: CompareRow[]; packages: Record<ProviderId, Array<{ code: string; network: string; sizeGb: number | null; sizeText: string | null; costGhs: number }>> }
 interface RefundDue { id: string; orderId: string; provider: ProviderId; providerName: string; providerOrderId: string | null; owedGhs: number; failedAt: string | null; sentAt: string; overdue: boolean; failureCode: string | null }
@@ -259,6 +259,10 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
                       </label>
                     </div>
                   )}
+                  <label className="block text-[11px] font-semibold text-slate-700">Wallet top-up fee (%)
+                    <input type="number" min={0} max={20} step="0.01" placeholder="General setting" className={input} value={cfg.depositFeePercent ?? ''} onChange={(e) => editProvider(p.id, { depositFeePercent: e.target.value === '' ? null : Number(e.target.value) })} />
+                    <span className="block font-normal text-slate-600">What it costs you to add money to this provider&apos;s wallet. Empty uses the general setting (Settings → Payments).</span>
+                  </label>
                   <div className="flex flex-wrap gap-1.5">
                     {p.guard.open ? (
                       <button type="button" disabled={busy !== null} onClick={() => act(`resume:${p.id}`, `/admin/providers/data/routing/providers/${p.id}/resume`, `Resume ${p.name}? Only do this once the problem is fixed.`)} className={cn(btn, 'border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50')}>
@@ -582,6 +586,9 @@ function PricesTab({ canOperate }: { canOperate: boolean }) {
                         {c.packageCode ? (
                           <>
                             <div className={cn('font-semibold tabular-nums', c.atOrAbovePrice ? 'text-rose-800' : 'text-slate-900')}>{ghs(c.costGhs)}</div>
+                            <div className="text-[10.5px] text-slate-600">
+                              {c.costSource === 'observed' ? `actual, avg of last ${c.costSamples} · list ${ghs(c.listCostGhs ?? null)}` : 'list price'}
+                            </div>
                             <div className={cn('text-[11px] tabular-nums', (c.profitGhs ?? 0) < 0 ? 'text-rose-800 font-semibold' : 'text-emerald-800')}>profit {ghs(c.profitGhs)}</div>
                             <div className="text-[10.5px] text-slate-600 font-mono truncate max-w-[170px]" title={c.packageCode}>{c.packageCode} · {c.source}</div>
                           </>

@@ -1,4 +1,6 @@
 import { dataProfit, type FeeModel } from '@profjero/shared';
+import type { DataOrder } from '@profjero/shared';
+import { feesFor, orderCostGhs, orderProvider } from './dataCost';
 import { firestoreListDocs, firestoreQuery } from '../lib/firestore';
 import { getProviderRecord } from '../repositories/providers';
 import { getSettings } from './settings';
@@ -208,7 +210,7 @@ export async function getProfitReport(env: Env, days: number): Promise<ProfitRep
     }
     delivered++;
     if (o.guest === true || o.projectId === 'guest') guest++;
-    const p = dataProfit({ priceGhs: pricePes / 100, providerCostGhs: Number(o.actualCostGhs ?? o.providerCostGhs ?? 0), chargedPesewas: chargedPes, fees });
+    const p = dataProfit({ priceGhs: pricePes / 100, providerCostGhs: orderCostGhs(o as Parameters<typeof orderCostGhs>[0]), chargedPesewas: chargedPes, fees: feesFor(settings, orderProvider(o as { provider?: DataOrder['provider'] })) });
     dSales += p.priceGhs;
     dService += p.serviceChargeGhs;
     dCharged += p.chargedGhs;

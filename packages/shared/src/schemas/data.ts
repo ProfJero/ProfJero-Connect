@@ -128,6 +128,12 @@ export const DataOrderSchema = z.object({
   providersTried: z.array(z.string()).optional(),
   /** What the provider that delivered it actually charged us. */
   actualCostGhs: z.number().nullable().optional(),
+  /** Expected cost at the provider the order was last sent to (until the actual charge is known). */
+  routedCostGhs: z.number().nullable().optional(),
+  /** Handed over to a fresh run before trying the next provider (per-run request limit). */
+  continueAt: z.string().nullable().optional(),
+  continueSkip: z.array(z.string()).optional(),
+  continueFailMessage: z.string().nullable().optional(),
   /** Why the router chose the provider (admin only). */
   routing: z.record(z.unknown()).nullable().optional(),
   /** MTN number check at checkout: what was found and whether the buyer accepted the risk. */

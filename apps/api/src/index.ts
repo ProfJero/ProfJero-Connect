@@ -7,6 +7,8 @@ import { healthRouter } from './routers/health';
 import { adminRouter } from './routers/admin';
 import { v1Router, v1PublicRouter } from './routers/v1';
 import { webhooksRouter } from './routers/webhooks';
+import { parseLimit, runCounted } from './lib/subrequests';
+import { recordSubrequestLimitHit } from './services/subrequestAlerts';
 import { handleScheduled } from './services/cron';
 import { customerRouter } from './routers/customer';
 import { isAllowedOrigin } from './lib/origins';
@@ -70,12 +72,33 @@ app.route('/', healthRouter);
 // ---- Default export ----
 // The Worker serves HTTP via `fetch` and runs scheduled jobs via `scheduled`.
 export default {
-  fetch: app.fetch,
-  scheduled: async (...args: Parameters<typeof handleScheduled>) => {
-    try {
-      return await handleScheduled(...args);
-    } finally {
-      clearPublicMemo(); // jobs can pause data sales or change bundles
-    }
+  // Each request and each cron firing gets its own outside-request budget
+  // (Workers Free: 50). See lib/subrequests.ts.
+  fetch: (req: Request, env: Env, ctx: ExecutionContext) => {
+    const url = new URL(req.url);
+    // Webhook paths carry secret tokens: never put them in a log or status record.
+    const label = url.pathname.startsWith('/webhooks/') ? url.pathname.split('/').map((seg, i) => (i > 3 ? '…' : seg)).join('/') : url.pathname;
+    return runCounted(`${req.method} ${label}`, parseLimit(env.SUBREQUEST_LIMIT), async (budget) => {
+      const res = await app.fetch(req, env, ctx);
+      if (budget.hitLimit) await recordSubrequestLimitHit(env, budget);
+      if (env.ENVIRONMENT !== 'production') {
+        // Measured in tests: worst-case requests per customer path.
+        const out = new Response(res.body, res);
+        out.headers.set('x-subrequests', String(budget.count));
+        return out;
+      }
+      return res;
+    });
   },
+  scheduled: (controller: ScheduledController, env: Env, ctx: ExecutionContext) =>
+    runCounted(`cron ${controller.cron}`, parseLimit(env.SUBREQUEST_LIMIT), async (budget) => {
+      try {
+        return await handleScheduled(controller, env);
+      } finally {
+        clearPublicMemo(); // jobs can pause data sales or change bundles
+        if (budget.hitLimit) await recordSubrequestLimitHit(env, budget);
+        else if (budget.count > 30) console.log(`[subrequests] cron ${controller.cron} used ${budget.count} of ${budget.limit}`);
+        void ctx;
+      }
+    }),
 } satisfies ExportedHandler<Env>;

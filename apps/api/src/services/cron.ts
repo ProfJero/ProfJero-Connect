@@ -1,3 +1,4 @@
+import { emailSubrequestHits } from './subrequestAlerts';
 import { reconcileUnknownRecords } from './reconciliation';
 import { recordJobRun } from './systemStatus';
 import { refreshProviderBalances } from './providerBalance';
@@ -34,6 +35,8 @@ export async function handleScheduled(
   console.log(`[cron] trigger fired: ${cron} at ${new Date().toISOString()}`);
 
   if (cron === '* * * * *') {
+    // Paid data orders first: they're waiting on a provider attempt.
+    await runDataHandoffs(env);
     await runDispatcher(env);
     await runQuarterHourSlot(env, new Date(controller.scheduledTime || Date.now()).getUTCMinutes());
     await flushMetrics(env);
@@ -76,17 +79,16 @@ export async function runQuarterHourSlot(env: Env, minute: number): Promise<void
     case 6: await runDeliveryPoll(env); break;
     case 8: await runBalanceRefresh(env); break;
     case 10: await checkIncidents(env); break;
-    default: break;
+    case 12: await emailSubrequestHits(env).catch((err) => console.error('[cron] request-limit alert email failed:', jobErrorSummary(err), err)); break;
+    // Spare minutes: a further small batch of delivery checks, so a backlog
+    // clears within hours on the Workers Free plan (50 outside requests per
+    // run; each record costs 1–6 database calls).
+    default: await runDeliveryPoll(env, DELIVERY_POLL_BATCH, false); break;
   }
 }
 
-/**
- * Records checked per run (every 15 minutes). Arkesel answers up to 100 in
- * one call; each record then costs 1–6 database calls, well inside the
- * per-invocation request allowance. If the allowance is ever reached, the
- * check stops cleanly and the rest wait for the next run.
- */
-const DELIVERY_POLL_BATCH = 200;
+/** Records checked per run. The check also stops cleanly at the per-run request limit. */
+const DELIVERY_POLL_BATCH = 8;
 
 /**
  * Every minute: continue SMS deliveries whose background worker stopped,
@@ -298,11 +300,13 @@ async function runPaymentExpiry(env: Env): Promise<void> {
 }
 
 /** Every 30 min: settle messages that never got a delivery receipt. */
-async function runDeliveryPoll(env: Env, limit = DELIVERY_POLL_BATCH): Promise<void> {
+async function runDeliveryPoll(env: Env, limit = DELIVERY_POLL_BATCH, heartbeat = true): Promise<void> {
   const started = Date.now();
   try {
     const { pollPendingDeliveries } = await import('./deliveryPoll');
     const r = await pollPendingDeliveries(env, limit);
+    // Small batches run most minutes: record the heartbeat when it did work or on its quarter-hour slot.
+    if (!heartbeat && r.polled === 0) return;
     await recordJobRun(env, 'deliveryPoll', {
       lastRunAt: new Date().toISOString(),
       ok: true,
@@ -343,8 +347,9 @@ async function runDataProviderSync(env: Env): Promise<void> {
     const { syncProviderPrices, checkProviderRefundsDue } = await import('./dataRouting');
     const sync = await syncProviderPrices(env);
     const due = await checkProviderRefundsDue(env);
-    const { refreshProviderPerformance } = await import('./routingPerformance');
+    const { refreshProviderPerformance, refreshObservedCharges } = await import('./routingPerformance');
     const perf = await refreshProviderPerformance(env).catch((err) => { console.error('[cron] provider performance failed:', jobErrorSummary(err), err); return null; });
+    await refreshObservedCharges(env).catch((err) => console.error('[cron] observed charges failed:', jobErrorSummary(err), err));
     await recordJobRun(env, 'dataProviders', {
       lastRunAt: new Date().toISOString(),
       ok: !Object.values(sync).some((v) => v.startsWith('error')),
@@ -354,6 +359,17 @@ async function runDataProviderSync(env: Env): Promise<void> {
   } catch (err) {
     console.error('[cron] data provider sync failed:', jobErrorSummary(err), err);
     await recordJobRun(env, 'dataProviders', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
+  }
+}
+
+/** Orders a run handed over before trying the next provider (request limit). */
+async function runDataHandoffs(env: Env): Promise<void> {
+  try {
+    const { continueHandedOffOrders } = await import('./dataOrders');
+    const r = await continueHandedOffOrders(env);
+    if (r.continued > 0) console.log(`[cron] continued ${r.continued} handed-over data order(s)`);
+  } catch (err) {
+    console.error('[cron] data order hand-over failed:', jobErrorSummary(err), err);
   }
 }
 

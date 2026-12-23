@@ -1,3 +1,4 @@
+import { withReserve } from '../lib/subrequests';
 import type { MiddlewareHandler } from 'hono';
 import { firestoreCreateDoc, firestoreQuery } from '../lib/firestore';
 import type { AuthVariables, Env } from '../types/env';
@@ -141,7 +142,8 @@ export const auditMiddleware: MiddlewareHandler<{ Bindings: Env; Variables: Auth
   const summary = `${action}${targetId ? ` · ${targetId}` : ''}`;
 
   try {
-    await firestoreCreateDoc(c.env, COLLECTION, {
+    // May use the request reserve: the record of an admin action must not be lost to the per-run limit.
+    await withReserve(() => firestoreCreateDoc(c.env, COLLECTION, {
       actorUid: admin.uid,
       actorEmail: admin.email,
       actorRole: admin.role,
@@ -155,7 +157,7 @@ export const auditMiddleware: MiddlewareHandler<{ Bindings: Env; Variables: Auth
       details,
       requestId: c.get('requestId') ?? null,
       createdAt: new Date().toISOString(),
-    });
+    }));
   } catch (err) {
     // Never fail the admin's action because the audit write failed — but
     // make it loud in the logs.

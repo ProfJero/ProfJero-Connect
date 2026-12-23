@@ -285,6 +285,7 @@ export const AdminAlertSchema = z.object({
     'data_orders_review',
     'data_orders_held',
     'email_failing',
+    'subrequest_limit',
     'data_provider_paused',
     'data_refunds_failed',
     'payments_pending',

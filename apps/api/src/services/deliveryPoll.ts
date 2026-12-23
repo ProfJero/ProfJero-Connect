@@ -1,3 +1,4 @@
+import { isSubrequestLimitError, subrequestsLeft } from '../lib/subrequests';
 import { fetchBatchReports } from '../providers/arkeselClient';
 import { findSubmittedRecordsToPoll, updateRecord } from '../repositories/sms';
 import { applyDeliveryStatus, mapArkeselStatus } from './deliveryStatus';
@@ -25,6 +26,9 @@ export async function pollPendingDeliveries(env: Env, limit = 200): Promise<{ po
   let stillPending = 0;
   let unknown = 0;
   for (const record of records) {
+    // A record costs up to 6 requests (status, wallet settle, notification):
+    // never start one the run can't finish; the next run takes the rest.
+    if (subrequestsLeft() < 7) break;
     const report = reports.get(record.providerMessageId!);
     try {
       if (!report) {
@@ -43,7 +47,7 @@ export async function pollPendingDeliveries(env: Env, limit = 200): Promise<{ po
       console.error(`[delivery poll] record ${record.id} failed: ${msg.slice(0, 200)}`);
       // Out of outside requests for this run: every further call would fail
       // too. Stop; the rest are picked up by the next run.
-      if (/subrequest/i.test(msg)) break;
+      if (isSubrequestLimitError(err)) break;
     }
   }
   return { polled: records.length, updated, stillPending, unknownToProvider: unknown };

@@ -80,6 +80,74 @@ let perfMemo: { rows: ProviderPerformance[]; at: number } | null = null;
 
 export function clearPerformanceMemo(): void {
   perfMemo = null;
+  chargeMemo = null;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Actual charges: what each provider really charged for a package
+// ─────────────────────────────────────────────────────────────────────
+
+/** Delivered orders looked at per provider and package, and how far back. */
+const CHARGE_SAMPLES = 10;
+const CHARGE_WINDOW_DAYS = 30;
+
+export interface ObservedCharge {
+  provider: DataProviderId;
+  packageCode: string;
+  /** Average of the last (up to 10) actual charges, in GH₵. */
+  avgGhs: number;
+  n: number;
+  lastAt: string;
+}
+
+let chargeMemo: { map: Map<string, ObservedCharge>; at: number } | null = null;
+
+export const chargeKey = (provider: string, packageCode: string) => `${provider}|${packageCode}`;
+
+/** Recompute recent actual charges per provider and package (cron, with the delivery record). */
+export async function refreshObservedCharges(env: Env): Promise<ObservedCharge[]> {
+  const since = new Date(Date.now() - CHARGE_WINDOW_DAYS * 86400_000).toISOString();
+  const docs = await firestoreQuery(env, 'dataOrderAttempts', [{ field: 'createdAt', op: 'GREATER_THAN_OR_EQUAL', value: since }], { limit: MAX_ATTEMPTS });
+  const groups = new Map<string, Array<{ ghs: number; at: string }>>();
+  for (const d of docs) {
+    const a = d.data as Record<string, unknown>;
+    const provider = String(a.provider ?? '');
+    if (!DATA_PROVIDER_IDS.includes(provider as DataProviderId) || a.status !== 'delivered') continue;
+    const ghs = Number(a.chargedGhs);
+    if (a.chargedGhs === null || a.chargedGhs === undefined || !Number.isFinite(ghs) || ghs <= 0 || !a.packageCode) continue;
+    const k = chargeKey(provider, String(a.packageCode));
+    const list = groups.get(k) ?? [];
+    list.push({ ghs, at: String(a.deliveredAt ?? a.sentAt ?? '') });
+    groups.set(k, list);
+  }
+  const rows: ObservedCharge[] = [...groups.entries()].map(([k, list]) => {
+    const recent = list.sort((x, y) => y.at.localeCompare(x.at)).slice(0, CHARGE_SAMPLES);
+    const [provider, ...code] = k.split('|');
+    return {
+      provider: provider as DataProviderId,
+      packageCode: code.join('|'),
+      avgGhs: Math.round((recent.reduce((t, x) => t + x.ghs, 0) / recent.length) * 10000) / 10000,
+      n: recent.length,
+      lastAt: recent[0].at,
+    };
+  });
+  await firestoreUpdateDoc(env, 'providerStats', 'charges', { rows, windowDays: CHARGE_WINDOW_DAYS, computedAt: new Date().toISOString() });
+  chargeMemo = { map: new Map(rows.map((r) => [chargeKey(r.provider, r.packageCode), r])), at: Date.now() };
+  return rows;
+}
+
+export async function getObservedCharges(env: Env): Promise<Map<string, ObservedCharge>> {
+  if (chargeMemo && Date.now() - chargeMemo.at < 60_000) return chargeMemo.map;
+  const doc = await firestoreGetDoc(env, 'providerStats', 'charges');
+  const rows = (Array.isArray(doc?.data.rows) ? doc!.data.rows : []) as ObservedCharge[];
+  chargeMemo = { map: new Map(rows.map((r) => [chargeKey(r.provider, r.packageCode), r])), at: Date.now() };
+  return chargeMemo.map;
+}
+
+/** Cost to route on: recent actual charges for this package when there are any, else the list price. */
+export function effectiveCost(charges: Map<string, ObservedCharge>, provider: DataProviderId, packageCode: string, listCostGhs: number): { costGhs: number; source: 'observed' | 'list'; samples: number } {
+  const o = charges.get(chargeKey(provider, packageCode));
+  return o ? { costGhs: o.avgGhs, source: 'observed', samples: o.n } : { costGhs: listCostGhs, source: 'list', samples: 0 };
 }
 
 export async function getProviderPerformance(env: Env): Promise<{ rows: ProviderPerformance[]; computedAt: string | null; windowDays: number | null }> {

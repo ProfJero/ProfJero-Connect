@@ -32,6 +32,8 @@ interface AdminDataOrder {
   gatewayFeeGhs?: number;
   totalCostGhs?: number;
   providerCostGhs: number;
+  /** Cost at the provider that handled the order (actual charge when known). */
+  costGhs?: number;
   profitGhs?: number;
   marginGhs: number;
   paymentStatus: 'pending' | 'paid' | 'failed' | 'abandoned';
@@ -372,7 +374,7 @@ export function DataOrdersPage() {
                         <td className="px-4 py-3 font-mono text-slate-800 whitespace-nowrap">{phone(o.recipientNumber)}</td>
                         <td className="px-4 py-3 text-right whitespace-nowrap">
                           <div className="font-semibold text-slate-900 tabular-nums">{ghs(o.amountGhs)}</div>
-                          <div className="text-[11px] text-slate-600 tabular-nums">cost {ghs(o.providerCostGhs)}</div>
+                          <div className="text-[11px] text-slate-600 tabular-nums">cost {ghs(o.costGhs ?? o.providerCostGhs)}</div>
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap tabular-nums">
                           <span className={cn('font-semibold', !paid || o.orderStatus === 'refunded' ? 'text-slate-500' : p >= 0 ? 'text-emerald-700' : 'text-rose-700')}>
@@ -434,7 +436,7 @@ export function DataOrdersPage() {
                               <Detail label="Payment" value={o.paymentStatus} />
                               <Detail label="Customer paid (with service charge)" value={o.chargedGhs != null ? ghs(o.chargedGhs) : ghs(o.amountGhs)} />
                               <Detail label="Gateway fee" value={o.gatewayFeeGhs != null ? ghs(o.gatewayFeeGhs) : '—'} />
-                              <Detail label="Cost incl. top-up fee" value={o.totalCostGhs != null ? ghs(o.totalCostGhs) : ghs(o.providerCostGhs)} />
+                              <Detail label="Cost incl. top-up fee" value={o.totalCostGhs != null ? ghs(o.totalCostGhs) : ghs(o.costGhs ?? o.providerCostGhs)} />
                               <Detail label="Real profit" value={ghs(p)} />
                               <Detail label="Provider order" value={o.providerOrderId ?? '—'} mono />
                               <Detail label="Provider status" value={o.providerStatus ?? '—'} />
