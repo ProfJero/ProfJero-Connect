@@ -1490,3 +1490,13 @@ legacy (no longer used for checkout).
 - `robots.txt` allows public pages and disallows signed-in routes; `sitemap.xml` lists the public pages.
 - Google verification file `google86d60813283da0a7.html` is in `public/` and served byte-for-byte by the worker (Pages would otherwise 308 *.html to the bare path).
 - Admin site: `X-Robots-Tag: noindex, nofollow` on every response (plus the existing meta tag and `Disallow: /`).
+
+## EliteDataGH brought level with OrderMart and DataPlug (23 Dec 2026)
+- Prices: Sync prices reads EliteDataGH's live price list (GET /api/v1/bundles) into `providerPackages/elitedata`. Routing and the comparison use the live cost for the bundle with the same id; the Data Bundles catalogue cost is only the fallback, labelled "catalogue cost". Package mapping overrides work for it too.
+- Controls: its card has Low wallet alert and Max requests / min (`dataRouting.providers.elitedata`). The old general `payments.dataProviderMaxPerMinute` is no longer used. PR #21 protections are unchanged.
+- The hourly balance job now goes through the provider guard (skipped while paused, rate-limited, logged). Before, it read EliteDataGH's balance directly, even while paused.
+- "Check key (balance only)" works while a provider is paused: one balance read, rate-limited and logged (`trigger: admin:key-check`), never an order.
+- Delivery record: EliteDataGH orders from before per-attempt records are counted from the orders (submitted → completed); number problems are left out.
+
+## Ideas for later
+- A cash wallet that pays for any service (data, results checkers, airtime), alongside today's SMS-unit wallet.

@@ -46,6 +46,7 @@ interface ProviderRow {
   packages: number;
   packagesSyncedAt: string | null;
   last24h: { orders: number; delivered: number; failed: number; successRate: number | null; typicalMinutes: number | null; p90Minutes: number | null };
+  record?: { windowDays: number | null; computedAt: string | null; delivered: number; failed: number; successRate: number | null; typicalMinutes: number | null };
   status: 'no_key' | 'circuit_open' | 'off' | 'active';
 }
 interface Overview { routing: RoutingSettings; providers: ProviderRow[] }
@@ -230,13 +231,27 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
                 </div>
                 <div>
                   <dt className="text-slate-600 font-semibold">Typical delivery</dt>
-                  <dd className="font-bold text-slate-900">{p.last24h.typicalMinutes != null ? `${p.last24h.typicalMinutes} min` : '—'}</dd>
-                  {p.last24h.p90Minutes != null && <dd className="text-[11px] text-slate-600">90% within {p.last24h.p90Minutes} min</dd>}
+                  <dd className="font-bold text-slate-900">
+                    {p.last24h.typicalMinutes != null ? `${p.last24h.typicalMinutes} min` : p.record?.typicalMinutes != null ? `${p.record.typicalMinutes} min` : '—'}
+                  </dd>
+                  {p.last24h.p90Minutes != null ? (
+                    <dd className="text-[11px] text-slate-600">90% within {p.last24h.p90Minutes} min</dd>
+                  ) : p.last24h.typicalMinutes == null && p.record?.typicalMinutes != null ? (
+                    <dd className="text-[11px] text-slate-600">last {p.record.windowDays ?? 30} days</dd>
+                  ) : null}
                 </div>
                 <div>
                   <dt className="text-slate-600 font-semibold">Packages</dt>
-                  <dd className="font-bold text-slate-900">{p.id === 'elitedata' ? 'Catalogue' : p.packages}</dd>
-                  <dd className="text-[11px] text-slate-600">{p.packagesSyncedAt ? `synced ${timeAgo(p.packagesSyncedAt)}` : p.id === 'elitedata' ? 'Data Bundles → Sync' : 'never synced'}</dd>
+                  <dd className="font-bold text-slate-900">{p.packagesSyncedAt ? p.packages : p.id === 'elitedata' ? 'Catalogue prices' : p.packages}</dd>
+                  <dd className="text-[11px] text-slate-600">{p.packagesSyncedAt ? `synced ${timeAgo(p.packagesSyncedAt)}` : p.id === 'elitedata' ? 'Sync prices for live costs' : 'never synced'}</dd>
+                </div>
+                <div className="col-span-2">
+                  <dt className="text-slate-600 font-semibold">Delivery record{p.record?.windowDays ? ` (last ${p.record.windowDays} days)` : ''}</dt>
+                  <dd className="text-slate-900">
+                    {p.record && p.record.delivered + p.record.failed > 0
+                      ? `${p.record.delivered} delivered · ${p.record.failed} failed · ${p.record.successRate}% delivered`
+                      : 'No finished orders yet'}
+                  </dd>
                 </div>
                 <div className="col-span-2">
                   <dt className="text-slate-600 font-semibold">Requests this minute</dt>
@@ -249,7 +264,6 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
                     <input type="checkbox" checked={cfg.enabled} disabled={!p.configured} onChange={(e) => editProvider(p.id, { enabled: e.target.checked })} />
                     Send orders to {p.name}
                   </label>
-                  {p.id !== 'elitedata' && (
                     <div className="grid grid-cols-2 gap-2">
                       <label className="text-[11px] font-semibold text-slate-700">Low wallet alert (GH₵)
                         <input type="number" min={0} step="1" className={input} value={cfg.lowBalanceGhs ?? ''} onChange={(e) => editProvider(p.id, { lowBalanceGhs: e.target.value === '' ? null : Number(e.target.value) })} />
@@ -258,7 +272,6 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
                         <input type="number" min={1} max={600} className={input} value={cfg.maxPerMinute} onChange={(e) => editProvider(p.id, { maxPerMinute: Number(e.target.value) || 1 })} />
                       </label>
                     </div>
-                  )}
                   <label className="block text-[11px] font-semibold text-slate-700">Wallet top-up fee (%)
                     <input type="number" min={0} max={20} step="0.01" placeholder="General setting" className={input} value={cfg.depositFeePercent ?? ''} onChange={(e) => editProvider(p.id, { depositFeePercent: e.target.value === '' ? null : Number(e.target.value) })} />
                     <span className="block font-normal text-slate-600">What it costs you to add money to this provider&apos;s wallet. Empty uses the general setting (Settings → Payments).</span>
@@ -273,12 +286,12 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
                         {busy === `pause:${p.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PauseCircle className="w-3.5 h-3.5" />} Pause
                       </button>
                     )}
-                    {p.configured && !p.guard.open && (
-                      <button type="button" disabled={busy !== null} onClick={() => act(`bal:${p.id}`, `/admin/providers/data/routing/providers/${p.id}/balance`)} className={cn(btn, 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50')}>
-                        {busy === `bal:${p.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wallet className="w-3.5 h-3.5" />} Balance
+                    {p.configured && (
+                      <button type="button" disabled={busy !== null} title={p.guard.open ? 'Reads the balance only, to check the API key. Nothing is ordered.' : undefined} onClick={() => act(`bal:${p.id}`, `/admin/providers/data/routing/providers/${p.id}/balance`)} className={cn(btn, 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50')}>
+                        {busy === `bal:${p.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wallet className="w-3.5 h-3.5" />} {p.guard.open ? 'Check key (balance only)' : 'Balance'}
                       </button>
                     )}
-                    {p.configured && !p.guard.open && p.id !== 'elitedata' && (
+                    {p.configured && !p.guard.open && (
                       <button type="button" disabled={busy !== null} onClick={() => act(`sync:${p.id}`, `/admin/providers/data/routing/providers/${p.id}/sync`)} className={cn(btn, 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50')}>
                         {busy === `sync:${p.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} Sync prices
                       </button>
@@ -580,22 +593,24 @@ function PricesTab({ canOperate }: { canOperate: boolean }) {
                   <td className="px-3 py-2.5 text-right font-semibold text-slate-900 tabular-nums">{ghs(r.sellPriceGhs)}</td>
                   {ids.map((id) => {
                     const c = r.providers.find((x) => x.provider === id)!;
-                    const options = id === 'elitedata' ? [] : (data.packages[id] ?? []);
+                    const options = data.packages[id] ?? [];
                     return (
                       <td key={id} className={cn('px-3 py-2.5 min-w-[160px]', c.atOrAbovePrice && 'bg-rose-50')}>
                         {c.packageCode ? (
                           <>
                             <div className={cn('font-semibold tabular-nums', c.atOrAbovePrice ? 'text-rose-800' : 'text-slate-900')}>{ghs(c.costGhs)}</div>
                             <div className="text-[10.5px] text-slate-600">
-                              {c.costSource === 'observed' ? `actual, avg of last ${c.costSamples} · list ${ghs(c.listCostGhs ?? null)}` : 'list price'}
+                              {c.costSource === 'observed'
+                                ? `actual, avg of last ${c.costSamples} · list ${ghs(c.listCostGhs ?? null)}`
+                                : c.source === 'catalog' ? 'catalogue cost (sync for live price)' : 'live list price'}
                             </div>
                             <div className={cn('text-[11px] tabular-nums', (c.profitGhs ?? 0) < 0 ? 'text-rose-800 font-semibold' : 'text-emerald-800')}>profit {ghs(c.profitGhs)}</div>
-                            <div className="text-[10.5px] text-slate-600 font-mono truncate max-w-[170px]" title={c.packageCode}>{c.packageCode} · {c.source}</div>
+                            <div className="text-[10.5px] text-slate-600 font-mono truncate max-w-[170px]" title={c.packageCode}>{c.packageCode} · {c.source === 'catalog' ? 'catalogue' : c.source}</div>
                           </>
                         ) : (
                           <div className="text-[11px] text-slate-600">{c.override === 'none' ? 'Excluded' : 'No matching package'}</div>
                         )}
-                        {canOperate && id !== 'elitedata' && (
+                        {canOperate && (
                           <select
                             aria-label={`${NAMES[id]} package for ${r.network} ${r.size}`}
                             className="mt-1 w-full max-w-[170px] rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px] text-slate-900"

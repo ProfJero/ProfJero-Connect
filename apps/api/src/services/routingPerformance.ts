@@ -56,6 +56,30 @@ export async function refreshProviderPerformance(env: Env): Promise<ProviderPerf
     else if (a.status === 'not_accepted') row.notAccepted++;
     acc.set(k, row);
   }
+  // Older EliteDataGH orders were sent before per-attempt records existed: count them
+  // from the orders themselves, so its record isn't empty. Number problems are left out.
+  const withAttempts = new Set(docs.map((d) => String(d.data.orderId ?? '')));
+  const legacy = await firestoreQuery(env, 'dataOrders', [{ field: 'createdAt', op: 'GREATER_THAN_OR_EQUAL', value: since }], { limit: MAX_ATTEMPTS }).catch(() => []);
+  for (const d of legacy) {
+    const o = d.data as Record<string, unknown>;
+    if (withAttempts.has(d.id) || !o.providerSubmittedAt) continue;
+    if ((o.provider ?? 'elitedata') !== 'elitedata' || Array.isArray(o.providersTried)) continue;
+    const network = canonicalNetwork(String(o.network ?? '')) ?? String(o.network ?? '?');
+    const k = keyOf('elitedata', network);
+    const row = acc.get(k) ?? { provider: 'elitedata' as DataProviderId, network, attempts: 0, delivered: 0, failed: 0, notAccepted: 0, minutes: [] };
+    if (o.orderStatus === 'delivered') {
+      row.attempts++;
+      row.delivered++;
+      const t0 = Date.parse(String(o.providerSubmittedAt));
+      const t1 = Date.parse(String(o.completedAt ?? ''));
+      if (Number.isFinite(t0) && Number.isFinite(t1) && t1 >= t0) row.minutes.push((t1 - t0) / 60_000);
+    } else if (o.orderStatus === 'failed' || o.orderStatus === 'refunded') {
+      if (/invalid|not (a )?valid|not eligible|number|recipient/i.test(String(o.providerError ?? ''))) continue;
+      row.attempts++;
+      row.failed++;
+    } else continue;
+    acc.set(k, row);
+  }
   const rows: ProviderPerformance[] = [...acc.values()].map((r) => {
     const done = r.delivered + r.failed;
     const med = median(r.minutes);

@@ -54,6 +54,7 @@ async function overview(env: Env) {
   const { dataRouting } = await getSettings(env);
   const dayAgo = new Date(Date.now() - 86400_000).toISOString();
   const attempts = await firestoreQuery(env, 'dataOrderAttempts', [{ field: 'sentAt', op: 'GREATER_THAN_OR_EQUAL', value: dayAgo }], { limit: 1000 }).catch(() => []);
+  const perf = await getProviderPerformance(env).catch(() => ({ rows: [], computedAt: null, windowDays: null }));
   const providers = await Promise.all(DATA_PROVIDER_IDS.map(async (id) => {
     const a = DATA_PROVIDERS[id];
     const [guard, pk, minute] = await Promise.all([getProviderGuardState(env, id), getProviderPackages(env, id), providerCallsThisMinute(env, id)]);
@@ -75,7 +76,7 @@ async function overview(env: Env) {
       enabled: cfg.enabled,
       priority: dataRouting.priority.indexOf(id),
       lowBalanceGhs: cfg.lowBalanceGhs,
-      maxPerMinute: id === 'elitedata' ? (await getSettings(env)).payments.dataProviderMaxPerMinute : cfg.maxPerMinute,
+      maxPerMinute: cfg.maxPerMinute,
       usedThisMinute: minute,
       guard,
       balance: guard.cachedBalance,
@@ -91,6 +92,15 @@ async function overview(env: Env) {
         typicalMinutes: q(0.5),
         p90Minutes: q(0.9),
       },
+      // Longer delivery record (all networks), from the smart-routing statistics.
+      record: (() => {
+        const rows = perf.rows.filter((r) => r.provider === id);
+        const delivered = rows.reduce((n, r) => n + r.delivered, 0);
+        const failed = rows.reduce((n, r) => n + r.failed, 0);
+        const meds = rows.filter((r) => r.medianMinutes !== null && r.delivered > 0);
+        const typical = meds.length ? Math.round((meds.reduce((n, r) => n + r.medianMinutes! * r.delivered, 0) / meds.reduce((n, r) => n + r.delivered, 0)) * 10) / 10 : null;
+        return { windowDays: perf.windowDays, computedAt: perf.computedAt, delivered, failed, successRate: delivered + failed ? Math.round((delivered / (delivered + failed)) * 1000) / 10 : null, typicalMinutes: typical };
+      })(),
       status: !a.configured(env) ? 'no_key' : guard.open ? 'circuit_open' : !cfg.enabled ? 'off' : 'active',
     };
   }));
@@ -116,9 +126,9 @@ adminDataProvidersRouter.post('/providers/:id/pause', OPERATORS, async (c) => {
 adminDataProvidersRouter.post('/providers/:id/balance', OPERATORS, async (c) => {
   const id = providerParam(c.req.param('id'));
   if (!DATA_PROVIDERS[id].configured(c.env)) throw new HTTPException(409, { message: `${DATA_PROVIDER_NAMES[id]} has no API key configured.` });
-  if ((await getProviderGuardState(c.env, id)).open) throw new HTTPException(409, { message: `${DATA_PROVIDER_NAMES[id]} is paused. Resume it first.` });
+  // Allowed while paused: a balance read checks the API key without ordering anything (rate-limited and logged).
   try {
-    const bal = await refreshProviderBalance(c.env, id);
+    const bal = await refreshProviderBalance(c.env, id, { readOnlyWhilePaused: true });
     if (bal === null) throw new HTTPException(429, { message: 'Request limit reached for this minute. Try again shortly.' });
   } catch (err) {
     if (err instanceof HTTPException) throw err;
@@ -130,7 +140,6 @@ adminDataProvidersRouter.post('/providers/:id/balance', OPERATORS, async (c) => 
 
 adminDataProvidersRouter.post('/providers/:id/sync', OPERATORS, async (c) => {
   const id = providerParam(c.req.param('id'));
-  if (id === 'elitedata') throw new HTTPException(400, { message: 'EliteDataGH prices sync from Data Bundles → Sync.' });
   const r = await syncProviderPrices(c.env, { force: true, only: id });
   if (r[id]?.startsWith('error')) throw new HTTPException(502, { message: `${DATA_PROVIDER_NAMES[id]}: ${r[id]}` });
   return c.json({ result: r[id], ...(await overview(c.env)) });
@@ -179,7 +188,7 @@ adminDataProvidersRouter.put('/mapping', OPERATORS, async (c) => {
   const provider = providerParam(typeof body?.provider === 'string' ? body.provider : undefined);
   const code = body?.code === null || body?.code === '' ? null : typeof body?.code === 'string' ? body.code.slice(0, 120) : undefined;
   if (!bundleId || code === undefined) throw new HTTPException(400, { message: 'bundleId and code (a package code, "none", or null for automatic) are required.' });
-  if (code && code !== 'none' && provider !== 'elitedata') {
+  if (code && code !== 'none') {
     const { packages } = await getProviderPackages(c.env, provider);
     if (!packages.some((p) => p.code === code)) throw new HTTPException(400, { message: `${DATA_PROVIDER_NAMES[provider]} has no package "${code}". Sync its prices first.` });
   }

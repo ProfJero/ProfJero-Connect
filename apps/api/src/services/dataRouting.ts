@@ -113,8 +113,12 @@ export function resolvePackage(
   s: DataRoutingSettings,
 ): ResolvedPackage | null {
   if (provider === 'elitedata') {
+    // Our catalogue is EliteDataGH's own bundle list: same id. Its live price list wins over the catalogue cost.
     if (override === 'none' || !bundle.active) return null;
-    return { code: bundle.id, costGhs: bundle.providerCostGhs, source: 'catalog' };
+    const code = override ?? bundle.id;
+    const live = packages.find((x) => x.code === code);
+    if (live) return { code, costGhs: live.costGhs, source: override ? 'override' : 'auto' };
+    return override ? null : { code: bundle.id, costGhs: bundle.providerCostGhs, source: 'catalog' };
   }
   if (override === 'none') return null;
   if (override) {
@@ -266,25 +270,25 @@ export async function adoptedProviderOrderIds(env: Env, provider: DataProviderId
 // Price lists and balances (cron)
 // ─────────────────────────────────────────────────────────────────────
 
-async function gatedCall<T>(env: Env, provider: DataProviderId, kind: 'packages' | 'balance', fn: () => Promise<T>): Promise<T | null> {
-  const slot = await acquireProviderSlot(env, provider);
+async function gatedCall<T>(env: Env, provider: DataProviderId, kind: 'packages' | 'balance', fn: () => Promise<T>, opts: { readOnlyWhilePaused?: boolean; trigger?: string } = {}): Promise<T | null> {
+  const slot = await acquireProviderSlot(env, provider, { readOnlyWhilePaused: opts.readOnlyWhilePaused && kind === 'balance' });
   if (!slot.ok) return null;
   const t0 = Date.now();
   try {
     const r = await fn();
-    await logProviderCall(env, { provider, kind, orderId: null, recipient: null, attempt: null, trigger: 'cron:sync', httpStatus: 200, outcome: 'ok', message: null, ms: Date.now() - t0 });
+    await logProviderCall(env, { provider, kind, orderId: null, recipient: null, attempt: null, trigger: opts.trigger ?? 'cron:sync', httpStatus: 200, outcome: 'ok', message: null, ms: Date.now() - t0 });
     return r;
   } catch (err) {
     const status = (err as { status?: number | null }).status ?? null;
-    await logProviderCall(env, { provider, kind, orderId: null, recipient: null, attempt: null, trigger: 'cron:sync', httpStatus: status, outcome: 'error', message: err instanceof Error ? err.message : String(err), ms: Date.now() - t0 });
+    await logProviderCall(env, { provider, kind, orderId: null, recipient: null, attempt: null, trigger: opts.trigger ?? 'cron:sync', httpStatus: status, outcome: 'error', message: err instanceof Error ? err.message : String(err), ms: Date.now() - t0 });
     throw err;
   }
 }
 
 /** Refresh one provider's balance (and alert once when it drops below its threshold). */
-export async function refreshProviderBalance(env: Env, provider: DataProviderId): Promise<number | null> {
+export async function refreshProviderBalance(env: Env, provider: DataProviderId, opts: { readOnlyWhilePaused?: boolean } = {}): Promise<number | null> {
   const { dataRouting: s } = await getSettings(env);
-  const bal = await gatedCall(env, provider, 'balance', () => DATA_PROVIDERS[provider].balance(env));
+  const bal = await gatedCall(env, provider, 'balance', () => DATA_PROVIDERS[provider].balance(env), { ...opts, trigger: opts.readOnlyWhilePaused ? 'admin:key-check' : undefined });
   if (bal === null) return null;
   const guard = await getProviderGuardState(env, provider);
   const threshold = s.providers[provider].lowBalanceGhs;
@@ -307,7 +311,7 @@ export async function refreshProviderBalance(env: Env, provider: DataProviderId)
 export async function syncProviderPrices(env: Env, opts: { force?: boolean; only?: DataProviderId } = {}): Promise<Record<string, string>> {
   const { dataRouting: s } = await getSettings(env);
   const out: Record<string, string> = {};
-  for (const id of ['ordermart', 'dataplug'] as const) {
+  for (const id of DATA_PROVIDER_IDS) {
     if (opts.only && opts.only !== id) continue;
     const a = DATA_PROVIDERS[id];
     if (!a.configured(env)) { out[id] = 'no key'; continue; }
@@ -337,7 +341,7 @@ async function checkPriceAlerts(env: Env): Promise<void> {
   const { dataRouting: s } = await getSettings(env);
   const bundles = (await listAllBundles(env)).filter((b) => b.availableToCustomers && b.active);
   const lines: string[] = [];
-  for (const id of ['ordermart', 'dataplug'] as const) {
+  for (const id of DATA_PROVIDER_IDS) {
     if (!s.providers[id].enabled) continue;
     const pk = (await getProviderPackages(env, id)).packages;
     for (const b of bundles) {

@@ -185,19 +185,21 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       id: 'data_provider_paused',
       type: 'data_provider_paused',
       severity: 'error',
-      title: 'Data provider requests are stopped',
-      body: `${dataGuard.openReason ?? 'Stopped.'} New data purchases are paused and nothing is sent to the provider. Fix the provider problem, then click "Resume provider" in Data Orders.`,
-      link: '/providers/data/orders',
+      title: settings.dataRouting.mode === 'legacy' ? 'Data provider requests are stopped' : 'EliteDataGH requests are stopped',
+      body: settings.dataRouting.mode === 'legacy'
+        ? `${dataGuard.openReason ?? 'Stopped.'} New data purchases are paused and nothing is sent to the provider. Fix the provider problem, then click "Resume provider" in Data Orders.`
+        : `${dataGuard.openReason ?? 'Stopped.'} Nothing is sent to EliteDataGH; orders go to the other enabled providers. Fix the problem, then click Resume on its card in Data providers.`,
+      link: settings.dataRouting.mode === 'legacy' ? '/providers/data/orders' : '/providers/data/providers',
       count: 1,
       latestAt: dataGuard.openedAt ?? new Date().toISOString(),
     });
   }
 
   // OrderMart / DataPlug: circuit open, wallet low.
-  for (const { id, g } of otherGuards) {
-    if (!settings.dataRouting.providers[id].enabled) continue;
+  for (const { id, g } of [...otherGuards, { id: 'elitedata' as const, g: dataGuard }]) {
+    if (!settings.dataRouting.providers[id].enabled && !(id === 'elitedata' && settings.dataRouting.mode === 'legacy')) continue;
     const name = DATA_PROVIDER_NAMES[id];
-    if (g.open) {
+    if (g.open && id !== 'elitedata') {
       alerts.push({
         id: `data_provider_paused_${id}`,
         type: 'data_provider_paused',

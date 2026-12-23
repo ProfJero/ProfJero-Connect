@@ -32,6 +32,13 @@ async function setPayments(patch: Record<string, unknown>) {
   const r = await call('PUT', '/admin/settings/payments', { token: root, body: { ...cur.body.settings.payments, ...patch } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
 }
+/** EliteDataGH's requests per minute: its card in Data providers (dataRouting.providers.elitedata). */
+async function setEliteRpm(n: number) {
+  const cur = await call('GET', '/admin/settings', { token: root });
+  const dr = cur.body.settings.dataRouting;
+  const r = await call('PUT', '/admin/settings/dataRouting', { token: root, body: { ...dr, providers: { ...dr.providers, elitedata: { ...dr.providers.elitedata, maxPerMinute: n } } } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+}
 /** Fresh provider guard: circuit closed, no failures, a full request budget. */
 function resetGuard() {
   cloud.put('systemStatus/dataProvider', { open: false, consecutiveFailures: 0, minute: '', minuteCount: 0 });
@@ -44,6 +51,7 @@ function age(orderId: string, minutes = 16) {
 // The older suites below run many orders in one minute: give them room.
 // The protections themselves are tested in "Protecting the provider account".
 await setPayments({ dataProviderMaxPerMinute: 120, dataCircuitThreshold: 20 });
+await setEliteRpm(120);
 
 let seq = 0;
 const ikey = () => `data-${Date.now()}-${++seq}-xxxx`;
@@ -802,6 +810,7 @@ async function paidOrder(number: string) {
   return order.id;
 }
 const purchasesTo = (number: string) => cloud.dataProvider.purchases.filter((p) => p.recipientNumber === number).length;
+await setEliteRpm(20);
 await setPayments({ dataProviderMaxPerMinute: 20, dataCircuitThreshold: 3, dataMaxRetries: 3, dataAutoRetryOnBalance: true });
 
 await step('a rejected number is final: refunded at once with the reason, sent exactly once, never retried', async () => {
@@ -916,7 +925,7 @@ await step('temporary failures: at most 3 retries, 15 min → 1 h → 3 h apart,
 
 await step('global limit: no more than N provider requests a minute; the rest wait quietly and go out next minute', async () => {
   resetGuard();
-  await setPayments({ dataProviderMaxPerMinute: 2 });
+  await setEliteRpm(2);
   cloud.dataProvider.mode = 'processing';
   const emailsBefore = cloud.emails.length;
   // buy() refills the budget, so pay three orders after creating them.
@@ -939,7 +948,7 @@ await step('global limit: no more than N provider requests a minute; the rest wa
   cloud.put(`dataOrders/${ids[2]}`, { ...cloud.get(`dataOrders/${ids[2]}`)!, nextRetryAt: new Date(Date.now() - 1000).toISOString() });
   await runHeld(h.env);
   assert.equal(cloud.get(`dataOrders/${ids[2]}`)!.orderStatus, 'processing');
-  await setPayments({ dataProviderMaxPerMinute: 20 });
+  await setEliteRpm(20);
 });
 
 await step('circuit breaker: 3 rejections in a row stop every request, pause sales, alert the admin; resume restarts', async () => {

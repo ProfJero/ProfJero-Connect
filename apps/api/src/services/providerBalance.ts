@@ -1,6 +1,6 @@
 import { fetchBalance } from '../providers/arkeselClient';
 import { createProvider, getProviderRecord, listProviderRecords, updateProvider } from '../repositories/providers';
-import { elitedata } from '../providers/elitedataClient';
+import { refreshProviderBalance } from './dataRouting';
 import { getSettings } from './settings';
 import { notifyAdmins } from './adminNotify';
 import type { Env } from '../types/env';
@@ -16,16 +16,19 @@ export async function refreshProviderBalances(env: Env): Promise<string> {
   // Data provider wallet: at most hourly (one provider call + one write).
   const data = all.find((p) => p.driver === 'elitedata');
   if (env.ELITEDATA_API_KEY && data && (!data.balanceCheckedAt || Date.now() - new Date(data.balanceCheckedAt).getTime() > 55 * 60_000)) {
+    // Through the provider guard like every other request: skipped while paused,
+    // counted against its per-minute limit, logged, low-wallet alert from its card.
     try {
-      const bal = await elitedata.getBalance(env);
-      await updateProvider(env, data.id, { mainBalanceGhs: Math.max(0, bal.balance), balanceCheckedAt: new Date().toISOString() }, 'system:cron');
-      parts.push(`${data.id}: GH₵${bal.balance.toFixed(2)}`);
-      if (bal.balance < 50 && (data.mainBalanceGhs === null || data.mainBalanceGhs >= 50)) {
-        await notifyAdmins(env, 'emailOnProviderLowBalance', `Data provider wallet is low`, `${data.id} has GH₵${bal.balance.toFixed(2)} left. Top it up so customer data orders don't fail.`);
+      const bal = await refreshProviderBalance(env, 'elitedata');
+      if (bal === null) {
+        parts.push(`${data.id}: skipped (paused or request limit)`);
+      } else {
+        await updateProvider(env, data.id, { mainBalanceGhs: Math.max(0, bal), balanceCheckedAt: new Date().toISOString() }, 'system:cron');
+        parts.push(`${data.id}: GH₵${bal.toFixed(2)}`);
       }
     } catch (err) {
       parts.push(`${data.id}: fetch failed`);
-      console.error('[balance] data provider balance failed:', err);
+      console.error('[balance] data provider balance failed:', err instanceof Error ? err.message : err);
     }
   }
   if (env.SMS_PROVIDER !== 'arkesel' || !env.ARKESEL_API_KEY) return parts.join('; ') || 'skipped (no live provider configured)';
