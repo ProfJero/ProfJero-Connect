@@ -422,7 +422,7 @@ export function ReportsPage() {
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">Reports</h1>
-          <p className="text-xs text-slate-600 mt-0.5">SMS and data bundles are reported separately, each with its own profit. The overview adds them up.</p>
+          <p className="text-xs text-slate-600 mt-0.5">SMS, data bundles and results checkers are reported separately, each with its own profit. The overview adds them up.</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 shadow-xs">
