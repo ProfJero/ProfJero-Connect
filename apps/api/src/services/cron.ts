@@ -90,6 +90,17 @@ export async function runQuarterHourSlot(env: Env, minute: number): Promise<void
     // Results checkers: retries, stalled purchases and the end of holds (about every 5 minutes).
     case 0: case 5: case 11: await runCheckerQueue(env); break;
     case 13: await runSupplierBalance(env); break;
+    case 9: {
+      // Orders marked delivered on the customer's word: ask the provider until it confirms (or alert on a failure).
+      try {
+        const { checkManualDeliveries } = await import('./dataOrders');
+        const n = await checkManualDeliveries(env);
+        if (n) console.log(`[cron] checked ${n} manually delivered order(s) with the provider`);
+      } catch (err) {
+        console.error('[cron] manual delivery check failed:', jobErrorSummary(err));
+      }
+      break;
+    }
     // Spare minutes: a further small batch of delivery checks, so a backlog
     // clears within hours on the Workers Free plan (50 outside requests per
     // run; each record costs 1–6 database calls).

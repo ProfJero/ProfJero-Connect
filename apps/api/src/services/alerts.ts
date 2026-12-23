@@ -195,6 +195,21 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
     });
   }
 
+  // Marked delivered on the customer's word, then the provider reported a failure or refund.
+  const disputed = await firestoreQuery(env, 'dataOrders', [{ field: 'deliveryDisputeOpen', op: 'EQUAL', value: true }], { limit: 20 }).catch(() => []);
+  if (disputed.length) {
+    alerts.push({
+      id: 'data_delivery_disputed',
+      type: 'data_delivery_disputed',
+      severity: 'error',
+      title: `${disputed.length} order${disputed.length === 1 ? '' : 's'} marked delivered, but the provider reports failure`,
+      body: 'These were marked delivered on the customer\'s word. The provider now reports a failure or refund. Check with the customer; refund from the payment gateway if the bundle didn\'t arrive, then click "Checked" on the order.',
+      link: '/providers/data/orders?filter=disputed',
+      count: disputed.length,
+      latestAt: disputed.map((d) => String((d.data.manualDeliveryDisputed as { at?: string } | null)?.at ?? '')).sort().at(-1) || new Date().toISOString(),
+    });
+  }
+
   // OrderMart / DataPlug: circuit open, wallet low.
   for (const { id, g } of [...otherGuards, { id: 'elitedata' as const, g: dataGuard }]) {
     if (!settings.dataRouting.providers[id].enabled && !(id === 'elitedata' && settings.dataRouting.mode === 'legacy')) continue;
