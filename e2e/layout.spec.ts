@@ -76,7 +76,7 @@ test.describe('layout fills the screen @layout', () => {
         await page.setViewportSize({ width: 1440, height: HEIGHT });
         await page.goto(`${CUSTOMER_URL}${path}`);
         await page.locator('[data-app-scroll] main').first().waitFor({ timeout: 15_000 });
-        await page.waitForLoadState('networkidle').catch(() => {});
+        await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
         expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(theme === 'dark');
         for (const w of WIDTHS) {
           await page.setViewportSize({ width: w, height: HEIGHT });
@@ -94,7 +94,7 @@ test.describe('layout fills the screen @layout', () => {
       await page.setViewportSize({ width: 1440, height: HEIGHT });
       await page.goto(`${ADMIN_URL}${path}`);
       await page.locator('[data-app-scroll] main').first().waitFor({ timeout: 15_000 });
-      await page.waitForLoadState('networkidle').catch(() => {});
+      await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
       for (const w of WIDTHS) {
         await page.setViewportSize({ width: w, height: HEIGHT });
         await page.waitForTimeout(60);

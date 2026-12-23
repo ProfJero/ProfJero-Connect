@@ -5,7 +5,7 @@ import { Topbar } from './Topbar';
 import { AdminDataProvider } from '../../lib/adminData';
 
 const SUBTITLES: Record<string, string> = {
-  '/dashboard': "Here's what's happening with your SMS platform today.",
+  '/dashboard': "Here's how every service is doing.",
   '/projects': 'Manage your projects, clients and SMS integrations from one place.',
   '/sms-logs': 'Monitor and manage all SMS activity across your projects.',
   '/wallets': 'Manage project balances, units and transactions across all your clients.',

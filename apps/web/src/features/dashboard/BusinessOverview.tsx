@@ -249,7 +249,7 @@ export function SalesChart({ data }: { data: BusinessOverviewData }) {
           </table>
         </div>
       ) : empty ? (
-        <p className="h-56 flex items-center justify-center text-xs text-slate-600">No sales in this period yet.</p>
+        <p className="h-28 flex items-center justify-center text-xs text-slate-600">No sales in this period yet.</p>
       ) : (
         <div className="h-64" role="img" aria-label={`Daily sales by service, ${rows.length} days. Use "Show as table" for the figures.`}>
           <ResponsiveContainer width="100%" height="100%">
