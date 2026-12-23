@@ -114,7 +114,7 @@ export async function createHarness(envOverrides: Partial<Env> = {}): Promise<Ha
     if (!subrequestTrace.enabled) {
       subrequestTrace.enabled = true;
       process.on('exit', () => {
-        const norm = (l: string) => l.replace(/pjd_[a-f0-9]{24}/g, ':order').replace(/\/(cs|pay|tx|sid|proj|pkg)_[A-Za-z0-9_-]+/g, '/:id').replace(/[0-9a-f]{20,}/g, ':id');
+        const norm = (l: string) => l.replace(/pj[dk]_[a-f0-9]{24}/g, ':order').replace(/\/(cs|pay|tx|sid|proj|pkg)_[A-Za-z0-9_-]+/g, '/:id').replace(/[0-9a-f]{20,}/g, ':id');
         for (const b of subrequestTrace.runs) appendFileSync(process.env.SUBREQ_REPORT!, `${norm(b.label)}\t${b.count}\t${(b.urls ?? []).join(' | ')}\n`);
       });
     }

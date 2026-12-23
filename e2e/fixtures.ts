@@ -103,6 +103,7 @@ export const test = base.extend<{ problems: string[] }>({
   problems: [
     async ({ page }, use) => {
       const problems: string[] = [];
+      await fetch(`${API}/__test/reset-limits`);
       await fakeFirebaseAuth(page);
       page.on('pageerror', (e) => problems.push(`pageerror ${page.url()}: ${e.message}`));
       page.on('console', (m) => {

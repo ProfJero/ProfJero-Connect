@@ -80,6 +80,9 @@ export async function runQuarterHourSlot(env: Env, minute: number): Promise<void
     case 8: await runBalanceRefresh(env); break;
     case 10: await checkIncidents(env); break;
     case 12: await emailSubrequestHits(env).catch((err) => console.error('[cron] request-limit alert email failed:', jobErrorSummary(err), err)); break;
+    // Results checkers: retries, stalled purchases and the end of holds (about every 5 minutes).
+    case 0: case 5: case 11: await runCheckerQueue(env); break;
+    case 13: await runSupplierBalance(env); break;
     // Spare minutes: a further small batch of delivery checks, so a backlog
     // clears within hours on the Workers Free plan (50 outside requests per
     // run; each record costs 1–6 database calls).
@@ -112,6 +115,29 @@ async function runDispatcher(env: Env): Promise<void> {
   } catch (err) {
     console.error('[cron] dispatcher failed:', jobErrorSummary(err), err);
     await recordJobRun(env, 'dispatcher', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
+  }
+}
+
+/** Paid results checkers still to buy: retry, continue, or refund at the end of the hold. */
+async function runCheckerQueue(env: Env): Promise<void> {
+  const started = Date.now();
+  try {
+    const { processCheckerQueue } = await import('./checkerOrders');
+    const r = await processCheckerQueue(env);
+    await recordJobRun(env, 'checkerOrders', { lastRunAt: new Date().toISOString(), ok: true, summary: `checked=${r.checked} delivered=${r.delivered} refunded=${r.refunded} review=${r.review}`, durationMs: Date.now() - started });
+  } catch (err) {
+    console.error('[cron] checker queue failed:', jobErrorSummary(err));
+    await recordJobRun(env, 'checkerOrders', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
+  }
+}
+
+/** iDataGH wallet balance (and the low-balance alert), every 15 minutes. */
+async function runSupplierBalance(env: Env): Promise<void> {
+  try {
+    const { refreshSupplierBalance } = await import('./vasSupplier');
+    await refreshSupplierBalance(env, 'cron');
+  } catch (err) {
+    console.error('[cron] iDataGH balance failed:', jobErrorSummary(err));
   }
 }
 

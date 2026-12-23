@@ -1,4 +1,5 @@
 import { DataRoutingSettingsSchema, DEFAULT_DATA_ROUTING, type DataRoutingSettings } from './dataProviders';
+import { CheckerSettingsSchema, DEFAULT_CHECKER_SETTINGS, type CheckerSettings } from './checkers';
 import { tidyAddress } from '../lib/business';
 import { z } from 'zod';
 import { AdminRoleSchema, AdminStatusSchema } from './admin';
@@ -145,7 +146,7 @@ export const SecuritySettingsSchema = z.object({
 });
 export type SecuritySettings = z.infer<typeof SecuritySettingsSchema>;
 
-export const SETTINGS_SECTIONS = ['general', 'sms', 'payments', 'notifications', 'security', 'dataRouting'] as const;
+export const SETTINGS_SECTIONS = ['general', 'sms', 'payments', 'notifications', 'security', 'dataRouting', 'checkers'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export const SettingsSchemas = {
@@ -155,6 +156,7 @@ export const SettingsSchemas = {
   notifications: NotificationSettingsSchema,
   security: SecuritySettingsSchema,
   dataRouting: DataRoutingSettingsSchema,
+  checkers: CheckerSettingsSchema,
 } as const;
 
 export interface PlatformSettings {
@@ -164,6 +166,7 @@ export interface PlatformSettings {
   notifications: NotificationSettings;
   security: SecuritySettings;
   dataRouting: DataRoutingSettings;
+  checkers: CheckerSettings;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -225,6 +228,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
     customerRequestsPerMinute: 300,
   },
   dataRouting: DEFAULT_DATA_ROUTING,
+  checkers: DEFAULT_CHECKER_SETTINGS,
 };
 
 // ─────────────────────────────────────────────────────────────────────
@@ -300,6 +304,11 @@ export const AdminAlertSchema = z.object({
     'payments_pending',
     'data_provider_low',
     'data_provider_refunds_due',
+    'checker_orders_held',
+    'checker_orders_review',
+    'checker_refunds_failed',
+    'checker_supplier_low',
+    'checker_sms_failed',
   ]),
   severity: z.enum(['info', 'warning', 'error']),
   title: z.string(),

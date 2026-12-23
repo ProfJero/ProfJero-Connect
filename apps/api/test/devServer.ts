@@ -12,6 +12,7 @@
  * Test-only endpoints (this file only — never part of the deployed Worker):
  *   GET  /__test/token?uid=&email=   mint a Firebase-style ID token
  *   GET  /__test/approve?value=      approve a Sender ID
+ *   GET  /__test/reset-limits        forget rate-limit counters (each browser test starts fresh)
  *   GET  /__test/paid                gateway marks pending payments paid
  *   GET  /__test/stale-payment       a 3-day-old unpaid top-up (returns its reference)
  *   GET  /__test/email?failures=n    set the outgoing-email health record
@@ -27,6 +28,7 @@ import worker from '../src/index';
 import { approveSenderIdValue } from '../src/services/senderIds';
 import { resetAlertsCache } from '../src/services/alerts';
 import { resetSettingsCache } from '../src/services/settings';
+import { resetMemoryLimits } from '../src/lib/rateLimit';
 import type { Env } from '../src/types/env';
 import { createFakeCloud } from './fakeCloud';
 
@@ -54,6 +56,9 @@ const env: Env = {
   ORDERMART_WEBHOOK_SECRET: 'whsec_dev',
   ORDERMART_WEBHOOK_TOKEN: 'omtok_dev_abcdefghijkl',
   DATAPLUG_API_KEY: 'dp_dev',
+  IDATAGH_API_KEY: 'idg_dev',
+  IDATAGH_WEBHOOK_TOKEN: 'igwh_dev_abcdefghijkl',
+  CHECKER_PIN_KEY: 'dev-checker-pin-key-0123456789abcdef',
   RESEND_API_KEY: 're_test',
   EMAIL_FROM: 'ProfJero Connect <test@example.com>',
   CUSTOMER_APP_URL: 'http://localhost:5174',
@@ -169,6 +174,13 @@ createServer(async (req, res) => {
         cloud.put('settings/dataRouting', { ...cur, mtnNotApprovedPolicy: policy });
         resetSettingsCache();
       }
+      res.writeHead(200, cors).end('ok');
+      return;
+    }
+    if (url.pathname === '/__test/reset-limits') {
+      // All browser tests share one address; one test's traffic must not spill into the next.
+      resetMemoryLimits();
+      for (const k of [...cloud.docs.keys()]) if (k.startsWith('rateLimits/')) cloud.docs.delete(k);
       res.writeHead(200, cors).end('ok');
       return;
     }

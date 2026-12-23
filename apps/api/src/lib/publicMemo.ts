@@ -26,6 +26,7 @@ export async function publicMemo<T>(key: string, ttlMs: number, load: () => Prom
 }
 
 /** Forget everything (tests, and after an admin change in this isolate). */
-export function clearPublicMemo() {
-  store.clear();
+export function clearPublicMemo(key?: string) {
+  if (key) store.delete(key);
+  else store.clear();
 }

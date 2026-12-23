@@ -5,7 +5,8 @@ import {
   type PlatformSettings,
   type SettingsSection,
 } from '@profjero/shared';
-import { firestoreGetDoc, firestoreUpdateDoc } from '../lib/firestore';
+import { clearPublicMemo } from '../lib/publicMemo';
+import { firestoreBatchGet, firestoreUpdateDoc } from '../lib/firestore';
 import type { Env } from '../types/env';
 
 /**
@@ -31,9 +32,10 @@ export async function getSettingsWithMeta(
     return { settings: cache.value, meta: cache.meta };
   }
 
-  const docs = await Promise.all(
-    SETTINGS_SECTIONS.map((s) => firestoreGetDoc(env, 'settings', s)),
-  );
+  // One request for every section (each separate read counts against the per-run request limit).
+  const found = await firestoreBatchGet(env, 'settings', [...SETTINGS_SECTIONS]);
+  const byId = new Map(found.map((d) => [d.id, d]));
+  const docs = SETTINGS_SECTIONS.map((s) => byId.get(s) ?? null);
   const settings = structuredClone(DEFAULT_SETTINGS) as PlatformSettings;
   const meta = {} as SettingsMeta;
 
@@ -74,6 +76,8 @@ export async function writeSettingsSection<S extends SettingsSection>(
     updatedBy: actor,
   });
   cache = null;
+  // Public answers built from settings (business details, catalogues) show the change at once in this isolate.
+  clearPublicMemo();
 }
 
 /** For tests: forget cached settings. */

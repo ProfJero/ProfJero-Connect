@@ -1,3 +1,4 @@
+import { CheckersPage } from './features/checkers/CheckersPage';
 import { MonitoringPage } from './features/monitoring/MonitoringPage';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { RouteTitle } from './components/RouteTitle';
@@ -69,6 +70,7 @@ export default function App() {
                   path="/providers/:providerId"
                   element={<ProviderDetailPage />}
                 />
+              <Route path="/checkers" element={<CheckersPage />} />
               <Route path="/reports" element={<ReportsPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/monitoring" element={<MonitoringPage />} />

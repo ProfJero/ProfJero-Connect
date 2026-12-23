@@ -18,6 +18,7 @@ export * from './schemas/settings';
 export * from './schemas/campaigns';
 export * from './schemas/data';
 export * from './schemas/dataProviders';
+export * from './schemas/checkers';
 export * from './lib/networks';
 export * from './lib/senderIdCheck';
 export * from './lib/senderIdStatus';

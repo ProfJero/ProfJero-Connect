@@ -25,3 +25,8 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+
+# A results checker order page shows a PIN to its buyer: never index or cache it.
+/checkers/orders/*
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-store

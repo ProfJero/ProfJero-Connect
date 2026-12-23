@@ -80,6 +80,7 @@ export default {
       const fc = { waitUntil: (p) => ctx?.waitUntil?.(p), deadline: Date.now() + FILL_BUDGET_MS };
       const paths = page === 'home' ? ['/v1/pricing', '/public/data/bundles', '/public/home'] : page === 'pricing' || page === 'data' ? ['/v1/pricing', '/public/data/bundles'] : [];
       for (const path of paths) cachedApi(env, fc, path, path === '/public/home' ? 5 * 60_000 : 60_000).catch(() => {});
+      if (page === 'checkers') return withSecurityHeaders(await fillCheckers(res, env, fc));
       let out = page === 'data' ? res : await fillBusiness(res, env, fc);
       if (page === 'home') out = await fillHome(out, env, fc);
       else if (page === 'pricing' || page === 'data') out = await fillPricing(out, env, fc);
@@ -92,7 +93,7 @@ export default {
 function publicPageKind(path) {
   if (path === '/') return 'home';
   const p = path.replace(/\/+$/, '').replace(/\.html$/, '');
-  return p === '/terms' || p === '/privacy' || p === '/pricing' || p === '/data' ? p.slice(1) : null;
+  return p === '/terms' || p === '/privacy' || p === '/pricing' || p === '/data' || p === '/checkers' ? p.slice(1) : null;
 }
 
 /** Forward to the API with the /api prefix removed. Method, headers and body pass through. */
@@ -243,6 +244,34 @@ async function fillPricing(res, env, ctx) {
       element(el) {
         if (!sms && !data) return;
         el.setInnerContent(pjRenderSummary(sms, data), { html: true });
+        el.removeAttribute('data-pending');
+      },
+    })
+    .transform(res);
+  const final = new Response(out.body, out);
+  final.headers.set('Cache-Control', 'public, max-age=60');
+  return final;
+}
+
+/* ---------- results checkers ---------- */
+
+const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** Prices table for /checkers, from GET /public/checkers. Never names the supplier. */
+export function pjRenderCheckers(cat) {
+  const items = Array.isArray(cat?.items) ? cat.items : [];
+  if (!items.some((i) => i.available)) return '<p>Results checkers are temporarily unavailable. Please check back soon.</p>';
+  const rows = items.map((i) => `<tr><td>${escHtml(i.name)}</td><td>${i.available && typeof i.priceGhs === 'number' ? `GH₵${i.priceGhs.toFixed(2)}` : 'Temporarily unavailable'}</td></tr>`).join('');
+  return `<table><thead><tr><th scope="col">Exam</th><th scope="col">Price</th></tr></thead><tbody>${rows}</tbody></table><p><a href="/checkers">Buy a checker</a></p>`;
+}
+
+async function fillCheckers(res, env, ctx) {
+  const cat = await cachedApi(env, ctx, '/public/checkers', 60_000);
+  const out = new HTMLRewriter()
+    .on('[data-live="checkers"]', {
+      element(el) {
+        if (!cat) return;
+        el.setInnerContent(pjRenderCheckers(cat), { html: true });
         el.removeAttribute('data-pending');
       },
     })

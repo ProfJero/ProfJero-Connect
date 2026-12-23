@@ -9,9 +9,9 @@
  * Copy rule: networks (MTN, Telecel, AirtelTigo) are fine to name; our
  * suppliers and payment gateway are not.
  */
-import { MessageSquare, Wifi, Smartphone, Code2, type LucideIcon } from 'lucide-react';
+import { MessageSquare, Wifi, Smartphone, Code2, GraduationCap, type LucideIcon } from 'lucide-react';
 
-export type ServiceId = 'sms' | 'data' | 'airtime' | 'api';
+export type ServiceId = 'sms' | 'data' | 'checkers' | 'airtime' | 'api';
 
 export interface ServiceLink {
   label: string;
@@ -108,6 +108,32 @@ export const SERVICES: ServiceDef[] = [
       { label: 'My orders', path: '/services/data/orders' },
     ],
     highlights: ['All major networks', 'Delivered in seconds', 'Mobile money or card', 'Full refund if not delivered'],
+    kind: 'service',
+  },
+  {
+    id: 'checkers',
+    name: 'Results checkers',
+    tagline: 'BECE and WASSCE checker PINs',
+    description:
+      'Buy a BECE or WASSCE results checker and get the serial and PIN on screen right after payment, and by SMS. Refunded in full if we can\'t get it.',
+    icon: GraduationCap,
+    accent: {
+      tile: 'bg-blue-50 text-[#1764e0] dark:bg-blue-500/15 dark:text-blue-300',
+      solid: 'bg-[#1764e0] hover:bg-[#1257c7] text-white',
+      text: 'text-[#1764e0] dark:text-blue-300',
+      gradient: 'from-blue-50 to-white dark:from-blue-500/10 dark:to-slate-900',
+      hoverBorder: 'hover:border-blue-300 dark:hover:border-blue-500/40',
+    },
+    status: 'live',
+    tag: 'New',
+    home: '/checkers',
+    primary: { label: 'Buy a checker', path: '/checkers' },
+    buy: { label: 'Results checker', path: '/checkers', hint: 'BECE · WASSCE' },
+    pages: [
+      { label: 'Buy a checker', path: '/checkers' },
+      { label: 'My checkers', path: '/checkers/track' },
+    ],
+    highlights: ['BECE and WASSCE', 'PIN on screen and by SMS', 'Find it again any time', 'Full refund if not delivered'],
     kind: 'service',
   },
   {

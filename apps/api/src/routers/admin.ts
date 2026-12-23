@@ -13,6 +13,7 @@ import { adminPricingRouter } from './adminPricing';
 import { adminPaymentsRouter } from './adminPayments';
 import { adminProvidersRouter } from './adminProviders';
 import { adminPlatformRouter } from './adminPlatform';
+import { adminCheckersRouter } from './adminCheckers';
 import { auditMiddleware } from '../services/audit';
 
 export const adminRouter = new Hono<{
@@ -49,6 +50,7 @@ adminRouter.route('/sender-ids', adminSenderIdsRouter);
 adminRouter.route('/pricing', adminPricingRouter);
 adminRouter.route('/payments', adminPaymentsRouter);
 adminRouter.route('/providers', adminProvidersRouter);
+adminRouter.route('/checkers', adminCheckersRouter);
 // --- GET /admin/reports/profit?days= — SMS and data profit, separately and combined ---
 adminRouter.get('/reports/profit', requireRole('super_admin', 'admin', 'finance'), async (c) => {
   const raw = Number(c.req.query('days') ?? 30);

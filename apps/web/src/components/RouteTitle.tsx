@@ -14,6 +14,7 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/wallets/, 'Wallets & Units'],
   [/^\/payments/, 'Payments'],
   [/^\/providers/, 'Providers'],
+  [/^\/checkers/, 'Results checkers'],
   [/^\/reports/, 'Reports'],
   [/^\/monitoring/, 'Monitoring'],
   [/^\/settings/, 'Settings'],

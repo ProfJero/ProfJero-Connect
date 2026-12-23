@@ -16,6 +16,9 @@ import { timingSafeEqual } from '../services/apiKeys';
 import { EliteDataWebhookSchema } from '@profjero/shared';
 import { confirmDataPayment, handleDataProviderWebhook, handleProviderWebhook, isDataOrderReference, markDataPaymentUnsuccessful } from '../services/dataOrders';
 import { DATA_PROVIDERS } from '../providers/data';
+import { confirmCheckerPayment, handleCheckerWebhookEvent, isCheckerOrderReference, markCheckerPaymentUnsuccessful, seenWebhookEvent } from '../services/checkerOrders';
+import { noteWebhookReceived, supplierWebhookSecret } from '../services/vasSupplier';
+import { constantTimeEqual, hmacSha256Hex } from '../providers/data/http';
 import type { Env } from '../types/env';
 
 export const webhooksRouter = new Hono<{ Bindings: Env }>();
@@ -169,6 +172,58 @@ webhooksRouter.post('/data/:provider/:token', async (c) => {
   return c.json({ ok: true });
 });
 
+/**
+ * iDataGH (results checkers, airtime). Two checks: the secret token in the
+ * path, and X-Tera-Signature = HMAC-SHA256(raw body) with our webhook
+ * secret. There is no timestamp, so replays are stopped by de-duplicating
+ * (event + id + status) and by never acting on a final order. Updates only
+ * confirm; nothing is bought or refunded from a webhook. Bodies are never
+ * logged (an airtime number or a future field could be sensitive).
+ */
+webhooksRouter.post('/vas/idatagh/:token', async (c) => {
+  const expected = c.env.IDATAGH_WEBHOOK_TOKEN;
+  if (!expected || !timingSafeEqual(c.req.param('token') ?? '', expected)) {
+    console.warn(`[idatagh webhook] rejected: ${expected ? 'bad path token' : 'webhook token not set'}`);
+    return c.json({ ok: false, reason: 'unauthorized' }, 401);
+  }
+  const raw = await c.req.text();
+  if (raw.length > 20_000) return c.json({ ok: false, reason: 'too_large' }, 413);
+  const secret = await supplierWebhookSecret(c.env);
+  const signature = (c.req.header('x-tera-signature') ?? '').trim().toLowerCase();
+  if (!secret || !signature || !constantTimeEqual(signature, await hmacSha256Hex(secret, raw))) {
+    console.warn(`[idatagh webhook] rejected: ${!secret ? 'no signing secret stored' : !signature ? 'missing signature' : 'bad signature'}`);
+    return c.json({ ok: false, reason: 'bad_signature' }, 401);
+  }
+  let ev: Record<string, unknown>;
+  try {
+    const v = JSON.parse(raw);
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object');
+    ev = v as Record<string, unknown>;
+  } catch {
+    return c.json({ ok: false, reason: 'invalid_json' }, 400);
+  }
+  const event = String(ev.event ?? '').slice(0, 60);
+  const work = (async () => {
+    await noteWebhookReceived(c.env);
+    if (event.startsWith('airtime.')) {
+      // Airtime arrives in Phase 3; acknowledge so iDataGH doesn't see errors.
+      console.log(`[idatagh webhook] ${event} (airtime not handled yet)`);
+      return;
+    }
+    const id = String(ev.order_id ?? '');
+    const status = String(ev.status ?? '').toLowerCase().slice(0, 30);
+    if (!id || !status) return;
+    if (await seenWebhookEvent(c.env, `${event}|${id}|${status}`)) {
+      console.log(`[idatagh webhook] ${event} ${id}: repeat, ignored`);
+      return;
+    }
+    const r = await handleCheckerWebhookEvent(c.env, { orderId: id, status });
+    console.log(`[idatagh webhook] ${event} ${id}: ${r.matched ? `checker order ${r.orderId}` : 'no matching checker'}`);
+  })().catch((err) => console.error('[idatagh webhook] handler error:', err instanceof Error ? err.message : 'error'));
+  c.executionCtx.waitUntil(work);
+  return c.json({ ok: true });
+});
+
 webhooksRouter.post('/elitedata', async (c) => {
   const secret = c.env.ELITEDATA_WEBHOOK_SECRET;
   if (!secret) return c.json({ ok: false, reason: 'not_configured' }, 503);
@@ -258,6 +313,19 @@ webhooksRouter.post('/paystack', async (c) => {
   console.log(`[paystack webhook] event=${event} reference=${reference}`);
 
   try {
+    // Results checker orders (pjk_): buy and deliver once paid.
+    if (isCheckerOrderReference(reference)) {
+      if (event === 'charge.success') {
+        const order = await confirmCheckerPayment(c.env, reference, { amountPesewas: Number(data.amount), currency: String(data.currency ?? 'GHS') }, 'paystack-webhook');
+        return c.json({ ok: true, reference, orderStatus: order.orderStatus });
+      }
+      if (event === 'charge.failed') {
+        await markCheckerPaymentUnsuccessful(c.env, reference, 'failed');
+        return c.json({ ok: true, reference, status: 'failed' });
+      }
+      return c.json({ ok: true, reference, ignored: event });
+    }
+
     // Data bundle orders carry their own reference prefix.
     if (isDataOrderReference(reference)) {
       if (event === 'charge.success') {

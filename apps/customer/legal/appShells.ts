@@ -35,7 +35,7 @@ const STYLE = `<style>
 @media (prefers-color-scheme:dark){.pj-pre{color:#e2e8f0}.pj-pre a{color:#60a5fa}.pj-pre th,.pj-pre td{border-color:#1e293b}}
 </style>`;
 
-const NAV = `<nav aria-label="Main"><a href="/">ProfJero Connect</a><a href="/pricing">Pricing</a><a href="/data">Buy data</a><a href="/developers">Developers</a><a href="/login">Sign in</a><a href="/signup">Create account</a></nav>`;
+const NAV = `<nav aria-label="Main"><a href="/">ProfJero Connect</a><a href="/pricing">Pricing</a><a href="/data">Buy data</a><a href="/checkers">Results checkers</a><a href="/developers">Developers</a><a href="/login">Sign in</a><a href="/signup">Create account</a></nav>`;
 const FOOT = `<p><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/pricing">Pricing</a></p>`;
 
 const ENDPOINTS: Array<[string, string]> = [
@@ -70,6 +70,22 @@ export function shellPages(publicApiUrl: string): ShellPage[] {
 <div data-live="data" data-pending><p>Prices load when the page opens. See the <a href="/pricing#data">pricing page</a>.</p></div>
 <h2>Already ordered?</h2>
 <p><a href="/data/track">Track an order</a> with its order ID or the phone number.</p>
+${FOOT}`,
+    },
+    {
+      file: 'checkers.html',
+      path: '/checkers',
+      title: 'BECE and WASSCE results checkers',
+      description: 'Buy a BECE or WASSCE results checker online in Ghana. Pay with Mobile Money or card and get the serial and PIN on screen right away, and by SMS. No account needed.',
+      body: `${NAV}
+<h1>BECE and WASSCE results checkers</h1>
+<p>Buy a results checker without an account. Pay with Mobile Money or card, and the serial number and PIN appear on screen straight away. We also text them to the number you give. If we can't get your checker, you're refunded in full automatically.</p>
+<h2>Current prices</h2>
+<div data-live="checkers" data-pending><p>Prices load when the page opens.</p></div>
+<h2>Where to check your results</h2>
+<ul><li>BECE: <a href="https://eresults.waecgh.org/" rel="noopener">eresults.waecgh.org</a></li><li>WASSCE: <a href="https://ghana.waecdirect.org/" rel="noopener">ghana.waecdirect.org</a></li></ul>
+<h2>Lost your checker?</h2>
+<p><a href="/checkers/track">Find it again</a> with your order ID or the phone number you used.</p>
 ${FOOT}`,
     },
     {
