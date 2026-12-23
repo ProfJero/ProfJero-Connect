@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { gatewayStatusOf } from '../../providers/paystackClient';
 import { HTTPException } from 'hono/http-exception';
 import { CreateCheckerOrderInputSchema } from '@profjero/shared';
 import { customerAppBaseUrl } from '../../lib/origins';
@@ -73,7 +74,8 @@ router.post('/checkers/orders/:id/refresh', async (c) => {
   c.header('Cache-Control', 'no-store');
   if (['delivered', 'refunded', 'cancelled'].includes(order.orderStatus)) return c.json({ order: toCustomerCheckerOrder(order) });
   await durableLimit(c.env, `chkref:${order.id}`, 20, 60, 'status checks for this order');
-  return c.json({ order: toCustomerCheckerOrder(await refreshCheckerOrder(c.env, order.id)) });
+  const fresh = await refreshCheckerOrder(c.env, order.id);
+  return c.json({ order: toCustomerCheckerOrder(fresh), gatewayStatus: fresh.orderStatus === 'pending_payment' ? gatewayStatusOf(fresh.paymentReference) : null });
 });
 
 router.post('/checkers/orders/:id/resend', async (c) => {

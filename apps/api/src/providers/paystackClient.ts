@@ -144,6 +144,20 @@ export type VerifyOutcome =
   | { kind: 'error'; detail: string };
 
 /** Like verifyTransaction, but tells "Paystack has no record" apart from an outage. */
+/**
+ * What Paystack last said about a reference in this isolate ("ongoing",
+ * "abandoned", "success", ...). The customer's checkout uses it to tell
+ * "payment started, not confirmed yet" apart from "not started". Never a secret.
+ */
+const lastGatewayStatus = new Map<string, string>();
+export function gatewayStatusOf(reference: string): string | null {
+  return lastGatewayStatus.get(reference) ?? null;
+}
+function noteGatewayStatus(reference: string, status: string): void {
+  if (lastGatewayStatus.size > 500) lastGatewayStatus.clear();
+  lastGatewayStatus.set(reference, status);
+}
+
 export async function verifyTransactionOutcome(env: Env, reference: string): Promise<VerifyOutcome> {
   if (!env.PAYSTACK_SECRET_KEY) return { kind: 'error', detail: 'PAYSTACK_SECRET_KEY is not configured.' };
   let res: Response;
@@ -163,11 +177,13 @@ export async function verifyTransactionOutcome(env: Env, reference: string): Pro
     body = null;
   }
   if ((res.status === 400 || res.status === 404) && /not\s*found/i.test(body?.message ?? text)) {
+    noteGatewayStatus(reference, 'not_found');
     return { kind: 'not_found' };
   }
   if (!res.ok || !body?.status || !body.data) {
     return { kind: 'error', detail: `Paystack verify HTTP ${res.status}: ${(body?.message ?? text).slice(0, 160)}` };
   }
+  noteGatewayStatus(reference, String(body.data.status ?? 'unknown'));
   return {
     kind: 'found',
     result: {
@@ -210,6 +226,7 @@ export async function verifyTransaction(
 
   if (!body?.status || !body.data) return null;
 
+  noteGatewayStatus(reference, String(body.data.status ?? 'unknown'));
   return {
     success: body.data.status === 'success',
     amountPesewas: Number(body.data.amount ?? 0),

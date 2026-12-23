@@ -1,11 +1,12 @@
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState, useCallback } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, Check, Loader2, Lock, Mail, RotateCcw, Search, ShieldCheck, User, Users, Wifi, Zap } from 'lucide-react';
 import { detectGhanaNetwork } from '@profjero/shared/networks';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PaymentMethodSelector } from '../../components/add-funds/PaymentMethodSelector';
 import { api, ApiError, errorMessage, newIdempotencyKey } from '../../lib/api';
-import { openCheckout, preloadCheckout } from '../../lib/paystack';
+import { classifyGateway, openCheckout, preloadCheckout, type PaymentCheck } from '../../lib/paystack';
+import { StillConfirming } from '../../components/checkout/StillConfirming';
 import { useApi } from '../../lib/useApi';
 import { NightNoticeBanner, useActiveNightNotice } from '../../components/NightNotice';
 import { useProfile } from '../../lib/hooks';
@@ -54,6 +55,7 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
   const nightMessage = useActiveNightNotice(catalog.data?.nightNotice);
   const [email, setEmail] = useState('');
   const [closedNote, setClosedNote] = useState<string | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
 
   const [number, setNumber] = useState(params.get('number') ?? '');
   const [pickedNetwork, setPickedNetwork] = useState<string | null>(params.get('network'));
@@ -120,8 +122,17 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
     && !checking && !numberBlocked && (!needsRisk || riskOk),
   );
 
+  /** Our server verifies this one payment with the gateway (same check as admin's). */
+  const checkPayment = useCallback(async (orderId: string): Promise<PaymentCheck> => {
+    const r = await api.post<{ order: DataOrder; gatewayStatus?: string | null }>(`${apiBase}/orders/${encodeURIComponent(orderId)}/refresh`, {});
+    if (r.order.paymentStatus === 'paid' || r.order.orderStatus !== 'pending_payment') return 'paid';
+    return classifyGateway(r.gatewayStatus);
+  }, [apiBase]);
+  const checkUnconfirmed = useCallback(() => checkPayment(unconfirmed ?? ''), [checkPayment, unconfirmed]);
+
   const pay = async () => {
     if (!selectedBundle || !canPay) return;
+    setUnconfirmed(null);
     setBusy(true);
     setError(null);
     setClosedNote(null);
@@ -140,9 +151,17 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
         },
         { idempotencyKey: key },
       );
-      const outcome = await openCheckout(res.accessCode, res.checkoutUrl, { item: `${selectedBundle.network} ${selectedBundle.size} to ${formatPhone(normalizePhone(number))}` });
+      const outcome = await openCheckout(
+        res.accessCode,
+        res.checkoutUrl,
+        { item: `${selectedBundle.network} ${selectedBundle.size} to ${formatPhone(normalizePhone(number))}` },
+        { check: () => checkPayment(res.order.id) },
+      );
       if (outcome === 'paid') {
         navigate(orderPath(res.order.id));
+      } else if (outcome === 'unconfirmed') {
+        setBusy(false);
+        setUnconfirmed(res.order.id);
       } else if (outcome === 'closed') {
         setBusy(false);
         setClosedNote('Payment window closed. Nothing was charged — you can pay whenever you are ready.');
@@ -364,7 +383,18 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
               {error && (
                 <p role="alert" className="mt-3 text-[11px] text-rose-600 dark:text-rose-400">{error}</p>
               )}
-              {closedNote && !error && (
+              {unconfirmed && (
+                <div className="mt-3">
+                  <StillConfirming
+                    reference={unconfirmed}
+                    check={checkUnconfirmed}
+                    onPaid={() => navigate(orderPath(unconfirmed))}
+                    ordersHref={guest ? `/data/orders/${unconfirmed}` : '/services/data/orders'}
+                    ordersLabel={guest ? 'your order page' : 'My orders'}
+                  />
+                </div>
+              )}
+              {closedNote && !error && !unconfirmed && (
                 <p role="status" className="mt-3 text-[11px] text-slate-600 dark:text-slate-300">{closedNote}</p>
               )}
 

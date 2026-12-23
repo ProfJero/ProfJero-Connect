@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { gatewayStatusOf } from '../../providers/paystackClient';
 import { HTTPException } from 'hono/http-exception';
 import { CreateDataOrderInputSchema, canonicalNetwork } from '@profjero/shared';
 import { customerAppBaseUrl } from '../../lib/origins';
@@ -93,7 +94,8 @@ router.post('/data/orders/:id/refresh', async (c) => {
     return c.json({ order: toCustomerOrder(order) });
   }
   await durableLimit(c.env, `dataref:${order.id}`, 20, 60, 'status checks for this order');
-  return c.json({ order: toCustomerOrder(await refreshDataOrder(c.env, order.id)) });
+  const fresh = await refreshDataOrder(c.env, order.id);
+  return c.json({ order: toCustomerOrder(fresh), gatewayStatus: fresh.orderStatus === 'pending_payment' ? gatewayStatusOf(fresh.paymentReference ?? fresh.id) : null });
 });
 
 export { router as customerDataRouter };
