@@ -15,6 +15,7 @@ import { isAllowedOrigin } from './lib/origins';
 import { recordRequest } from './lib/monitor';
 import { monitorPublicRouter } from './routers/monitorPublic';
 import { publicDataRouter } from './routers/publicData';
+import { publicCheckersRouter } from './routers/publicCheckers';
 
 const app = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
@@ -67,6 +68,7 @@ app.route('/webhooks', webhooksRouter);
 
 app.route('/monitor', monitorPublicRouter);
 app.route('/public', publicDataRouter);
+app.route('/public', publicCheckersRouter);
 app.route('/', healthRouter);
 
 // ---- Default export ----

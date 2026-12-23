@@ -48,6 +48,24 @@ export interface FakeCloud {
     requireApprovedSender: boolean;
     /** Approve new registrations at once (suites that aren't about Sender IDs). */
     autoApproveRegistrations: boolean;
+    /** Every accepted send: recipients, sender and text (for checks on what was texted). */
+    messages: Array<{ to: string[]; sender: string; message: string }>;
+  };
+  /**
+   * iDataGH (idatagh.com): results checkers and airtime. mode: what
+   * POST /checker-order does. Orders are kept by client_reference; a repeat
+   * returns the same PIN with duplicate: true and no second charge.
+   */
+  idatagh: {
+    mode: 'ok' | 'outOfStock' | 'lowBalance' | 'paused' | 'busy' | 'invalidKey' | 'badPhone' | 'network' | 'lostReply' | 'http500';
+    balance: number;
+    exams: Array<{ exam: 'bece' | 'wassce'; name: string; price: number; in_stock: boolean; website: string }>;
+    orders: Map<string, { order_id: number; client_reference: string; exam: string; pin: string; serial: string; amount: number; website: string; phone: string | null }>;
+    /** Every purchase body received. */
+    purchases: Array<Record<string, unknown>>;
+    requests: string[];
+    webhookUrl: string | null;
+    webhookSecret: string;
   };
   /**
    * Data bundle provider. mode: what POST /purchase does — accept as
@@ -213,7 +231,20 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
   const refunds: string[] = [];
   const missingIndexes = new Set<string>();
   const refundState = { mode: 'ok' as 'ok' | 'error' };
-  const provider: FakeCloud['provider'] = { mode: 'ok', reports: new Map(), balance: 50_000, sent: 0, calls: 0, delayMs: 0, senderIds: new Map(), registrationMode: 'api', requireApprovedSender: false, autoApproveRegistrations: false };
+  const provider: FakeCloud['provider'] = { mode: 'ok', reports: new Map(), balance: 50_000, sent: 0, calls: 0, delayMs: 0, senderIds: new Map(), registrationMode: 'api', requireApprovedSender: false, autoApproveRegistrations: false, messages: [] };
+  const idatagh: FakeCloud['idatagh'] = {
+    mode: 'ok',
+    balance: 500,
+    exams: [
+      { exam: 'bece', name: 'BECE', price: 10, in_stock: true, website: 'https://eresults.waecgh.org/' },
+      { exam: 'wassce', name: 'WASSCE', price: 15, in_stock: true, website: 'https://ghana.waecdirect.org/' },
+    ],
+    orders: new Map(),
+    purchases: [],
+    requests: [],
+    webhookUrl: null,
+    webhookSecret: 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0a1b2',
+  };
   const state = { firestoreDown: false, firestoreCalls: 0 };
   let clock = 0;
   let autoId = 0;
@@ -506,6 +537,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
         const bad = (body.recipients as string[]).filter((r) => r.startsWith('23320000'));
         const data: unknown[] = (body.recipients as string[]).filter((r) => !bad.includes(r)).map((r) => ({ recipient: r, id: `prov-${++autoId}` }));
         provider.sent += data.length;
+        provider.messages.push({ to: body.recipients, sender: body.sender, message: String(body.message ?? '') });
         if (bad.length) data.unshift({ 'invalid numbers': bad });
         return json({ status: 'success', data });
       }
@@ -668,6 +700,53 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
       }
       return json({ success: false, error: `fake dataplug: ${method} ${path}` }, 404);
     }
+    if (url.hostname === 'idatagh.com') {
+      const ig = idatagh;
+      const path = url.pathname.replace(/^\/wp-json\/custom\/v1/, '');
+      ig.requests.push(`${method} ${path}${url.search}`);
+      const h = new Headers(init.headers as HeadersInit);
+      const wpErr = (status: number, code: string, message: string) => json({ code, message, data: { status } }, status);
+      if (!(h.get('Authorization') ?? '').startsWith('Bearer ')) return wpErr(401, 'no_key', 'API key required');
+      if (ig.mode === 'invalidKey') return wpErr(401, 'invalid_key', 'Invalid API key');
+      if (path === '/checker-info') return json({ status: 'success', currency: 'GHS', exams: ig.exams, balance: ig.balance });
+      if (path === '/wallet-balance') return json({ status: 'success', balance: ig.balance });
+      if (path === '/webhook-settings' && method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        ig.webhookUrl = body.webhook_url;
+        return json({ status: 'success', message: 'Webhook URL saved successfully', webhook_url: body.webhook_url, webhook_secret: ig.webhookSecret });
+      }
+      if (path === '/checker-order' && method === 'POST') {
+        if (ig.mode === 'network') throw new TypeError('fetch failed: ECONNRESET');
+        const body = JSON.parse(String(init.body));
+        ig.purchases.push(body);
+        const prev = ig.orders.get(body.client_reference);
+        const reply = (o: NonNullable<typeof prev>, status: number, duplicate: boolean) => json({ status: 'success', type: 'checker', order_id: o.order_id, client_reference: o.client_reference, exam: o.exam.toUpperCase(), pin: o.pin, serial: o.serial, amount: o.amount, website: o.website, sms_sent: false, balance: ig.balance, ...(duplicate ? { duplicate: true } : {}) }, status);
+        if (prev) return reply(prev, 200, true);
+        switch (ig.mode) {
+          case 'outOfStock': return wpErr(409, 'out_of_stock', 'No checkers of this exam are available right now.');
+          case 'lowBalance': return wpErr(402, 'low_balance', 'Insufficient wallet balance');
+          case 'paused': return wpErr(503, 'api_paused', 'The API is temporarily paused for maintenance');
+          case 'busy': return wpErr(409, 'request_in_progress', 'The service is busy. Retry in a few seconds');
+          case 'badPhone': return wpErr(400, 'invalid_phone', 'phone must be 10 digits');
+          case 'http500': return new Response('<html>Internal Server Error</html>', { status: 500 });
+        }
+        const exam = ig.exams.find((e) => e.exam === body.exam);
+        if (!exam) return wpErr(400, 'invalid_exam', 'exam must be bece or wassce');
+        const n = 1669250 + ig.orders.size;
+        const o = { order_id: n, client_reference: body.client_reference, exam: body.exam, pin: `PIN${String(n).padStart(9, '0')}`, serial: `SER${body.exam.toUpperCase().slice(0, 3)}${n}`, amount: exam.price, website: exam.website, phone: body.phone ?? null };
+        ig.orders.set(body.client_reference, o);
+        ig.balance -= exam.price;
+        if (ig.mode === 'lostReply') return new Response('upstream timeout', { status: 504 });
+        return reply(o, 201, false);
+      }
+      const get = /^\/checker-order\/(\d+)$/.exec(path);
+      if (get && method === 'GET') {
+        const o = [...ig.orders.values()].find((x) => String(x.order_id) === get[1]);
+        if (!o) return wpErr(404, 'not_found', 'Order not found');
+        return json({ status: 'success', type: 'checker', order_id: o.order_id, client_reference: o.client_reference, exam: o.exam.toUpperCase(), pin: o.pin, serial: o.serial, amount: o.amount, website: o.website, order_status: 'Completed', created_at: '2026-12-06 12:30:05', balance: ig.balance });
+      }
+      return wpErr(404, 'rest_no_route', `fake idatagh: ${method} ${path}`);
+    }
     if (url.href === 'https://api.paystack.co/refund' && method === 'POST') {
       const body = JSON.parse(String(init.body));
       if (refundState.mode === 'error') return json({ status: false, message: 'Refund could not be processed' }, 400);
@@ -717,6 +796,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     dataProvider,
     ordermart,
     dataplug,
+    idatagh,
     refunds,
     get refundMode() {
       return refundState.mode;

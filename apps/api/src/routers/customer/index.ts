@@ -15,6 +15,7 @@ import { customerNotificationsRouter } from './notifications';
 import { customerConfigRouter } from './config';
 import { customerCampaignsRouter } from './campaigns';
 import { customerDataRouter } from './data';
+import { customerCheckersRouter } from './checkers';
 import { customerOverviewRouter } from './overview';
 
 const router = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
@@ -50,6 +51,7 @@ router.route('/', customerApiKeysRouter);
 router.route('/', customerNotificationsRouter);
 router.route('/', customerConfigRouter);
 router.route('/', customerCampaignsRouter);
+router.route('/', customerCheckersRouter);
 router.route('/', customerDataRouter);
 router.route('/', customerOverviewRouter);
 

@@ -18,7 +18,8 @@ export type JobName =
   | 'dataProviders'
   | 'senderIdRegistrations'
   | 'deliveryPoll'
-  | 'paymentExpiry';
+  | 'paymentExpiry'
+  | 'checkerOrders';
 
 export interface JobRun {
   lastRunAt: string;

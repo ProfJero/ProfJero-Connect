@@ -13,6 +13,7 @@ import { getSettings } from './settings';
 import { getJobRuns } from './systemStatus';
 import { getEmailHealth } from './mailer';
 import { getProviderGuardState } from './dataProviderGuard';
+import { getSupplierState } from './vasSupplier';
 import type { Env } from '../types/env';
 
 /**
@@ -69,6 +70,12 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
   const [otherGuards, providerRefundsDue] = await Promise.all([
     Promise.all((['ordermart', 'dataplug'] as const).map(async (id) => ({ id, g: await getProviderGuardState(env, id) }))),
     listProviderRefundsDue(env).catch(() => []),
+  ]);
+  // Results checkers: paid but not delivered, needing a person, failed refunds; the supplier's state.
+  const [checkersHeld, checkersReview, supplier] = await Promise.all([
+    firestoreQuery(env, 'checkerOrders', [{ field: 'orderStatus', op: 'EQUAL', value: 'on_hold' }], { limit: 50 }).catch(() => []),
+    firestoreQuery(env, 'checkerOrders', [{ field: 'orderStatus', op: 'EQUAL', value: 'needs_attention' }], { limit: 50 }).catch(() => []),
+    getSupplierState(env).catch(() => null),
   ]);
 
   const names = new Map(projects.map((p) => [p.id, p.name]));
@@ -383,6 +390,74 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       link: '/monitoring',
       count: 1,
       latestAt: i.latestAt,
+    });
+  }
+
+  // ── Results checkers ──
+  const chkRefundFailed = [...checkersHeld, ...checkersReview].filter((d) => d.data.refundError);
+  const chkHeld = checkersHeld.filter((d) => !d.data.refundError);
+  const chkReview = checkersReview.filter((d) => !d.data.refundError);
+  if (chkRefundFailed.length > 0) {
+    const total = chkRefundFailed.reduce((n, d) => n + Number(d.data.chargePesewas ?? 0), 0) / 100;
+    alerts.push({
+      id: 'checker_refunds_failed',
+      type: 'checker_refunds_failed',
+      severity: 'error',
+      title: `${plural(chkRefundFailed.length, 'checker refund')} need${chkRefundFailed.length === 1 ? 's' : ''} action (GH₵${total.toFixed(2)})`,
+      body: `The payment gateway refused ${chkRefundFailed.length === 1 ? 'a refund' : 'these refunds'}${chkRefundFailed[0].data.refundError ? ` ("${String(chkRefundFailed[0].data.refundError).slice(0, 120)}")` : ''}. Refund again, or mark refunded if you paid the customer another way.`,
+      link: '/checkers?filter=refunds',
+      count: chkRefundFailed.length,
+      latestAt: newest(chkRefundFailed.map((d) => String(d.data.updatedAt))),
+    });
+  }
+  if (chkHeld.length > 0) {
+    const soonest = chkHeld.map((d) => String(d.data.holdUntil ?? '')).filter(Boolean).sort()[0];
+    alerts.push({
+      id: 'checker_orders_held',
+      type: 'checker_orders_held',
+      severity: 'error',
+      title: `${plural(chkHeld.length, 'paid results checker')} on hold`,
+      body: `iDataGH couldn't sell ${chkHeld.length === 1 ? 'it' : 'them'} yet (${String(chkHeld[0].data.holdReason ?? 'unavailable').slice(0, 100)}). Retried every few minutes; refunded automatically${soonest ? ` from ${new Date(soonest).toUTCString()}` : ''}.`,
+      link: '/checkers?filter=on_hold',
+      count: chkHeld.length,
+      latestAt: newest(chkHeld.map((d) => String(d.data.heldAt ?? d.data.updatedAt))),
+    });
+  }
+  if (chkReview.length > 0) {
+    alerts.push({
+      id: 'checker_orders_review',
+      type: 'checker_orders_review',
+      severity: 'error',
+      title: `${plural(chkReview.length, 'results checker order')} need${chkReview.length === 1 ? 's' : ''} attention`,
+      body: 'Paid, but the purchase outcome or the amount needs a person. Retry (never charges twice) or refund.',
+      link: '/checkers?filter=needs_attention',
+      count: chkReview.length,
+      latestAt: newest(chkReview.map((d) => String(d.data.updatedAt))),
+    });
+  }
+  if (supplier?.paused) {
+    alerts.push({
+      id: 'checker_supplier_paused',
+      type: 'checker_supplier_low',
+      severity: 'error',
+      title: 'iDataGH requests are stopped',
+      body: `${supplier.pauseReason ?? 'Stopped.'} Checker purchases are on hold. Fix the API key, then click Resume in Checkers.`,
+      link: '/checkers',
+      count: 1,
+      latestAt: supplier.pausedAt ?? new Date().toISOString(),
+    });
+  }
+  const chkLow = settings.checkers.lowBalanceGhs;
+  if (supplier && supplier.cachedBalance !== null && chkLow !== null && supplier.cachedBalance < chkLow && Object.values(settings.checkers.products).some((p) => p.enabled)) {
+    alerts.push({
+      id: 'checker_supplier_low',
+      type: 'checker_supplier_low',
+      severity: 'warning',
+      title: `iDataGH wallet is low (GH₵${supplier.cachedBalance.toFixed(2)})`,
+      body: `Below your alert level of GH₵${chkLow.toFixed(2)}. Checker orders go on hold when it runs out. Top up iDataGH.`,
+      link: '/checkers',
+      count: 1,
+      latestAt: supplier.balanceAt ?? new Date().toISOString(),
     });
   }
 

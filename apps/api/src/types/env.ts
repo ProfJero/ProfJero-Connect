@@ -134,6 +134,26 @@ export interface Env {
   DATAPLUG_BASE_URL?: string;
 
   /**
+   * iDataGH (idatagh.com): results checkers and airtime. No sandbox: every
+   * order spends real money. Webhooks: POST
+   *   https://<api-host>/webhooks/vas/idatagh/<IDATAGH_WEBHOOK_TOKEN>
+   * signed (X-Tera-Signature) with the secret iDataGH returns when the
+   * webhook is registered. That secret is kept encrypted in the database;
+   * IDATAGH_WEBHOOK_SECRET, when set, is used instead.
+   */
+  IDATAGH_API_KEY?: string;
+  IDATAGH_WEBHOOK_TOKEN?: string;
+  IDATAGH_WEBHOOK_SECRET?: string;
+  /** Defaults to https://idatagh.com/wp-json/custom/v1. */
+  IDATAGH_BASE_URL?: string;
+  /**
+   * Encrypts results-checker PINs at rest (AES-256-GCM). At least 16
+   * characters; 32 random bytes recommended. Keep a copy: if it is lost,
+   * PINs must be fetched again from iDataGH (Admin → Checkers → Recovery).
+   */
+  CHECKER_PIN_KEY?: string;
+
+  /**
    * Domain for the placeholder email sent to the payment gateway when a
    * guest buys data without giving an email (the gateway requires one).
    * Defaults to profjeroconnect.pages.dev.
