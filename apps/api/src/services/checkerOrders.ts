@@ -989,7 +989,7 @@ export async function recoverCheckerPins(env: Env, cursor: string | null): Promi
 export async function pinKeyHealth(env: Env): Promise<{ keySet: boolean; keyId: string | null; sampled: number; unreadable: number }> {
   if (!pinKeyConfigured(env)) return { keySet: false, keyId: null, sampled: 0, unreadable: 0 };
   const keyId = await currentKeyId(env);
-  const docs = await firestoreQuery(env, PINS, [], { orderBy: { field: 'storedAt', direction: 'DESCENDING' }, limit: 200 });
+  const docs = await firestoreQuery(env, PINS, [], { orderBy: { field: 'storedAt', direction: 'DESCENDING' }, limit: 50 });
   return { keySet: true, keyId, sampled: docs.length, unreadable: docs.filter((d) => d.data.keyId !== keyId).length };
 }
 

@@ -27,7 +27,7 @@ import { ReportsFooterBanners } from '../../components/reports/ReportsFooterBann
 import { useApi } from '../../lib/useApi';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../lib/auth';
-import { OverviewReport, SmsProfitReport, DataProfitReport, type ProfitReport } from '../../components/reports/ProfitReports';
+import { OverviewReport, SmsProfitReport, DataProfitReport, CheckersProfitReport, type ProfitReport } from '../../components/reports/ProfitReports';
 import { cn } from '../../lib/utils';
 import {
   computeDonutSegments,
@@ -396,11 +396,12 @@ function SmsActivityReport({ period }: { period: PeriodKey }) {
   );
 }
 
-type ReportTab = 'overview' | 'sms' | 'data';
+type ReportTab = 'overview' | 'sms' | 'data' | 'checkers';
 const TABS: Array<{ id: ReportTab; label: string }> = [
   { id: 'overview', label: 'Overview (all services)' },
   { id: 'sms', label: 'SMS' },
   { id: 'data', label: 'Data bundles' },
+  { id: 'checkers', label: 'Results checkers' },
 ];
 
 /**
@@ -483,6 +484,7 @@ export function ReportsPage() {
         </>
       )}
       {tab === 'data' && <DataProfitReport report={profit.data ?? null} loading={profit.loading} />}
+      {tab === 'checkers' && <CheckersProfitReport report={profit.data ?? null} loading={profit.loading} />}
     </main>
   );
 }

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Loader2, MessageSquare, ShoppingBag, TrendingUp, Info } from 'lucide-react';
+import { GraduationCap, Loader2, MessageSquare, ShoppingBag, TrendingUp, Info } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { cn } from '../../lib/utils';
 
@@ -45,7 +45,13 @@ export interface ProfitReport {
     topBundles: Array<{ label: string; delivered: number; salesGhs: number; profitGhs: number }>;
     guestShare: number;
   };
-  overall: { revenueGhs: number; netReceivedGhs: number; costsGhs: number | null; profitGhs: number | null; smsShare: number | null; dataShare: number | null };
+  /** Older API versions don't send this. */
+  checkers?: {
+    orders: number; delivered: number; held: number; refunded: number;
+    salesGhs: number; serviceChargeGhs: number; chargedGhs: number; gatewayFeeGhs: number; supplierCostGhs: number; refundLossGhs: number; profitGhs: number;
+    byExam: Array<{ exam: string; delivered: number; salesGhs: number; profitGhs: number }>;
+  };
+  overall: { revenueGhs: number; netReceivedGhs: number; costsGhs: number | null; profitGhs: number | null; smsShare: number | null; dataShare: number | null; checkersShare?: number | null };
   series: Array<{ date: string; smsRevenueGhs: number; smsProfitGhs: number; dataRevenueGhs: number; dataProfitGhs: number }>;
   truncated: boolean;
 }
@@ -166,14 +172,14 @@ export function OverviewReport({ report, loading }: { report: ProfitReport | nul
         <Kpi label="Total profit (all services)" value={overall.profitGhs !== null ? ghs(overall.profitGhs) : '—'} tone={overall.profitGhs === null ? undefined : overall.profitGhs >= 0 ? 'good' : 'bad'} hint="after gateway, provider and top-up fees" />
         <Kpi label="SMS profit" value={sms.profitGhs !== null ? ghs(sms.profitGhs) : '—'} tone={sms.profitGhs === null ? undefined : sms.profitGhs >= 0 ? 'good' : 'bad'} hint={overall.smsShare !== null ? `${overall.smsShare}% of profit` : undefined} />
         <Kpi label="Data bundle profit" value={ghs(data.profitGhs)} tone={data.profitGhs >= 0 ? 'good' : 'bad'} hint={overall.dataShare !== null ? `${overall.dataShare}% of profit` : undefined} />
-        <Kpi label="Sales (prices customers saw)" value={ghs(overall.revenueGhs)} hint={`SMS ${ghs(sms.priceGhs)} · Data ${ghs(data.salesGhs)}`} />
+        <Kpi label="Sales (prices customers saw)" value={ghs(overall.revenueGhs)} hint={`SMS ${ghs(sms.priceGhs)} · Data ${ghs(data.salesGhs)}${report.checkers ? ` · Checkers ${ghs(report.checkers.salesGhs)}` : ''}`} />
       </div>
 
       <Card title="Profit over time" icon={TrendingUp}>
         <ProfitChart report={report} show="both" />
       </Card>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-4 gap-5">
         <Card title="SMS" icon={MessageSquare}>
           <Breakdown
             rows={[
@@ -195,6 +201,19 @@ export function OverviewReport({ report, loading }: { report: ProfitReport | nul
           />
           <Link to="/reports?tab=data" className="mt-3 inline-block text-[11px] font-semibold text-[#1565c0] hover:underline">Data bundle report →</Link>
         </Card>
+        {report.checkers && (
+          <Card title="Results checkers" icon={GraduationCap}>
+            <Breakdown
+              rows={[
+                { label: 'Money in (after gateway fee)', value: report.checkers.chargedGhs - report.checkers.gatewayFeeGhs, sign: '+' },
+                { label: 'iDataGH cost', value: report.checkers.supplierCostGhs, sign: '−' },
+                { label: 'Fees lost on refunds', value: report.checkers.refundLossGhs, sign: '−' },
+              ]}
+              total={{ label: 'Checker profit', value: report.checkers.profitGhs }}
+            />
+            <p className="mt-2 text-[11px] text-slate-600">{overall.checkersShare != null ? `${overall.checkersShare}% of profit · ` : ''}<Link to="/reports?tab=checkers" className="font-semibold text-[#1565c0] hover:underline">Checkers report →</Link></p>
+          </Card>
+        )}
         <Card title="Whole platform" icon={TrendingUp}>
           <Breakdown
             rows={[
@@ -351,6 +370,46 @@ function SimpleTable({ label, cols, rows, empty }: { label: string; cols: string
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+export function CheckersProfitReport({ report, loading }: { report: ProfitReport | null; loading: boolean }) {
+  if (!report) return loading ? <Loading /> : null;
+  const c = report.checkers;
+  if (!c) return <p className="text-sm text-slate-600">The API hasn't been updated yet. This report appears after the next deploy.</p>;
+  return (
+    <div className="space-y-5">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <Kpi label="Checker profit" value={ghs(c.profitGhs)} tone={c.profitGhs >= 0 ? 'good' : 'bad'} hint="after gateway fee and iDataGH cost" />
+        <Kpi label="Checker sales" value={ghs(c.salesGhs)} hint={`${num(c.delivered)} delivered`} />
+        <Kpi label="Paid orders" value={num(c.orders)} hint={`${num(c.held)} not delivered yet · ${num(c.refunded)} refunded`} />
+        <Kpi label="Profit per checker" value={c.delivered > 0 ? ghs(c.profitGhs / c.delivered) : '—'} />
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <Card title="How checker profit is worked out" icon={GraduationCap}>
+          <Breakdown
+            rows={[
+              { label: 'Checker sales (prices customers saw)', value: c.salesGhs, sign: '+' },
+              { label: 'Service charge', value: c.serviceChargeGhs, sign: '+', note: 'added on the payment page only' },
+              { label: 'Payment gateway fee', value: c.gatewayFeeGhs, sign: '−' },
+              { label: 'iDataGH cost', value: c.supplierCostGhs, sign: '−', note: 'what iDataGH actually charged' },
+              { label: 'Gateway fees lost on refunds', value: c.refundLossGhs, sign: '−', note: `${num(c.refunded)} refunded order${c.refunded === 1 ? '' : 's'}` },
+            ]}
+            total={{ label: 'Checker profit', value: c.profitGhs }}
+          />
+          <p className="mt-3 text-[11px] text-slate-600">iDataGH's own wallet top-up fee isn't included. Tell us if they charge one.</p>
+        </Card>
+        <Card title="By exam" icon={GraduationCap}>
+          <SimpleTable
+            label="Checkers by exam"
+            empty="No checkers delivered in this period."
+            cols={['Exam', 'Delivered', 'Sales', 'Profit']}
+            rows={c.byExam.map((e) => [e.exam, num(e.delivered), ghs(e.salesGhs), ghs(e.profitGhs)])}
+          />
+          <Link to="/checkers" className="mt-3 inline-block text-[11px] font-semibold text-[#1565c0] hover:underline">Checker orders →</Link>
+        </Card>
+      </div>
     </div>
   );
 }

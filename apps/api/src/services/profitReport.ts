@@ -39,6 +39,8 @@ export interface DayRow {
   smsProfitGhs: number;
   dataRevenueGhs: number;
   dataProfitGhs: number;
+  checkersRevenueGhs: number;
+  checkersProfitGhs: number;
 }
 
 export interface ProfitReport {
@@ -83,6 +85,21 @@ export interface ProfitReport {
     topBundles: Array<{ label: string; delivered: number; salesGhs: number; profitGhs: number }>;
     guestShare: number;
   };
+  /** Results checkers (iDataGH). The supplier's own wallet top-up fee isn't known, so none is counted. */
+  checkers: {
+    orders: number;
+    delivered: number;
+    held: number;
+    refunded: number;
+    salesGhs: number;
+    serviceChargeGhs: number;
+    chargedGhs: number;
+    gatewayFeeGhs: number;
+    supplierCostGhs: number;
+    refundLossGhs: number;
+    profitGhs: number;
+    byExam: Array<{ exam: string; delivered: number; salesGhs: number; profitGhs: number }>;
+  };
   overall: {
     revenueGhs: number;
     netReceivedGhs: number;
@@ -90,6 +107,7 @@ export interface ProfitReport {
     profitGhs: number | null;
     smsShare: number | null;
     dataShare: number | null;
+    checkersShare: number | null;
   };
   series: DayRow[];
   truncated: boolean;
@@ -121,7 +139,8 @@ export async function getProfitReport(env: Env, days: number): Promise<ProfitRep
     firestoreListDocs(env, 'wallets', { pageSize: 500 }).then((r) => r.docs),
     firestoreListDocs(env, 'projects', { pageSize: 500 }).then((r) => r.docs),
   ]);
-  const truncated = [payDocs, batchDocs, orderDocs].some((d) => d.length >= MAX_DOCS);
+  const checkerDocs = await firestoreQuery(env, 'checkerOrders', since, { limit: MAX_DOCS }).catch(() => []);
+  const truncated = [payDocs, batchDocs, orderDocs, checkerDocs].some((d) => d.length >= MAX_DOCS);
   const fees: FeeModel = {
     serviceChargePercent: settings.payments.serviceChargePercent,
     gatewayFeePercent: settings.payments.gatewayFeePercent,
@@ -133,7 +152,7 @@ export async function getProfitReport(env: Env, days: number): Promise<ProfitRep
   const series = new Map<string, DayRow>();
   for (let i = days - 1; i >= 0; i--) {
     const d = new Date(to.getTime() - i * 86400_000).toISOString().slice(0, 10);
-    series.set(d, { date: d, smsRevenueGhs: 0, smsProfitGhs: 0, dataRevenueGhs: 0, dataProfitGhs: 0 });
+    series.set(d, { date: d, smsRevenueGhs: 0, smsProfitGhs: 0, dataRevenueGhs: 0, dataProfitGhs: 0, checkersRevenueGhs: 0, checkersProfitGhs: 0 });
   }
   const rowFor = (iso: string) => series.get(iso.slice(0, 10));
 
@@ -233,8 +252,43 @@ export async function getProfitReport(env: Env, days: number): Promise<ProfitRep
     }
   }
 
-  const overallProfit = smsProfit !== null ? smsProfit + dProfit : null;
-  const totalProfitAbs = overallProfit !== null ? Math.abs(smsProfit!) + Math.abs(dProfit) : 0;
+  // ── Results checkers ──
+  let cOrders = 0, cDelivered = 0, cHeld = 0, cRefunded = 0;
+  let cSales = 0, cCharged = 0, cGateway = 0, cCost = 0, cRefundLoss = 0, cProfit = 0;
+  const byExam = new Map<string, { delivered: number; sales: number; profit: number }>();
+  for (const d of checkerDocs) {
+    const o = d.data;
+    if (o.paymentStatus !== 'paid') continue;
+    cOrders++;
+    const ch = Number(o.chargePesewas ?? o.amountPesewas ?? 0) / 100;
+    const fee = ch * (fees.gatewayFeePercent / 100);
+    if (o.orderStatus === 'refunded') {
+      cRefunded++;
+      cRefundLoss += fee;
+      cProfit -= fee;
+      const row = rowFor(String(o.createdAt ?? ''));
+      if (row) row.checkersProfitGhs -= fee;
+      continue;
+    }
+    if (o.orderStatus !== 'delivered') {
+      cHeld++;
+      continue;
+    }
+    cDelivered++;
+    const sale = Number(o.amountPesewas ?? 0) / 100;
+    const cost = Number(o.costGhs ?? 0);
+    const profit = ch - fee - cost;
+    cSales += sale; cCharged += ch; cGateway += fee; cCost += cost; cProfit += profit;
+    const name = String(o.examName ?? o.exam ?? 'Checker');
+    const e = byExam.get(name) ?? { delivered: 0, sales: 0, profit: 0 };
+    e.delivered += Number(o.quantity ?? 1); e.sales += sale; e.profit += profit;
+    byExam.set(name, e);
+    const row = rowFor(String(o.deliveredAt ?? o.createdAt ?? ''));
+    if (row) { row.checkersRevenueGhs += sale; row.checkersProfitGhs += profit; }
+  }
+
+  const overallProfit = smsProfit !== null ? smsProfit + dProfit + cProfit : null;
+  const totalProfitAbs = overallProfit !== null ? Math.abs(smsProfit!) + Math.abs(dProfit) + Math.abs(cProfit) : 0;
   const report: ProfitReport = {
     days,
     from: fromIso,
@@ -287,13 +341,28 @@ export async function getProfitReport(env: Env, days: number): Promise<ProfitRep
       topBundles: [...byBundle.entries()].map(([label, v]) => ({ label, delivered: v.delivered, salesGhs: r2(v.sales), profitGhs: r2(v.profit) })).sort((a, b) => b.salesGhs - a.salesGhs).slice(0, 10),
       guestShare: delivered > 0 ? Math.round((guest / delivered) * 100) : 0,
     },
+    checkers: {
+      orders: cOrders,
+      delivered: cDelivered,
+      held: cHeld,
+      refunded: cRefunded,
+      salesGhs: r2(cSales),
+      serviceChargeGhs: r2(cCharged - cSales),
+      chargedGhs: r2(cCharged),
+      gatewayFeeGhs: r2(cGateway),
+      supplierCostGhs: r2(cCost),
+      refundLossGhs: r2(cRefundLoss),
+      profitGhs: r2(cProfit),
+      byExam: [...byExam.entries()].map(([exam, v]) => ({ exam, delivered: v.delivered, salesGhs: r2(v.sales), profitGhs: r2(v.profit) })).sort((a, b) => b.salesGhs - a.salesGhs),
+    },
     overall: {
-      revenueGhs: r2(price + dSales),
-      netReceivedGhs: r2(netReceived + dCharged - dGateway),
-      costsGhs: smsCost !== null ? r2(smsCost + dCost + dDeposit + dRefundLoss) : null,
+      revenueGhs: r2(price + dSales + cSales),
+      netReceivedGhs: r2(netReceived + dCharged - dGateway + cCharged - cGateway),
+      costsGhs: smsCost !== null ? r2(smsCost + dCost + dDeposit + dRefundLoss + cCost + cRefundLoss) : null,
       profitGhs: overallProfit !== null ? r2(overallProfit) : null,
       smsShare: overallProfit !== null && totalProfitAbs > 0 ? Math.round((Math.abs(smsProfit!) / totalProfitAbs) * 100) : null,
       dataShare: overallProfit !== null && totalProfitAbs > 0 ? Math.round((Math.abs(dProfit) / totalProfitAbs) * 100) : null,
+      checkersShare: overallProfit !== null && totalProfitAbs > 0 ? Math.round((Math.abs(cProfit) / totalProfitAbs) * 100) : null,
     },
     series: [...series.values()].map((r) => ({
       date: r.date,
@@ -301,6 +370,8 @@ export async function getProfitReport(env: Env, days: number): Promise<ProfitRep
       smsProfitGhs: r2(r.smsProfitGhs),
       dataRevenueGhs: r2(r.dataRevenueGhs),
       dataProfitGhs: r2(r.dataProfitGhs),
+      checkersRevenueGhs: r2(r.checkersRevenueGhs),
+      checkersProfitGhs: r2(r.checkersProfitGhs),
     })),
     truncated,
   };

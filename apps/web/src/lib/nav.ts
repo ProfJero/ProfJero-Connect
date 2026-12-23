@@ -15,6 +15,7 @@ import {
   MessageSquare,
   Network,
   type LucideIcon,
+  GraduationCap,
 } from 'lucide-react';
 
 export interface NavLeaf {
@@ -84,6 +85,7 @@ export const navEntries: NavEntry[] = [
         path: '/providers/data/providers',
         roles: ['super_admin', 'admin', 'finance', 'support', 'viewer'],
       },
+      { label: 'Results Checkers', icon: GraduationCap, path: '/checkers' },
       { label: 'Pricing', icon: Tag, path: '/pricing' },
       // Future: Airtime, Voice
     ],

@@ -430,6 +430,51 @@ test.describe('customer app', () => {
     await page.waitForURL(new RegExp(`/data/orders/${orderId}`));
   });
 
+  test('results checker without an account: pay in page, serial and PIN shown with copy buttons, find it again; status-only without the key', async ({ page, browser }) => {
+    const cur = (await adminApi('GET', '/admin/settings')).settings.checkers;
+    await adminApi('PUT', '/admin/settings/checkers', { ...cur, products: { bece: { enabled: true, priceGhs: 12 }, wassce: { enabled: false, priceGhs: null } } });
+    await page.route('https://js.paystack.co/**', (route) =>
+      route.fulfill({
+        contentType: 'application/javascript',
+        body: `window.PaystackPop = function () {};
+          window.PaystackPop.prototype.resumeTransaction = function (code, cb) {
+            window.__paystackCode = code;
+            fetch('${API}/__test/paid').then(function () { setTimeout(function () { cb.onSuccess({ reference: code }); }, 50); });
+          };`,
+      }),
+    );
+    await page.goto(`${CUSTOMER_URL}/checkers`);
+    await expect(page.getByRole('heading', { name: 'Results checkers', level: 1 })).toBeVisible();
+    await expect(page.getByRole('radio', { name: /WASSCE/ })).toBeDisabled();
+    await page.getByRole('radio', { name: /BECE/ }).click();
+    await page.getByLabel('Phone number').fill('024 123 4567');
+    await page.getByRole('button', { name: 'Pay GH₵12.00' }).click();
+    await page.waitForURL(/\/checkers\/orders\/pjk_/);
+    await expect(page.getByText('Ready to use')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: 'Copy PIN' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Copy Serial number' })).toBeVisible();
+    await expect(page.getByRole('link', { name: /Check results on the official site/ })).toHaveAttribute('href', 'https://eresults.waecgh.org/');
+    // No service charge, no supplier name.
+    await expect(page.getByText(/service charge|GH₵12\.24|idatagh/i)).toHaveCount(0);
+    const orderId = page.url().split('/').pop()!;
+    const pin = (await page.locator('code').nth(1).textContent())!.trim();
+    expect(pin.length).toBeGreaterThan(6);
+
+    // Another device with only the order ID: status, no PIN.
+    const other = await browser.newContext();
+    const p2 = await other.newPage();
+    await p2.goto(`${CUSTOMER_URL}/checkers/orders/${orderId}`);
+    await expect(p2.getByText('Your checker is ready')).toBeVisible({ timeout: 15_000 });
+    await expect(p2.getByText(pin)).toHaveCount(0);
+    await other.close();
+
+    await page.getByRole('link', { name: 'Find my checker' }).first().click();
+    await page.getByLabel('Order ID or phone number').fill('0241234567');
+    await page.getByRole('button', { name: 'Find' }).click();
+    await expect(page.getByRole('link', { name: /BECE results checker/ }).first()).toBeVisible();
+    await adminApi('PUT', '/admin/settings/checkers', cur);
+  });
+
   test('MTN number check: a number MTN hasn\'t approved is blocked before payment, or allowed only after the buyer ticks the warning', async ({ page }) => {
     await page.request.get(`${API}/__test/mtn?number=0245550101&status=not_approved&policy=block`);
     await page.goto(`${CUSTOMER_URL}/data`);
