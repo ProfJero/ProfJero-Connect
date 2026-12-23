@@ -23,7 +23,7 @@ interface CheckerSettings {
   smsSenderId: string;
   lowBalanceGhs: number | null;
   resultsBannerEnabled: boolean;
-  resultsBannerMessage: string;
+  resultsBannerMessage: string | null;
 }
 interface WebhookStatus { expectedUrl: string | null; tokenSet: boolean; signingSecretSet: boolean; secretSource: string; registeredUrlMatches: boolean | null; registeredAt: string | null; registeredBy: string | null; lastWebhookAt: string | null; problems: string[]; ok: boolean }
 interface Overview {
@@ -429,7 +429,7 @@ function ProductsCard({ ov, canEdit, onSaved, onError }: { ov: Overview; canEdit
           <input type="number" min="1" max="48" value={form.holdHours} disabled={!canEdit} onChange={(e) => setForm({ ...form, holdHours: Number(e.target.value) })} className={cn(field, 'mt-1 w-full')} />
         </label>
         <label className="text-xs font-semibold text-slate-700">SMS Sender ID
-          <input value={form.smsSenderId} maxLength={11} disabled={!canEdit} onChange={(e) => setForm({ ...form, smsSenderId: e.target.value })} className={cn(field, 'mt-1 w-full')} />
+          <input value={form.smsSenderId ?? ''} maxLength={11} disabled={!canEdit} onChange={(e) => setForm({ ...form, smsSenderId: e.target.value })} className={cn(field, 'mt-1 w-full')} />
         </label>
         <label className="text-xs font-semibold text-slate-700">Low-balance alert (GH₵)
           <input type="number" min="0" step="1" value={form.lowBalanceGhs ?? ''} disabled={!canEdit} onChange={(e) => setForm({ ...form, lowBalanceGhs: e.target.value === '' ? null : Number(e.target.value) })} className={cn(field, 'mt-1 w-full')} />
@@ -446,7 +446,7 @@ function ProductsCard({ ov, canEdit, onSaved, onError }: { ov: Overview; canEdit
         </label>
         <label className="text-xs font-semibold text-slate-700">
           <span className="sr-only">Banner message</span>
-          <input value={form.resultsBannerMessage} maxLength={160} disabled={!canEdit} onChange={(e) => setForm({ ...form, resultsBannerMessage: e.target.value })} placeholder="e.g. BECE 2026 results are out. Get your checker now." className={cn(field, 'w-full')} />
+          <input value={form.resultsBannerMessage ?? ''} maxLength={160} disabled={!canEdit} onChange={(e) => setForm({ ...form, resultsBannerMessage: e.target.value })} placeholder="e.g. BECE 2026 results are out. Get your checker now." className={cn(field, 'w-full')} />
         </label>
       </div>
     </Card>
