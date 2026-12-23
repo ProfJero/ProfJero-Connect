@@ -24,7 +24,7 @@ interface Attempt {
 }
 interface Timeline {
   provider: string;
-  routing: { mode: string; chosen: string | null; candidates: Array<{ provider: string; eligible: boolean; reason: string }> } | null;
+  routing: { mode: string; chosen: string | null; shadowChosen?: string | null; scores?: Array<{ provider: string; score: number }>; candidates: Array<{ provider: string; eligible: boolean; reason: string }> } | null;
   attempts: Attempt[];
   events: Array<{ event: string; detail: string; actor: string | null; at: string }>;
 }
@@ -86,6 +86,14 @@ export function OrderAttempts({ orderId }: { orderId: string }) {
               </li>
             ))}
           </ul>
+          {data.routing.mode === 'smart' ? (
+            <p className="mt-1 text-slate-800" data-testid="routing-pick">Smart routing picked {NAMES[data.routing.chosen ?? ''] ?? data.routing.chosen ?? '—'}.</p>
+          ) : data.routing.shadowChosen !== undefined && (
+            <p className="mt-1 text-slate-800" data-testid="routing-pick">
+              Smart routing would have picked {NAMES[data.routing.shadowChosen ?? ''] ?? data.routing.shadowChosen ?? '—'}
+              {data.routing.shadowChosen && data.routing.shadowChosen === data.routing.chosen ? ' (same as priority).' : '.'}
+            </p>
+          )}
         </div>
       )}
       {data.events.length > 0 && (
