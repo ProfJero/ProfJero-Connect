@@ -14,6 +14,7 @@ import { reconcileDataOrders } from '../src/services/dataOrders';
 import { checkProviderRefundsDue, clearRoutingMemo, syncProviderPrices } from '../src/services/dataRouting';
 import { PAYSTACK_SECRET, createHarness, finish, section, step } from './harness';
 import worker from '../src/index';
+import { subrequestTrace } from '../src/lib/subrequests';
 import type { Env } from '../src/types/env';
 
 const OM_TOKEN = 'omtok_abcdefghijklmnop';
@@ -964,6 +965,39 @@ await step('EliteDataGH like the others: key check while paused reads the balanc
   assert.ok(rec.typicalMinutes !== null);
   await routing({ mode: 'priority', providers: providersCfg(true, false), priority: ['ordermart', 'dataplug', 'elitedata'] });
   freshGuards();
+});
+
+await step('the every-minute job stays well under 50 outside requests in every minute of the quarter hour, with all three providers on and everything due', async () => {
+  freshGuards();
+  await routing({ mode: 'priority', priority: ['ordermart', 'dataplug', 'elitedata'], providers: providersCfg(true, true, true), priceSyncMinutes: 15 });
+  for (const id of ['ordermart', 'dataplug', 'elitedata']) {
+    const cur = cloud.get(`providerPackages/${id}`);
+    if (cur) cloud.put(`providerPackages/${id}`, { ...cur, syncedAt: '2020-01-01T00:00:00.000Z' });
+  }
+  const scheduled = worker.scheduled as (c: unknown, e: Env, x: unknown) => Promise<void>;
+  const wasOn = subrequestTrace.enabled;
+  subrequestTrace.enabled = true;
+  const counts: Record<number, number> = {};
+  const synced: string[] = [];
+  try {
+    for (let minute = 0; minute < 15; minute++) {
+      clearRoutingMemo();
+      const from = subrequestTrace.runs.length;
+      await scheduled({ cron: '* * * * *', scheduledTime: Date.UTC(2026, 0, 1, 10, 30 + minute), noRetry() {} }, h.env, { waitUntil() {}, passThroughOnException() {} });
+      const runs = subrequestTrace.runs.slice(from).filter((b) => b.label.startsWith('cron'));
+      counts[minute] = Math.max(0, ...runs.map((b) => b.count));
+      assert.ok(runs.every((b) => !b.hitLimit), `minute ${minute} hit the request limit`);
+      for (const id of ['ordermart', 'dataplug', 'elitedata']) {
+        if (cloud.get(`providerPackages/${id}`)?.syncedAt !== '2020-01-01T00:00:00.000Z' && !synced.includes(id)) synced.push(id);
+      }
+    }
+  } finally {
+    subrequestTrace.enabled = wasOn;
+  }
+  console.log('    requests per minute slot:', JSON.stringify(counts));
+  for (const [m, n] of Object.entries(counts)) assert.ok(n <= 35, `minute ${m} used ${n} outside requests`);
+  // Every provider still gets its price sync within the quarter hour, one per run.
+  assert.deepEqual([...synced].sort(), ['dataplug', 'elitedata', 'ordermart']);
 });
 
 finish('Routing suite');

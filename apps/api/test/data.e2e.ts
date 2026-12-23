@@ -1247,4 +1247,31 @@ await step('mark delivered (customer confirmed): note required, admins only, nev
   assert.equal((await call('POST', `/admin/providers/data/orders/${refunded.id}/mark-delivered`, { token: root, body: { note: 'Customer confirmed' } })).status, 409);
 });
 
+await step("the customer's own check confirms a payment straight from the gateway: only their own order, reports 'payment started', delivered once even racing the webhook", async () => {
+  resetGuard();
+  clearCheckoutLimits();
+  const { order } = await buy(kofi, 'mtn_1gb', '0241112299');
+  // Paying has started on the phone but isn't confirmed yet.
+  cloud.gatewayStatus.set(order.id, 'ongoing');
+  const pending = await call('POST', `/customer/data/orders/${order.id}/refresh`, { token: kofi });
+  assert.equal(pending.status, 200, JSON.stringify(pending.body));
+  assert.equal(pending.body.order.orderStatus, 'pending_payment');
+  assert.equal(pending.body.gatewayStatus, 'ongoing');
+  // Someone else's order: not found, nothing verified for them.
+  assert.equal((await call('POST', `/customer/data/orders/${order.id}/refresh`, { token: abena })).status, 404);
+  // Confirmed: the customer's check and the gateway's webhook arrive together.
+  cloud.gatewayStatus.set(order.id, 'success');
+  const before = purchasesTo('0241112299');
+  const [a, b] = await Promise.all([call('POST', `/customer/data/orders/${order.id}/refresh`, { token: kofi }), paidWebhook(order.id)]);
+  assert.equal(a.status, 200, JSON.stringify(a.body));
+  assert.equal(b.status, 200, JSON.stringify(b.body));
+  assert.equal(a.body.gatewayStatus, null);
+  assert.notEqual(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'pending_payment');
+  assert.equal(cloud.get(`dataOrders/${order.id}`)!.paymentStatus, 'paid');
+  assert.equal(purchasesTo('0241112299') - before, 1, 'bought from the provider exactly once');
+  // Checking again changes nothing and buys nothing.
+  await call('POST', `/customer/data/orders/${order.id}/refresh`, { token: kofi });
+  assert.equal(purchasesTo('0241112299') - before, 1);
+});
+
 finish('Data bundles suite');

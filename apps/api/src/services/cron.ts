@@ -81,12 +81,19 @@ export async function handleScheduled(
  */
 export async function runQuarterHourSlot(env: Env, minute: number): Promise<void> {
   switch (minute % 15) {
-    case 2: await runDataProviderSync(env); break;
+    // Data providers: one price/balance sync per run (oldest first), so three
+    // providers never share one run's 50 outside requests.
+    case 2: case 7: case 14: await runDataProviderSync(env); break;
+    case 3: await runProviderRefundChecks(env); break;
     case 4: await runSenderIdRegistrations(env); break;
     case 6: await runDeliveryPoll(env); break;
     case 8: await runBalanceRefresh(env); break;
     case 10: await checkIncidents(env); break;
-    case 12: await emailSubrequestHits(env).catch((err) => console.error('[cron] request-limit alert email failed:', jobErrorSummary(err), err)); break;
+    case 12: {
+      await emailSubrequestHits(env).catch((err) => console.error('[cron] request-limit alert email failed:', jobErrorSummary(err), err));
+      await runProviderPerformance(env);
+      break;
+    }
     // Results checkers: retries, stalled purchases and the end of holds (about every 5 minutes).
     case 0: case 5: case 11: await runCheckerQueue(env); break;
     case 13: await runSupplierBalance(env); break;
@@ -388,22 +395,37 @@ async function runSenderIdRegistrations(env: Env): Promise<void> {
 async function runDataProviderSync(env: Env): Promise<void> {
   const started = Date.now();
   try {
-    const { syncProviderPrices, checkProviderRefundsDue } = await import('./dataRouting');
-    const sync = await syncProviderPrices(env);
-    const due = await checkProviderRefundsDue(env);
-    const { refreshProviderPerformance, refreshObservedCharges } = await import('./routingPerformance');
-    const perf = await refreshProviderPerformance(env).catch((err) => { console.error('[cron] provider performance failed:', jobErrorSummary(err), err); return null; });
-    await refreshObservedCharges(env).catch((err) => console.error('[cron] observed charges failed:', jobErrorSummary(err), err));
+    const { syncProviderPrices } = await import('./dataRouting');
+    const sync = await syncProviderPrices(env, { maxProviders: 1, skipPriceAlerts: true });
     await recordJobRun(env, 'dataProviders', {
       lastRunAt: new Date().toISOString(),
       ok: !Object.values(sync).some((v) => v.startsWith('error')),
-      summary: `${Object.entries(sync).map(([k, v]) => `${k}: ${v}`).join(' · ')} · refunds due=${due.due} overdue=${due.overdue} settled=${due.settled} · performance=${perf ? perf.length + ' rows' : 'error'}`.slice(0, 300),
+      summary: Object.entries(sync).map(([k, v]) => `${k}: ${v}`).join(' · ').slice(0, 300),
       durationMs: Date.now() - started,
     });
   } catch (err) {
     console.error('[cron] data provider sync failed:', jobErrorSummary(err), err);
     await recordJobRun(env, 'dataProviders', { lastRunAt: new Date().toISOString(), ok: false, summary: jobErrorSummary(err), durationMs: Date.now() - started });
   }
+}
+
+/** Every 15 min: chase failed provider orders not yet refunded to us, and price alerts. */
+async function runProviderRefundChecks(env: Env): Promise<void> {
+  try {
+    const { checkProviderRefundsDue, checkPriceAlerts } = await import('./dataRouting');
+    const due = await checkProviderRefundsDue(env);
+    if (due.due) console.log(`[cron] provider refunds: due=${due.due} overdue=${due.overdue} settled=${due.settled}`);
+    await checkPriceAlerts(env).catch((err) => console.error('[cron] price alerts failed:', jobErrorSummary(err)));
+  } catch (err) {
+    console.error('[cron] provider refund checks failed:', jobErrorSummary(err), err);
+  }
+}
+
+/** Every 15 min: delivery records and actual charges used by smart routing. */
+async function runProviderPerformance(env: Env): Promise<void> {
+  const { refreshProviderPerformance, refreshObservedCharges } = await import('./routingPerformance');
+  await refreshProviderPerformance(env).catch((err) => console.error('[cron] provider performance failed:', jobErrorSummary(err), err));
+  await refreshObservedCharges(env).catch((err) => console.error('[cron] observed charges failed:', jobErrorSummary(err), err));
 }
 
 /** Orders a run handed over before trying the next provider (request limit). */

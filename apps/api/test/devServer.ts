@@ -14,6 +14,7 @@
  *   GET  /__test/approve?value=      approve a Sender ID
  *   GET  /__test/reset-limits        forget rate-limit counters (each browser test starts fresh)
  *   GET  /__test/paid                gateway marks pending payments paid
+ *   GET  /__test/gateway?status=     gateway reports every unpaid payment with this status (e.g. ongoing)
  *   GET  /__test/stale-payment       a 3-day-old unpaid top-up (returns its reference)
  *   GET  /__test/email?failures=n    set the outgoing-email health record
  *   GET  /__test/notify?email=       three unread notifications for that customer's account
@@ -182,6 +183,12 @@ createServer(async (req, res) => {
       // All browser tests share one address; one test's traffic must not spill into the next.
       resetMemoryLimits();
       for (const k of [...cloud.docs.keys()]) if (k.startsWith('rateLimits/')) cloud.docs.delete(k);
+      res.writeHead(200, cors).end('ok');
+      return;
+    }
+    if (url.pathname === '/__test/gateway') {
+      const status = url.searchParams.get('status') ?? 'ongoing';
+      for (const [ref, st] of cloud.gatewayStatus) if (st !== 'success') cloud.gatewayStatus.set(ref, status);
       res.writeHead(200, cors).end('ok');
       return;
     }

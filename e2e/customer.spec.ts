@@ -395,6 +395,78 @@ test.describe('customer app', () => {
     await expect(frame).toBeHidden();
   });
 
+  /** The gateway's window stuck on "Checking transaction status": it never calls back. */
+  const stuckGateway = (page: import('@playwright/test').Page) =>
+    page.route('https://js.paystack.co/**', (route) =>
+      route.fulfill({
+        contentType: 'application/javascript',
+        body: `window.PaystackPop = function () {};
+          window.PaystackPop.prototype.resumeTransaction = function (code, cb) {
+            window.__paystackCode = code;
+            if (cb.onLoad) cb.onLoad();
+            var f = document.createElement('iframe'); f.id = 'inline-checkout-test'; document.body.appendChild(f);
+          };`,
+      }),
+    );
+
+  test('checkout confirms the payment itself when the gateway window hangs: verified with the server, window closed, order page opens', async ({ page }) => {
+    await stuckGateway(page);
+    await page.addInitScript(() => { (window as unknown as { __pjCheckoutTiming: object }).__pjCheckoutTiming = { firstMs: 300, everyMs: 400, limitSeconds: 30 }; });
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0245556678');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    const checks: string[] = [];
+    page.on('request', (r) => { if (/\/public\/data\/orders\/pjd_[a-f0-9]+\/refresh$/.test(r.url())) checks.push(r.url()); });
+    await page.getByRole('button', { name: 'Pay GH₵4.60' }).click();
+    await expect(page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' })).toBeVisible();
+    // The customer approves on their phone: the gateway now says "ongoing", then "success".
+    await fetch(`${API}/__test/gateway?status=ongoing`);
+    await expect.poll(() => checks.length, { timeout: 10_000 }).toBeGreaterThan(1);
+    await fetch(`${API}/__test/paid`);
+    await page.waitForURL(/\/data\/orders\/pjd_/, { timeout: 15_000 });
+    await expect(page.locator('#inline-checkout-test')).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: /Data delivered|Order received — pending/ })).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('checkout gives up waiting after the time limit: reference and "still confirming" shown, then moves on by itself once paid', async ({ page }) => {
+    await stuckGateway(page);
+    await page.addInitScript(() => { (window as unknown as { __pjCheckoutTiming: object }).__pjCheckoutTiming = { firstMs: 300, everyMs: 500, limitSeconds: 3 }; });
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0245556679');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    await page.getByRole('button', { name: 'Pay GH₵4.60' }).click();
+    await expect(page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' })).toBeVisible();
+    await fetch(`${API}/__test/gateway?status=ongoing`);
+    const note = page.getByTestId('still-confirming');
+    await expect(note).toBeVisible({ timeout: 15_000 });
+    await expect(note).toContainText("We're still confirming your payment.");
+    await expect(note).toContainText("You won't be charged twice.");
+    await expect(note.getByRole('link', { name: 'your order page' })).toBeVisible();
+    await expect(note.locator('code')).toHaveText(/^pjd_[a-f0-9]{24}$/);
+    await expect(page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' })).toHaveCount(0);
+    // Never "nothing was charged" while a payment may have gone through.
+    await expect(page.getByText(/Nothing was charged/)).toHaveCount(0);
+    expect(await axeViolations(page)).toEqual([]);
+    await fetch(`${API}/__test/paid`);
+    await page.waitForURL(/\/data\/orders\/pjd_/, { timeout: 15_000 });
+  });
+
+  test('top-up: the stuck gateway window is confirmed by our server and the wallet is credited once', async ({ page }) => {
+    await stuckGateway(page);
+    await page.addInitScript(() => { (window as unknown as { __pjCheckoutTiming: object }).__pjCheckoutTiming = { firstMs: 300, everyMs: 400, limitSeconds: 30 }; });
+    await customerSignup(page, 'Stuck Window Ltd');
+    await page.goto(`${CUSTOMER_URL}/wallet/add-funds`);
+    await page.getByRole('button', { name: /Starter/ }).first().click();
+    await page.getByRole('button', { name: /^Pay GH₵20\.00/ }).click();
+    await expect(page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' })).toBeVisible();
+    await fetch(`${API}/__test/gateway?status=ongoing`);
+    await page.waitForTimeout(800);
+    await fetch(`${API}/__test/paid`);
+    await page.waitForURL(/\/wallet\/add-funds\/complete\?reference=pjc_/, { timeout: 15_000 });
+    await expect(page.locator('#inline-checkout-test')).toHaveCount(0);
+  });
+
   test('buy data without an account: in-page payment, pending, then track by number', async ({ page }) => {
     // Stand-in for the payment gateway's in-page window: "pays" at once.
     await page.route('https://js.paystack.co/**', (route) =>

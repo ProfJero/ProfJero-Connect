@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Lock, ArrowRight, Info, Check, Package, ShieldCheck, Receipt } from 'lucide-react';
 import {
@@ -9,7 +9,8 @@ import { RecentPayments } from '../../components/add-funds/RecentPayments';
 import { ErrorState, Notice, SkeletonRows, Spinner } from '../../components/ui/States';
 import { inputClass } from '../../components/ui/buttons';
 import { api, errorMessage, newIdempotencyKey } from '../../lib/api';
-import { openCheckout, preloadCheckout } from '../../lib/paystack';
+import { classifyGateway, openCheckout, preloadCheckout, type PaymentCheck } from '../../lib/paystack';
+import { StillConfirming } from '../../components/checkout/StillConfirming';
 import { useApi } from '../../lib/useApi';
 import { usePlatformConfig, useWallet } from '../../lib/account';
 import { formatGhs } from '../../lib/format';
@@ -83,6 +84,15 @@ export function AddFundsPage() {
   useEffect(() => preloadCheckout(), []);
 
   const navigate = useNavigate();
+  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
+  /** Our server verifies this one payment with the gateway and credits the wallet once. */
+  const checkTopup = useCallback(async (reference: string): Promise<PaymentCheck> => {
+    const r = await api.post<{ payment: CustomerPayment; walletCredited: boolean; gatewayStatus?: string | null }>(`/customer/payments/${encodeURIComponent(reference)}/verify`, {});
+    if (r.walletCredited || r.payment.status === 'success') return 'paid';
+    if (r.payment.status === 'failed') return 'failed';
+    return classifyGateway(r.gatewayStatus);
+  }, []);
+  const checkUnconfirmed = useCallback(() => checkTopup(unconfirmed ?? ''), [checkTopup, unconfirmed]);
   const handleContinue = async () => {
     if (!summary || !active) return;
     const intent = JSON.stringify([active.kind === 'package' ? active.pkg.id : summary.price, method]);
@@ -99,9 +109,13 @@ export function AddFundsPage() {
           : { amountGhs: summary.price, method },
         { idempotencyKey: keyRef.current.key },
       );
-      const outcome = await openCheckout(res.accessCode, res.checkoutUrl, { item: `${summary.units.toLocaleString('en-US')} SMS units` });
+      const reference = res.payment.reference;
+      const outcome = await openCheckout(res.accessCode, res.checkoutUrl, { item: `${summary.units.toLocaleString('en-US')} SMS units` }, { check: () => checkTopup(reference) });
       if (outcome === 'paid') {
-        navigate(`/wallet/add-funds/complete?reference=${encodeURIComponent(res.payment.reference)}`);
+        navigate(`/wallet/add-funds/complete?reference=${encodeURIComponent(reference)}`);
+      } else if (outcome === 'unconfirmed') {
+        setSubmitting(false);
+        setUnconfirmed(reference);
       } else if (outcome === 'closed') {
         setSubmitting(false);
       }
@@ -266,6 +280,15 @@ export function AddFundsPage() {
             </div>
 
             {error && <Notice tone="error">{error}</Notice>}
+            {unconfirmed && (
+              <StillConfirming
+                reference={unconfirmed}
+                check={checkUnconfirmed}
+                onPaid={() => navigate(`/wallet/add-funds/complete?reference=${encodeURIComponent(unconfirmed)}`)}
+                ordersHref="/transactions"
+                ordersLabel="your payments"
+              />
+            )}
 
             <button
               onClick={handleContinue}

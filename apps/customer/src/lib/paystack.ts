@@ -62,7 +62,42 @@ export function preloadCheckout(): void {
   void loadScript();
 }
 
-export type CheckoutOutcome = 'paid' | 'closed' | 'redirected';
+/**
+ * 'unconfirmed': the customer started paying but the gateway hadn't
+ * confirmed within the time limit. They may well have paid: never tell
+ * them nothing was charged.
+ */
+export type CheckoutOutcome = 'paid' | 'closed' | 'redirected' | 'unconfirmed';
+
+/** What our server (asking the gateway about this one payment) says. */
+export type PaymentCheck = 'paid' | 'pending' | 'failed' | 'not_started';
+
+/**
+ * Gateway statuses meaning "the customer has started paying" (a Mobile
+ * Money prompt sent, a card being authorised, ...). Anything else that
+ * isn't success/failed means they haven't started yet.
+ */
+const NOT_STARTED = new Set(['abandoned', 'not_found', 'unknown', '']);
+const FAILED = new Set(['failed', 'reversed']);
+export function classifyGateway(status: string | null | undefined): PaymentCheck {
+  const s = (status ?? '').toLowerCase();
+  if (s === 'success') return 'paid';
+  if (FAILED.has(s)) return 'failed';
+  return NOT_STARTED.has(s) ? 'not_started' : 'pending';
+}
+
+export interface CheckoutWatch {
+  /** Ask our server, which verifies this one payment with the gateway. */
+  check: () => Promise<PaymentCheck>;
+  /** Seconds to wait for a confirmation once paying has started (default 60). */
+  limitSeconds?: number;
+}
+
+/** Test hook: shorter timings (window.__pjCheckoutTiming = { firstMs, everyMs, limitSeconds }). */
+interface CheckoutTiming { firstMs?: number; everyMs?: number; limitSeconds?: number }
+declare global {
+  interface Window { __pjCheckoutTiming?: CheckoutTiming }
+}
 
 export interface CheckoutBranding {
   /** What is being paid for, e.g. "1,300 SMS units" or "MTN 5GB to 024 123 4567". */
@@ -70,6 +105,15 @@ export interface CheckoutBranding {
 }
 
 const FRAME_ID = 'pj-checkout-frame';
+
+/** Take the gateway's window off the screen (it has no close call we can make). */
+function closeGatewayWindow(): void {
+  document.querySelectorAll('iframe').forEach((f) => {
+    const id = f.id || '';
+    const src = f.getAttribute('src') || '';
+    if (/^inline-(checkout|background)-/.test(id) || /paystack\.(co|com)/.test(src)) f.remove();
+  });
+}
 
 /**
  * ProfJero-branded surround for the gateway window: a full-screen layer
@@ -150,6 +194,7 @@ export async function openCheckout(
   accessCode: string | null | undefined,
   fallbackUrl: string,
   branding: CheckoutBranding = {},
+  watch?: CheckoutWatch,
 ): Promise<CheckoutOutcome> {
   const redirect = (): CheckoutOutcome => {
     window.location.assign(fallbackUrl);
@@ -163,21 +208,63 @@ export async function openCheckout(
     return redirect();
   }
 
+  const timing = window.__pjCheckoutTiming ?? {};
+  const firstMs = timing.firstMs ?? 6000;
+  const everyMs = timing.everyMs ?? 4000;
+  const limitMs = (timing.limitSeconds ?? watch?.limitSeconds ?? 60) * 1000;
+  /** Stop asking after this long even if nothing has started (window left open). */
+  const giveUpMs = 20 * 60_000;
+
   return new Promise<CheckoutOutcome>((resolve) => {
+    let settled = false;
+    let timer: number | undefined;
+    let startedAt: number | null = null;
+    const opened = Date.now();
     const done = (o: CheckoutOutcome) => {
-      if (o !== 'redirected') removeFrame();
+      if (settled) return;
+      settled = true;
+      if (timer) window.clearTimeout(timer);
+      if (o !== 'redirected') {
+        closeGatewayWindow();
+        removeFrame();
+      }
       resolve(o);
+    };
+    const ask = async (): Promise<PaymentCheck> => {
+      try {
+        return await watch!.check();
+      } catch {
+        return 'not_started';
+      }
+    };
+    // While the gateway's window is open, confirm the payment ourselves: its
+    // own "checking transaction status" screen can wait forever on Mobile Money.
+    const poll = async () => {
+      if (settled || !watch) return;
+      const r = await ask();
+      if (settled) return;
+      if (r === 'paid') return done('paid');
+      if (r === 'pending' && startedAt === null) startedAt = Date.now();
+      if (startedAt !== null && Date.now() - startedAt >= limitMs) return done('unconfirmed');
+      if (Date.now() - opened >= giveUpMs) return done(startedAt !== null ? 'unconfirmed' : 'closed');
+      timer = window.setTimeout(poll, everyMs);
     };
     try {
       const pop = new window.PaystackPop!();
       pop.resumeTransaction(accessCode, {
         onLoad: frameLoaded,
         onSuccess: () => done('paid'),
-        onCancel: () => done('closed'),
+        onCancel: () => {
+          if (!watch) return done('closed');
+          // Closed while the payment may be going through: ask once before saying anything.
+          if (timer) window.clearTimeout(timer);
+          void ask().then((r) => done(r === 'paid' ? 'paid' : r === 'pending' || startedAt !== null ? 'unconfirmed' : 'closed'));
+        },
         onError: () => done(redirect()),
       });
       // Older script versions don't call onLoad.
       window.setTimeout(frameLoaded, 2500);
+      if (watch) timer = window.setTimeout(poll, firstMs);
     } catch {
       removeFrame();
       resolve(redirect());

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertTriangle, Check, GraduationCap, Loader2, Lock, Mail, Search, ShieldCheck, Smartphone, Zap } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PaymentMethodSelector } from '../../components/add-funds/PaymentMethodSelector';
 import { api, errorMessage, newIdempotencyKey } from '../../lib/api';
-import { openCheckout, preloadCheckout } from '../../lib/paystack';
+import { classifyGateway, openCheckout, preloadCheckout, type PaymentCheck } from '../../lib/paystack';
+import { StillConfirming } from '../../components/checkout/StillConfirming';
 import { useApi } from '../../lib/useApi';
 import { useAuth } from '../../lib/auth';
 import { formatGhs } from '../../lib/format';
@@ -33,6 +34,15 @@ export function BuyCheckerPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [closedNote, setClosedNote] = useState<string | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
+  /** Our server verifies this one payment with the gateway (same check as admin's). */
+  const checkPayment = useCallback(async (orderId: string): Promise<PaymentCheck> => {
+    const base = isAuthenticated ? '/customer/checkers/orders' : '/public/checkers/orders';
+    const r = await api.post<{ order: CustomerCheckerOrder; gatewayStatus?: string | null }>(`${base}/${encodeURIComponent(orderId)}/refresh`, {});
+    if (r.order.paymentStatus === 'paid' || r.order.orderStatus !== 'pending_payment') return 'paid';
+    return classifyGateway(r.gatewayStatus);
+  }, [isAuthenticated]);
+  const checkUnconfirmed = useCallback(() => checkPayment(unconfirmed ?? ''), [checkPayment, unconfirmed]);
   const [keyFor, setKeyFor] = useState<{ sig: string; key: string } | null>(null);
 
   // Signed in: start with the account's phone and email (both can be changed).
@@ -62,6 +72,7 @@ export function BuyCheckerPage() {
     setBusy(true);
     setError(null);
     setClosedNote(null);
+    setUnconfirmed(null);
     // Same choices → same key, so a double tap or retry never makes a second order.
     const sig = `${selected.exam}|${normalized}|${email.trim().toLowerCase()}|${isAuthenticated}`;
     const key = keyFor?.sig === sig ? keyFor.key : newIdempotencyKey('checker');
@@ -73,9 +84,12 @@ export function BuyCheckerPage() {
         { idempotencyKey: key },
       );
       saveCheckerKey(res.order.id, res.accessKey);
-      const outcome = await openCheckout(res.accessCode, res.checkoutUrl, { item: `${selected.name} results checker` });
+      const outcome = await openCheckout(res.accessCode, res.checkoutUrl, { item: `${selected.name} results checker` }, { check: () => checkPayment(res.order.id) });
       if (outcome === 'paid') navigate(paths.order(res.order.id));
-      else if (outcome === 'closed') {
+      else if (outcome === 'unconfirmed') {
+        setBusy(false);
+        setUnconfirmed(res.order.id);
+      } else if (outcome === 'closed') {
         setBusy(false);
         setClosedNote('Payment window closed. Nothing was charged — you can pay whenever you are ready.');
       }
@@ -188,7 +202,16 @@ export function BuyCheckerPage() {
                 <div className="flex justify-between gap-3 text-base"><dt className="font-semibold text-slate-700 dark:text-slate-200">Price</dt><dd className="font-extrabold text-slate-900 dark:text-white">{selected?.priceGhs != null ? formatGhs(selected.priceGhs) : '—'}</dd></div>
               </dl>
               {error && <p role="alert" className="flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300"><AlertTriangle className="w-4 h-4 shrink-0" />{error}</p>}
-              {closedNote && <p role="status" className="text-xs text-slate-600 dark:text-slate-300">{closedNote}</p>}
+              {unconfirmed && (
+                <StillConfirming
+                  reference={unconfirmed}
+                  check={checkUnconfirmed}
+                  onPaid={() => navigate(paths.order(unconfirmed))}
+                  ordersHref={paths.inApp ? paths.mine : paths.order(unconfirmed)}
+                  ordersLabel={paths.inApp ? 'My checkers' : 'your order page'}
+                />
+              )}
+              {closedNote && !unconfirmed && <p role="status" className="text-xs text-slate-600 dark:text-slate-300">{closedNote}</p>}
               <button type="button" onClick={pay} disabled={!canPay}
                 className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#1764e0] hover:bg-[#1257c7] text-white text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1764e0] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900">
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" strokeWidth={2.2} />}

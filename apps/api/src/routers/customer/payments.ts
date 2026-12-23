@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { gatewayStatusOf } from '../../providers/paystackClient';
 import { HTTPException } from 'hono/http-exception';
 import {
   CustomerInitiatePaymentRequestSchema,
@@ -119,7 +120,8 @@ router.get('/payments/:reference', async (c) => {
  */
 router.post('/payments/:reference/verify', async (c) => {
   const projectId = c.get('projectId')!;
-  return c.json(await refreshPayment(c.env, projectId, c.req.param('reference')));
+  const r = await refreshPayment(c.env, projectId, c.req.param('reference'));
+  return c.json({ ...r, gatewayStatus: r.payment.status === 'pending' ? gatewayStatusOf(c.req.param('reference')) : null });
 });
 
 export { router as customerPaymentsRouter };

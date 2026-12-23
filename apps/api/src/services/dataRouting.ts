@@ -1,3 +1,4 @@
+import { subrequestsLeft } from '../lib/subrequests';
 import {
   DATA_PROVIDER_IDS,
   DATA_PROVIDER_NAMES,
@@ -308,10 +309,28 @@ export async function refreshProviderBalance(env: Env, provider: DataProviderId,
  * due (Settings → Data providers → sync interval). EliteDataGH's catalogue
  * keeps its own 6-hourly sync; its circuit is respected here too.
  */
-export async function syncProviderPrices(env: Env, opts: { force?: boolean; only?: DataProviderId } = {}): Promise<Record<string, string>> {
+/** Requests one provider's sync can use (guard, packages, list call, write, balance call and writes). */
+const SYNC_COST = 12;
+
+/**
+ * Refresh price lists and balances. The cron passes `maxProviders: 1` and
+ * syncs the provider waiting longest, so no run needs more than one
+ * provider's requests; a provider switched off is never contacted.
+ */
+export async function syncProviderPrices(
+  env: Env,
+  opts: { force?: boolean; only?: DataProviderId; maxProviders?: number; skipPriceAlerts?: boolean } = {},
+): Promise<Record<string, string>> {
   const { dataRouting: s } = await getSettings(env);
   const out: Record<string, string> = {};
-  for (const id of DATA_PROVIDER_IDS) {
+  let ids: DataProviderId[] = [...DATA_PROVIDER_IDS];
+  if (opts.maxProviders) {
+    // Oldest sync first (one read for all three; memoised for the loop below).
+    const synced = await Promise.all(ids.map(async (id) => [id, (await getProviderPackages(env, id)).syncedAt ?? ''] as const));
+    ids = synced.sort((a, b) => a[1].localeCompare(b[1])).map(([id]) => id);
+  }
+  let synced = 0;
+  for (const id of ids) {
     if (opts.only && opts.only !== id) continue;
     const a = DATA_PROVIDERS[id];
     if (!a.configured(env)) { out[id] = 'no key'; continue; }
@@ -320,6 +339,9 @@ export async function syncProviderPrices(env: Env, opts: { force?: boolean; only
     if (guard.open) { out[id] = 'circuit open'; continue; }
     const cur = await getProviderPackages(env, id);
     if (!opts.force && cur.syncedAt && Date.now() - Date.parse(cur.syncedAt) < (s.priceSyncMinutes - 1) * 60_000) { out[id] = 'not due'; continue; }
+    if (opts.maxProviders && synced >= opts.maxProviders) { out[id] = 'next run'; continue; }
+    if (subrequestsLeft() < SYNC_COST) { out[id] = 'next run (request limit)'; continue; }
+    synced++;
     try {
       const packages = await gatedCall(env, id, 'packages', () => a.listPackages(env));
       if (packages) {
@@ -332,12 +354,12 @@ export async function syncProviderPrices(env: Env, opts: { force?: boolean; only
       out[id] = `error: ${err instanceof Error ? err.message : String(err)}`.slice(0, 160);
     }
   }
-  await checkPriceAlerts(env).catch((err) => console.error('[routing] price alerts failed:', err));
+  if (!opts.skipPriceAlerts) await checkPriceAlerts(env).catch((err) => console.error('[routing] price alerts failed:', err));
   return out;
 }
 
 /** Email once per bundle/provider when a provider's cost reaches our selling price. */
-async function checkPriceAlerts(env: Env): Promise<void> {
+export async function checkPriceAlerts(env: Env): Promise<void> {
   const { dataRouting: s } = await getSettings(env);
   const bundles = (await listAllBundles(env)).filter((b) => b.availableToCustomers && b.active);
   const lines: string[] = [];
@@ -384,7 +406,8 @@ export async function checkProviderRefundsDue(env: Env): Promise<{ due: number; 
   for (const a of due) {
     const adapter = DATA_PROVIDERS[a.provider];
     const checkedLongAgo = !a.lastCheckedAt || Date.now() - Date.parse(a.lastCheckedAt) > 60 * 60_000;
-    if (checkedLongAgo && adapter.configured(env) && !(await getProviderGuardState(env, a.provider)).open) {
+    // About 6 requests a check: stop asking providers before the run's request limit (the rest wait an hour).
+    if (checkedLongAgo && subrequestsLeft() >= 10 && adapter.configured(env) && !(await getProviderGuardState(env, a.provider)).open) {
       const slot = await acquireProviderSlot(env, a.provider);
       if (slot.ok) {
         try {
