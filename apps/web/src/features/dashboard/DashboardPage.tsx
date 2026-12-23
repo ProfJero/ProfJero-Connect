@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { AlertCircle, BadgeCheck, ArrowRight } from 'lucide-react';
 import { StatCard, type Stat } from '../../components/dashboard/StatCard';
@@ -9,7 +10,20 @@ import { RecentWalletActivity } from '../../components/dashboard/RecentWalletAct
 import { LowBalanceAlerts } from '../../components/dashboard/LowBalanceAlerts';
 import { PlatformHealth } from '../../components/dashboard/PlatformHealth';
 import { useApi } from '../../lib/useApi';
+import { cn } from '../../lib/utils';
 import { useAdminData } from '../../lib/adminData';
+import {
+  NeedsAction,
+  ProviderWallets,
+  RangePicker,
+  RecentActivity,
+  SalesChart,
+  ServiceCards,
+  TotalsRow,
+  needsActionGroups,
+  type BusinessOverviewData,
+  type OverviewRange,
+} from './BusinessOverview';
 import type {
   DashboardResponse,
   WalletListResponse,
@@ -18,6 +32,8 @@ import type {
 
 export function DashboardPage() {
   const navigate = useNavigate();
+  const [range, setRange] = useState<OverviewRange>('7');
+  const overviewApi = useApi<BusinessOverviewData>(`/admin/dashboard/overview?range=${range}`);
   const dashApi = useApi<DashboardResponse>('/admin/dashboard');
   const walletsApi = useApi<WalletListResponse>('/admin/wallets');
   const senderQueueApi = useApi<PendingQueue>('/admin/sender-ids/queue');
@@ -33,7 +49,10 @@ export function DashboardPage() {
     dashApi.reload();
     walletsApi.reload();
     senderQueueApi.reload();
+    overviewApi.reload();
   };
+  const overview = overviewApi.data;
+  const needsAction = needsActionGroups(alerts).reduce((n, g) => n + g.count, 0);
 
   const dash = dashApi.data;
   const wallets = walletsApi.data?.wallets ?? [];
@@ -113,7 +132,13 @@ export function DashboardPage() {
 
   return (
     <main className="p-4 sm:p-6 lg:p-7 space-y-6 flex-1">
-      <h1 className="sr-only">Dashboard</h1>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Dashboard</h1>
+          <p className="text-xs text-slate-600 mt-0.5">Every service at a glance: sales, profit, what needs you, and the latest activity.</p>
+        </div>
+        <RangePicker value={range} onChange={setRange} />
+      </div>
       {error && (
         <div className="flex items-start gap-2.5 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2} />
@@ -189,7 +214,43 @@ export function DashboardPage() {
         </div>
       )}
 
-      <section aria-label="Metrics Overview">
+      {overviewApi.error && !overview ? (
+        <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+          Couldn't load the business overview: {overviewApi.error.message}{' '}
+          <button type="button" onClick={overviewApi.reload} className="font-semibold underline">Retry</button>
+        </div>
+      ) : !overview ? (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4" aria-busy="true">
+          {Array.from({ length: 3 }).map((_, i) => <div key={i} className="h-24 bg-white rounded-xl border border-slate-200/80 animate-pulse" />)}
+        </div>
+      ) : (
+        <section aria-label="All services" className={cn('space-y-6 transition-opacity', overviewApi.loading && 'opacity-60')}>
+          <TotalsRow data={overview} needsAction={needsAction} />
+          <ServiceCards data={overview} />
+          {overview.profitVisible && overview.smsCostMissing && (
+            <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              SMS profit needs the provider cost per unit. Set it in <Link to="/providers" className="font-semibold underline">Providers</Link> → your SMS provider → Cost per unit.
+            </p>
+          )}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            <div className="xl:col-span-8 space-y-6">
+              <SalesChart data={overview} />
+              <RecentActivity items={overview.recent} />
+            </div>
+            <div className="xl:col-span-4 space-y-6">
+              <NeedsAction alerts={alerts} />
+              <ProviderWallets wallets={overview.wallets} onRefreshed={overviewApi.reload} />
+            </div>
+          </div>
+        </section>
+      )}
+
+      <div className="pt-2">
+        <h2 className="text-lg font-bold text-slate-900">SMS</h2>
+        <p className="text-xs text-slate-600">All-time messaging figures, projects and wallets.</p>
+      </div>
+
+      <section aria-label="SMS metrics">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {loading && !dash
             ? Array.from({ length: 8 }).map((_, i) => (

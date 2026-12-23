@@ -7,6 +7,7 @@ import {
 import { listProjects } from '../repositories/projects';
 import { listAllWallets } from '../repositories/wallets';
 import type { AuthVariables, Env } from '../types/env';
+import { getBusinessOverview, OVERVIEW_RANGES, type OverviewRange } from '../services/businessOverview';
 
 export const adminDashboardRouter = new Hono<{
   Bindings: Env;
@@ -219,4 +220,18 @@ adminDashboardRouter.get('/', async (c) => {
       recentTransactions,
     }),
   );
+});
+/**
+ * GET /admin/dashboard/overview?range=today|7|30|90 — the whole business:
+ * each service's sales, profit, orders and success rate, totals, a daily
+ * chart by service, saved provider wallet balances and recent activity.
+ * Profit only for super admins, admins and finance, as on Reports.
+ */
+adminDashboardRouter.get('/overview', async (c) => {
+  const raw = c.req.query('range') ?? '7';
+  const range = (OVERVIEW_RANGES as string[]).includes(raw) ? (raw as OverviewRange) : '7';
+  const role = c.get('admin').role;
+  const overview = await getBusinessOverview(c.env, range, { profitVisible: ['super_admin', 'admin', 'finance'].includes(role) });
+  c.header('Cache-Control', 'private, no-store');
+  return c.json(overview);
 });

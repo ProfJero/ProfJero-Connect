@@ -13,6 +13,34 @@ test.describe('admin dashboard', () => {
     }
   });
 
+  test('dashboard covers every service: date range, sales/profit/orders/success per service, needs action, provider wallets, recent activity; SMS details in their own section', async ({ page }) => {
+    await adminLogin(page);
+    await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
+    const range = page.getByRole('group', { name: 'Date range' });
+    await expect(range.getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'true');
+    const services = page.getByRole('region', { name: 'All services' });
+    for (const name of ['Bulk SMS', 'Data bundles', 'Results checkers', 'Airtime']) await expect(services.getByRole('heading', { name, level: 3 })).toBeVisible();
+    await expect(services.getByText('Sales, all services')).toBeVisible();
+    await expect(services.getByText('Profit, all services')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Needs action' })).toBeVisible();
+    await expect(page.getByRole('link', { name: /Orders on hold/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Provider wallets' })).toBeVisible();
+    await expect(page.getByRole('link', { name: /iDataGH \(checkers\)/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Recent activity' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sales by service' })).toBeVisible();
+    await page.getByRole('button', { name: 'Show as table' }).click();
+    await expect(page.getByRole('columnheader', { name: 'Data bundles' })).toBeVisible();
+    // Switching the range reloads the figures for that period.
+    const reply = page.waitForResponse((r) => r.url().includes('/admin/dashboard/overview?range=30') && r.ok());
+    await range.getByRole('button', { name: '30 days' }).click();
+    await reply;
+    await expect(range.getByRole('button', { name: '30 days' })).toHaveAttribute('aria-pressed', 'true');
+    // The existing SMS figures live in their own section.
+    await expect(page.getByRole('heading', { name: 'SMS', level: 2 })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'SMS metrics' })).toBeVisible();
+    expect(await axeViolations(page)).toEqual([]);
+  });
+
   test('notification bell: mark one read / unread, mark all read, alerts page; the count updates at once', async ({ page }) => {
     await adminLogin(page);
     const bell = page.getByRole('button', { name: /^Alerts/ });

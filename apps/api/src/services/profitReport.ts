@@ -29,7 +29,7 @@ import type { Env } from '../types/env';
 
 const MAX_DOCS = 5000;
 const CACHE_MS = 60_000;
-const cache = new Map<number, { at: number; value: ProfitReport }>();
+const cache = new Map<string, { at: number; value: ProfitReport }>();
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -121,12 +121,14 @@ function normNetwork(n: string): string {
   return n;
 }
 
-export async function getProfitReport(env: Env, days: number): Promise<ProfitReport> {
-  const hit = cache.get(days);
+export async function getProfitReport(env: Env, days: number, opts: { since?: string } = {}): Promise<ProfitReport> {
+  const key = opts.since ?? String(days);
+  const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
 
   const to = new Date();
-  const from = new Date(to.getTime() - days * 86400_000);
+  // "Today" starts at midnight Ghana time (UTC); otherwise the last N days.
+  const from = opts.since ? new Date(opts.since) : new Date(to.getTime() - days * 86400_000);
   const fromIso = from.toISOString();
   const since = [{ field: 'createdAt', op: 'GREATER_THAN_OR_EQUAL' as const, value: fromIso }];
 
@@ -375,7 +377,7 @@ export async function getProfitReport(env: Env, days: number): Promise<ProfitRep
     })),
     truncated,
   };
-  cache.set(days, { at: Date.now(), value: report });
+  cache.set(key, { at: Date.now(), value: report });
   return report;
 }
 
