@@ -56,6 +56,7 @@ const FILTERS = [
   { id: 'on_hold', label: 'On hold' },
   { id: 'needs_attention', label: 'Needs attention' },
   { id: 'refunds', label: 'Refunds needing action' },
+  { id: 'sms', label: 'Text not sent' },
   { id: 'delivered', label: 'Delivered' },
   { id: 'refunded', label: 'Refunded' },
   { id: '', label: 'All' },
@@ -430,6 +431,7 @@ function ProductsCard({ ov, canEdit, onSaved, onError }: { ov: Overview; canEdit
         </label>
         <label className="text-xs font-semibold text-slate-700">SMS Sender ID
           <input value={form.smsSenderId ?? ''} maxLength={11} disabled={!canEdit} onChange={(e) => setForm({ ...form, smsSenderId: e.target.value })} className={cn(field, 'mt-1 w-full')} />
+          <span className="mt-1 block text-[11px] font-normal text-slate-600">Must be approved at Arkesel. If a text fails, the order still completes and you get an alert.</span>
         </label>
         <label className="text-xs font-semibold text-slate-700">Low-balance alert (GH₵)
           <input type="number" min="0" step="1" value={form.lowBalanceGhs ?? ''} disabled={!canEdit} onChange={(e) => setForm({ ...form, lowBalanceGhs: e.target.value === '' ? null : Number(e.target.value) })} className={cn(field, 'mt-1 w-full')} />

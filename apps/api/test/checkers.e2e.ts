@@ -163,7 +163,7 @@ await step('a payment of the wrong amount buys nothing and needs review', async 
   assert.equal(cloud.idatagh.purchases.filter((p) => String(p.client_reference).startsWith(b.order.id)).length, 0);
 });
 
-await step('after Paystack confirms: bought once, PIN encrypted, texted from PJ-Connect, emailed', async () => {
+await step('after Paystack confirms: bought once, PIN encrypted, texted from PROFJERO (the default), emailed', async () => {
   const smsBefore = cloud.provider.messages.length;
   const w = await paidWebhook(guestOrder);
   assert.equal(w.status, 200, JSON.stringify(w.body));
@@ -179,7 +179,7 @@ await step('after Paystack confirms: bought once, PIN encrypted, texted from PJ-
   assert.ok(pinDoc.sealed && !JSON.stringify(pinDoc).includes(pin), 'stored encrypted only');
   const sms = cloud.provider.messages.slice(smsBefore);
   assert.equal(sms.length, 1);
-  assert.equal(sms[0].sender, 'PJ-Connect');
+  assert.equal(sms[0].sender, 'PROFJERO');
   assert.deepEqual(sms[0].to, ['233241234567']);
   assert.ok(sms[0].message.includes(pin) && sms[0].message.includes('eresults.waecgh.org'));
   assert.ok(!/\bPIN\b/.test(sms[0].message), 'avoids the word "PIN" (SMS filters)');
@@ -240,6 +240,41 @@ await step('resend: to the original number only, once per 10 minutes', async () 
   const sms = cloud.provider.messages.slice(smsBefore);
   assert.equal(sms.length, 1);
   assert.deepEqual(sms[0].to, ['233241234567']);
+});
+
+await step('the text fails: the order still completes, serial and PIN on the page and link, admin alerted (no PIN in the alert or email)', async () => {
+  resetSupplier();
+  const b = await guestBuy('bece', '0241234599');
+  const emailsBefore = cloud.emails.length;
+  cloud.provider.mode = 'http400';
+  try {
+    const w = await paidWebhook(b.order.id);
+    assert.equal(w.status, 200, JSON.stringify(w.body));
+  } finally {
+    cloud.provider.mode = 'ok';
+  }
+  const o = order(b.order.id);
+  assert.equal(o.orderStatus, 'delivered');
+  assert.equal(o.smsFailed, true);
+  assert.ok(o.smsError);
+  const pin = cloud.idatagh.orders.get(`${b.order.id}-1`)!.pin;
+  const viaLink = await call('POST', `/public/checkers/orders/${b.order.id}/pins`, { headers: freshIp(), body: { key: b.accessKey } });
+  assert.equal(viaLink.body.pins[0].pin, pin, 'PIN still on the order page and link');
+  const alerts = await call('GET', '/admin/alerts', { token: root });
+  const a = alerts.body.alerts.find((x: { type: string }) => x.type === 'checker_sms_failed');
+  assert.ok(a, 'bell alert');
+  assert.ok(!JSON.stringify(a).includes(pin));
+  const mail = cloud.emails.slice(emailsBefore).find((e) => /Checker text not sent/.test(e.subject));
+  assert.ok(mail, 'admin emailed');
+  assert.ok(!mail.text.includes(pin) && !(mail.html ?? '').includes(pin), 'no PIN in the admin email');
+  const list = await call('GET', '/admin/checkers/orders?status=sms', { token: root });
+  assert.ok(list.body.orders.some((x: { id: string }) => x.id === b.order.id));
+  // Admin fixes the sender ID and resends: the flag and the alert clear.
+  const r = await call('POST', `/admin/checkers/orders/${b.order.id}/resend`, { token: root });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(order(b.order.id).smsFailed, false);
+  const after = await call('GET', '/admin/alerts', { token: root });
+  assert.ok(!after.body.alerts.some((x: { type: string }) => x.type === 'checker_sms_failed'));
 });
 
 let custToken = '';

@@ -121,6 +121,7 @@ router.get('/orders', READERS, async (c) => {
   const { payments } = await getSettings(c.env);
   let orders = await listRecentCheckerOrders(c.env, 300);
   if (status === 'refunds') orders = orders.filter((o) => o.refundError && o.orderStatus !== 'refunded');
+  else if (status === 'sms') orders = orders.filter((o) => o.smsFailed);
   else if (status === 'paid') orders = orders.filter((o) => o.paymentStatus === 'paid');
   else if (status) orders = orders.filter((o) => o.orderStatus === status);
   return c.json({ orders: orders.map((o) => adminView(o, payments.gatewayFeePercent)) });

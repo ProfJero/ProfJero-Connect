@@ -308,6 +308,7 @@ export const AdminAlertSchema = z.object({
     'checker_orders_review',
     'checker_refunds_failed',
     'checker_supplier_low',
+    'checker_sms_failed',
   ]),
   severity: z.enum(['info', 'warning', 'error']),
   title: z.string(),

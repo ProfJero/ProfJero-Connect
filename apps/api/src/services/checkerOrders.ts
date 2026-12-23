@@ -142,6 +142,7 @@ function fromDoc(id: string, d: Record<string, unknown>): CheckerOrder {
     deliveredAt: (d.deliveredAt as string) ?? null,
     smsSentAt: (d.smsSentAt as string) ?? null,
     smsError: (d.smsError as string) ?? null,
+    smsFailed: d.smsFailed === true,
     emailSentAt: (d.emailSentAt as string) ?? null,
     lastResendAt: (d.lastResendAt as string) ?? null,
     resendCount: Number(d.resendCount ?? 0),
@@ -617,7 +618,8 @@ export async function fulfilCheckerOrder(env: Env, orderId: string, trigger: str
     count({ checker_delivered: 1 });
     if (order.orderStatus === 'on_hold' || order.orderStatus === 'needs_attention') resetAlertsCache();
     const delivered = (await getCheckerOrder(env, order.id))!;
-    await deliverToBuyer(env, delivered, 'first');
+    // The order is complete whatever happens to the text or email.
+    await deliverToBuyer(env, delivered, 'first').catch((err) => console.error(`[checkers] delivery message failed for ${order.id}: ${err instanceof Error ? err.name : 'error'}`));
     return (await getCheckerOrder(env, order.id))!;
   }
 
@@ -731,6 +733,7 @@ async function deliverToBuyer(env: Env, order: CheckerOrder, why: 'first' | 'res
   } catch (err) {
     fields.smsError = (err instanceof Error ? err.message : 'SMS failed').slice(0, 200);
   }
+  fields.smsFailed = !smsOk;
   let emailOk = false;
   if (why === 'first' && order.customerEmail) {
     const link = await checkerOrderLink(env, order.id);
@@ -750,6 +753,18 @@ async function deliverToBuyer(env: Env, order: CheckerOrder, why: 'first' | 'res
     if (emailOk) fields.emailSentAt = nowIso();
   }
   if (Object.keys(fields).length) await withReserve(() => update(env, order.id, fields)).catch(() => undefined);
+  if (smsOk && order.smsFailed) resetAlertsCache();
+  if (!smsOk) {
+    resetAlertsCache();
+    if (why === 'first') {
+      // Never the PIN or serial: the order and the reason only.
+      await withReserve(() => notifyAdmins(env, 'emailOnIncidents', `Checker text not sent: ${order.id}`,
+        `The ${order.examName} checker for ${displayNumber(order.phone)} (order ${order.id}) was bought, but the text to the buyer failed` +
+        ` (sender ID ${checkers.smsSenderId}): ${fields.smsError ?? 'unknown error'}.\n\n` +
+        `The order is complete: the buyer sees the serial and PIN on the order page and through its link${order.customerEmail ? `, and by email (${emailOk ? 'sent' : 'not sent'})` : ''}.` +
+        ` Check the sender ID in admin, Results Checkers, then use Resend SMS on the order.`)).catch(() => undefined);
+    }
+  }
   if (why === 'first') {
     await tellBuyer(env, order, { id: `checker_ready__${order.id}`, title: `${order.examName} checker ready`, body: `Your ${order.examName} results checker is ready. Open the order to see the serial and PIN.` });
   }

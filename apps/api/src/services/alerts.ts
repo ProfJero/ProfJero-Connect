@@ -72,10 +72,11 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
     listProviderRefundsDue(env).catch(() => []),
   ]);
   // Results checkers: paid but not delivered, needing a person, failed refunds; the supplier's state.
-  const [checkersHeld, checkersReview, supplier] = await Promise.all([
+  const [checkersHeld, checkersReview, supplier, checkersSmsFailed] = await Promise.all([
     firestoreQuery(env, 'checkerOrders', [{ field: 'orderStatus', op: 'EQUAL', value: 'on_hold' }], { limit: 50 }).catch(() => []),
     firestoreQuery(env, 'checkerOrders', [{ field: 'orderStatus', op: 'EQUAL', value: 'needs_attention' }], { limit: 50 }).catch(() => []),
     getSupplierState(env).catch(() => null),
+    firestoreQuery(env, 'checkerOrders', [{ field: 'smsFailed', op: 'EQUAL', value: true }], { limit: 50 }).catch(() => []),
   ]);
 
   const names = new Map(projects.map((p) => [p.id, p.name]));
@@ -408,6 +409,18 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       link: '/checkers?filter=refunds',
       count: chkRefundFailed.length,
       latestAt: newest(chkRefundFailed.map((d) => String(d.data.updatedAt))),
+    });
+  }
+  if (checkersSmsFailed.length > 0) {
+    alerts.push({
+      id: 'checker_sms_failed',
+      type: 'checker_sms_failed',
+      severity: 'warning',
+      title: `${plural(checkersSmsFailed.length, 'checker text')} not sent`,
+      body: `The buyer${checkersSmsFailed.length === 1 ? '' : 's'} can still see the serial and PIN on the order page. Last error: "${String(checkersSmsFailed[0].data.smsError ?? 'unknown').slice(0, 120)}". Check the checker Sender ID, then use Resend SMS on the order.`,
+      link: '/checkers?filter=sms',
+      count: checkersSmsFailed.length,
+      latestAt: newest(checkersSmsFailed.map((d) => String(d.data.updatedAt))),
     });
   }
   if (chkHeld.length > 0) {
