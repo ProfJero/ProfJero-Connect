@@ -34,14 +34,3 @@ aside.custom-scrollbar::-webkit-scrollbar-thumb {
 aside.custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: #475569;
 }
-/* Printing (the annual report's "Save as PDF"): just the report, full
-   length, on white, with the navigation and buttons left out. */
-@media print {
-  @page { size: A4; margin: 12mm; }
-  html, body { background: #fff !important; }
-  .app-shell { height: auto !important; display: block !important; overflow: visible !important; background: #fff !important; }
-  [data-app-scroll] { overflow: visible !important; }
-  .app-shell aside, .app-shell > div > header, [data-print-hide] { display: none !important; }
-  [data-print-avoid-break] { break-inside: avoid; }
-  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; box-shadow: none !important; }
-}

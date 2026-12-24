@@ -7,8 +7,6 @@ import { cn } from '../../lib/utils';
 /** Shape of GET /admin/reports/profit (see apps/api/src/services/profitReport.ts). */
 export interface ProfitReport {
   days: number;
-  /** 'month' for a calendar year (series dates are YYYY-MM). Older APIs omit it. */
-  granularity?: 'day' | 'month';
   from: string;
   to: string;
   fees: { serviceChargePercent: number; gatewayFeePercent: number; providerDepositFeePercent: number };
@@ -35,8 +33,6 @@ export interface ProfitReport {
     delivered: number;
     pending: number;
     refunded: number;
-    held?: number;
-    replaced?: number;
     salesGhs: number;
     serviceChargeGhs: number;
     chargedGhs: number;
@@ -56,8 +52,7 @@ export interface ProfitReport {
     byExam: Array<{ exam: string; delivered: number; salesGhs: number; profitGhs: number }>;
   };
   overall: { revenueGhs: number; netReceivedGhs: number; costsGhs: number | null; profitGhs: number | null; smsShare: number | null; dataShare: number | null; checkersShare?: number | null };
-  series: Array<{ date: string; smsRevenueGhs: number; smsProfitGhs: number; dataRevenueGhs: number; dataProfitGhs: number; checkersRevenueGhs?: number; checkersProfitGhs?: number }>;
-  topCustomers?: Array<{ projectId: string; name: string; smsGhs: number; dataGhs: number; checkersGhs: number; totalGhs: number; orders: number }>;
+  series: Array<{ date: string; smsRevenueGhs: number; smsProfitGhs: number; dataRevenueGhs: number; dataProfitGhs: number }>;
   truncated: boolean;
 }
 
@@ -121,28 +116,26 @@ function Breakdown({ rows, total }: { rows: Array<{ label: string; value: number
 }
 
 const shortDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-export const shortMonth = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
 
 function ProfitChart({ report, show }: { report: ProfitReport; show: 'both' | 'sms' | 'data' }) {
-  // A year comes by month; weekly buckets past 31 days keep daily bars readable.
-  const monthly = report.granularity === 'month';
-  const weekly = !monthly && report.days > 31;
+  // Weekly buckets past 31 days keep the bars readable.
+  const weekly = report.days > 31;
   const rows: Array<{ label: string; sms: number; data: number }> = [];
   for (let i = 0; i < report.series.length; i += weekly ? 7 : 1) {
     const chunk = report.series.slice(i, i + (weekly ? 7 : 1));
     rows.push({
-      label: monthly ? shortMonth(chunk[0].date) : weekly ? `wk of ${shortDay(chunk[0].date)}` : shortDay(chunk[0].date),
+      label: weekly ? `wk of ${shortDay(chunk[0].date)}` : shortDay(chunk[0].date),
       sms: Math.round(chunk.reduce((s, r) => s + r.smsProfitGhs, 0) * 100) / 100,
       data: Math.round(chunk.reduce((s, r) => s + r.dataProfitGhs, 0) * 100) / 100,
     });
   }
-  const label = `Profit per ${monthly ? 'month' : weekly ? 'week' : 'day'}`;
+  const label = `Profit per ${weekly ? 'week' : 'day'}`;
   return (
     <div className="h-64" role="img" aria-label={`${label}: SMS ${ghs(report.sms.profitGhs ?? 0)}, data ${ghs(report.data.profitGhs)} in total`}>
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={rows} margin={{ top: 5, right: 5, left: -10, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-          <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#475569' }} interval={monthly ? 0 : 'preserveStartEnd'} />
+          <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#475569' }} interval="preserveStartEnd" />
           <YAxis tick={{ fontSize: 10, fill: '#475569' }} />
           <Tooltip formatter={(v) => ghs(Number(v))} />
           <Legend wrapperStyle={{ fontSize: 11 }} />

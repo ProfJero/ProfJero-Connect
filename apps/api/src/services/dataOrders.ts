@@ -1,4 +1,3 @@
-import { invalidateReportMonth } from './profitReport';
 import { subrequestsLeft, withReserve } from '../lib/subrequests';
 import { gatewayAmountPesewas, type CustomerDataOrder, type DataOrder, type DataOrderStatus, type EliteDataOrder, type EliteDataWebhook } from '@profjero/shared';
 import { elitedata, EliteDataError } from '../providers/elitedataClient';
@@ -1617,7 +1616,6 @@ export async function markDataOrderReplacedManually(env: Env, orderId: string, n
     refundError: null,
     needsReview: false,
   });
-  await invalidateReportMonth(env, order.createdAt);
   await logOrderEvent(env, orderId, 'replaced_manually', `${wasRefunded ? 'Corrected from "refunded manually". ' : ''}${clean.slice(0, 280)}`, actor);
   resetAlertsCache();
   return (await getOrder(env, orderId))!;

@@ -1238,8 +1238,7 @@ await step('admin dashboard overview: every service with sales, orders and succe
   // Today starts at midnight; an unknown range falls back to 7 days.
   const today = await call('GET', '/admin/dashboard/overview?range=today', { token: root });
   assert.equal(today.body.from.slice(11), '00:00:00.000Z');
-  // Unknown ranges fall back to this year (the default).
-  assert.equal((await call('GET', '/admin/dashboard/overview?range=9999', { token: root })).body.range, 'year');
+  assert.equal((await call('GET', '/admin/dashboard/overview?range=9999', { token: root })).body.range, '7');
   assert.equal((await call('GET', '/admin/dashboard/overview')).status, 401);
 });
 
@@ -1414,128 +1413,6 @@ await step('a recent recorded event is left alone (its background work may still
   assert.equal(await processStrandedPaystackEvents(h.env), 0);
   assert.equal(cloud.get(`dataOrders/${order.id}`)!.orderStatus, 'pending_payment');
   cloud.put(`paystackEvents/charge.success__${order.id}`, { ...cloud.get(`paystackEvents/charge.success__${order.id}`)!, pending: false });
-});
-
-section('A fresh start each year');
-
-await step('this year by month: same totals as the live report, 12 months, the dashboard and customers default to it', async () => {
-  const { resetProfitReportCache } = await import('../src/services/profitReport');
-  resetProfitReportCache();
-  const y = new Date().getUTCFullYear();
-  const year = await call('GET', `/admin/reports/profit?year=${y}`, { token: root });
-  assert.equal(year.status, 200, JSON.stringify(year.body).slice(0, 200));
-  assert.equal(year.body.granularity, 'month');
-  assert.equal(year.body.series.length, 12);
-  assert.equal(year.body.from, `${y}-01-01T00:00:00.000Z`);
-  // Everything in these tests happened this year, so it matches the last 365 days.
-  const live = (await call('GET', '/admin/reports/profit?days=365', { token: root })).body;
-  assert.equal(year.body.data.delivered, live.data.delivered);
-  assert.equal(year.body.data.salesGhs, live.data.salesGhs);
-  assert.equal(year.body.data.replaced, live.data.replaced);
-  assert.ok(year.body.data.replaced >= 1, 'replaced-manually orders are counted');
-  const month = year.body.series[new Date().getUTCMonth()];
-  assert.ok(month.dataDelivered > 0 && month.dataRevenueGhs > 0);
-  // Admin dashboard and customer dashboard open on this year.
-  const ov = await call('GET', '/admin/dashboard/overview', { token: root });
-  assert.equal(ov.body.range, 'year');
-  assert.equal(ov.body.year, y);
-  assert.equal(ov.body.granularity, 'month');
-  assert.equal(ov.body.series.length, 12);
-  const cust = await call('GET', '/customer/overview', { token: esi });
-  assert.equal(cust.body.range, 'year');
-  assert.equal(cust.body.series.length, 12);
-  assert.ok(cust.body.since.startsWith(`${y}-01-01`));
-  assert.equal((await call('GET', '/customer/overview?range=30', { token: esi })).body.series.length, 30);
-  // Order history is untouched: every order is still listed.
-  const mine = await call('GET', '/customer/data/orders', { token: esi });
-  assert.ok(mine.body.orders.length >= 2);
-});
-
-await step('a past year: worked out once and stored by month, served from the store, refreshed on request, counts replacements and refunds, best month and top customers', async () => {
-  const { resetProfitReportCache } = await import('../src/services/profitReport');
-  resetProfitReportCache();
-  const pid = String(cloud.list('dataOrders').find((d) => d.data.projectId && d.data.projectId !== 'guest')!.data.projectId);
-  const order = (id: string, at: string, extra: Record<string, unknown>) => cloud.put(`dataOrders/${id}`, {
-    projectId: pid, bundleId: 'mtn_1gb', bundleLabel: 'MTN 1GB', network: 'MTN', size: '1GB', recipientNumber: '0241000000',
-    amountPesewas: 480, chargePesewas: 490, sellPriceGhs: 4.8, providerCostGhs: 4.0, paymentStatus: 'paid', orderStatus: 'delivered',
-    createdAt: at, completedAt: at, updatedAt: at, ...extra,
-  });
-  order('pjd_0dd0000000000000000000a1', '2025-03-10T10:00:00.000Z', {});
-  order('pjd_0dd0000000000000000000a2', '2025-03-11T10:00:00.000Z', {});
-  order('pjd_0dd0000000000000000000a3', '2025-03-12T10:00:00.000Z', { resolution: 'replaced_manually', actualCostGhs: 4.2 });
-  order('pjd_0dd0000000000000000000b1', '2025-06-02T10:00:00.000Z', { orderStatus: 'refunded', refundedAt: '2025-06-02T12:00:00.000Z' });
-  cloud.put('payments/pjc_old_1', { projectId: pid, status: 'success', amountPesewas: 2000, chargePesewas: 2040, units: 500, createdAt: '2025-03-05T09:00:00.000Z', paidAt: '2025-03-05T09:01:00.000Z' });
-
-  const first = await call('GET', '/admin/reports/annual?year=2025', { token: root });
-  assert.equal(first.status, 200, JSON.stringify(first.body).slice(0, 300));
-  assert.ok(Number(first.headers.get('x-subrequests')) <= 35, `first build used ${first.headers.get('x-subrequests')} requests`);
-  const r = first.body;
-  assert.equal(r.year, 2025);
-  assert.equal(r.current, false);
-  assert.ok(r.years.includes(2025) && r.years.includes(new Date().getUTCFullYear()));
-  assert.equal(r.months.length, 12);
-  const mar = r.months[2];
-  assert.equal(mar.month, '2025-03');
-  assert.equal(mar.data.delivered, 3);
-  assert.equal(mar.data.replaced, 1);
-  assert.equal(mar.data.refunded, 0);
-  assert.equal(mar.sms.payments, 1);
-  assert.equal(r.months[5].data.refunded, 1, 'June refund');
-  assert.equal(r.report.data.delivered, 3);
-  assert.equal(r.report.data.refunded, 1);
-  assert.equal(r.bestMonth.month, '2025-03');
-  assert.ok(r.report.topCustomers.length >= 1 && r.report.topCustomers[0].totalGhs > 0);
-  assert.equal(r.report.topCustomers[0].projectId, pid);
-  // Stored: every closed, settled month.
-  assert.equal(r.storedMonths, 12);
-  assert.ok(cloud.get('reportMonths/2025-03')!.json);
-
-  // Served from the store: a late document doesn't change it, and nothing is read again.
-  order('pjd_0dd0000000000000000000a4', '2025-03-20T10:00:00.000Z', {});
-  resetProfitReportCache();
-  const again = await call('GET', '/admin/reports/annual?year=2025', { token: root });
-  assert.equal(again.body.months[2].data.delivered, 3);
-  assert.ok(Number(again.headers.get('x-subrequests')) < Number(first.headers.get('x-subrequests')), 'fewer requests once stored');
-  // Refresh (admins) works it out again.
-  const fresh = await call('GET', '/admin/reports/annual?year=2025&refresh=1', { token: root });
-  assert.equal(fresh.body.months[2].data.delivered, 4);
-  // The year view of Reports and the dashboard read the same figures.
-  resetProfitReportCache();
-  assert.equal((await call('GET', '/admin/reports/profit?year=2025', { token: root })).body.data.delivered, 4);
-  const ov = await call('GET', '/admin/dashboard/overview?range=year&year=2025', { token: root });
-  assert.equal(ov.body.year, 2025);
-  assert.equal(ov.body.services.find((x: { id: string }) => x.id === 'data').succeeded, 4);
-  // Money reports stay with super admins, admins and finance.
-  assert.equal((await call('GET', '/admin/reports/annual?year=2025', { token: viewer })).status, 403);
-  // A year that hasn't started falls back to this year.
-  assert.equal((await call('GET', '/admin/reports/annual?year=2999', { token: root })).body.year, new Date().getUTCFullYear());
-});
-
-await step('a month with an order still pending is not stored (worked out again next time); a later correction re-opens a stored month', async () => {
-  const { resetProfitReportCache } = await import('../src/services/profitReport');
-  resetProfitReportCache();
-  const pid = String(cloud.get('dataOrders/pjd_0dd0000000000000000000a1')!.projectId);
-  cloud.put('dataOrders/pjd_0dd0000000000000000000c1', { ...cloud.get('dataOrders/pjd_0dd0000000000000000000a1')!, createdAt: '2025-08-03T10:00:00.000Z', completedAt: null, orderStatus: 'processing', projectId: pid });
-  await call('GET', '/admin/reports/annual?year=2025&refresh=1', { token: root });
-  assert.ok(!cloud.get('reportMonths/2025-08')?.json, 'August is not stored while an order is pending');
-  assert.ok(cloud.get('reportMonths/2025-07')?.json, 'July is');
-  // A failed order from March is resolved as replaced manually: March is worked out again.
-  cloud.put('dataOrders/pjd_0dd0000000000000000000a5', { ...cloud.get('dataOrders/pjd_0dd0000000000000000000a1')!, createdAt: '2025-03-25T10:00:00.000Z', orderStatus: 'failed', refundClaimedAt: '2025-03-25T11:00:00.000Z', refundError: 'Insufficient balance' });
-  assert.ok(cloud.get('reportMonths/2025-03')?.json);
-  const fix = await call('POST', '/admin/providers/data/orders/pjd_0dd0000000000000000000a5/mark-replaced', { token: root, body: { note: 'Sent the data from our own line' } });
-  assert.equal(fix.status, 200, JSON.stringify(fix.body));
-  assert.ok(!cloud.get('reportMonths/2025-03')?.json, 'March re-opened');
-  resetProfitReportCache();
-  const after = await call('GET', '/admin/reports/annual?year=2025', { token: root });
-  assert.equal(after.body.months[2].data.delivered, 5);
-  assert.equal(after.body.months[2].data.replaced, 2);
-  // The months add up to the year.
-  const sum = (k: 'delivered' | 'refunded' | 'replaced') => after.body.months.reduce((n: number, m: { data: Record<string, number> }) => n + m.data[k], 0);
-  assert.equal(sum('delivered'), after.body.report.data.delivered);
-  assert.equal(sum('refunded'), after.body.report.data.refunded);
-  assert.equal(sum('replaced'), after.body.report.data.replaced);
-  const sales = after.body.months.reduce((n: number, m: { salesGhs: number }) => n + m.salesGhs, 0);
-  assert.ok(Math.abs(sales - after.body.report.overall.revenueGhs) < 0.05, `${sales} vs ${after.body.report.overall.revenueGhs}`);
 });
 
 finish('Data bundles suite');

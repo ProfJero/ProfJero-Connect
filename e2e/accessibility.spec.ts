@@ -7,7 +7,7 @@ test.describe('accessibility (axe, WCAG 2.1 A/AA)', () => {
     await page.goto(`${ADMIN_URL}/login`);
     found.push(...await axeViolations(page, 'admin /login'));
     await adminLogin(page);
-    for (const path of ['/dashboard', '/projects', '/sender-ids', '/pricing', '/sms-logs', '/wallets', '/payments', '/providers', '/providers/data/providers', '/providers/data/providers?tab=prices', '/providers/data/providers?tab=refunds', '/providers/data/providers?tab=smart', '/reports', '/reports/annual',
+    for (const path of ['/dashboard', '/projects', '/sender-ids', '/pricing', '/sms-logs', '/wallets', '/payments', '/providers', '/providers/data/providers', '/providers/data/providers?tab=prices', '/providers/data/providers?tab=refunds', '/providers/data/providers?tab=smart', '/reports',
       '/settings?tab=general', '/settings?tab=notifications', '/settings?tab=security', '/settings?tab=team', '/settings?tab=audit', '/settings?tab=system', '/settings?tab=profile', '/monitoring']) {
       await page.goto(`${ADMIN_URL}${path}`);
       await page.waitForLoadState('networkidle');

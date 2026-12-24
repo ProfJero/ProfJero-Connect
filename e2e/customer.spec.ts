@@ -311,13 +311,6 @@ test.describe('customer app', () => {
     await expect(feed.getByText('MTN 1GB data').first()).toBeVisible();
     await expect(feed.getByText('1 bundle')).toBeVisible();
     await expect(feed.getByText('Data GH₵4.60', { exact: true })).toBeVisible();
-    // A fresh start each year: the totals open on this year; the day ranges are still there.
-    await expect(page.getByRole('group', { name: 'Period' }).getByRole('button', { name: 'This year' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText(`this year (since 1 January ${new Date().getUTCFullYear()})`)).toBeVisible();
-    const thirty = page.waitForResponse((r) => r.url().includes('/customer/overview?range=30') && r.ok());
-    await page.getByRole('group', { name: 'Period' }).getByRole('button', { name: '30 days' }).click();
-    await thirty;
-    await expect(feed.getByText('1 bundle')).toBeVisible();
   });
 
   test('data orders: operators see purchases with cost, real profit and a plain status', async ({ page }) => {

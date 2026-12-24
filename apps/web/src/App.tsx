@@ -21,7 +21,6 @@ import { PaymentsPage } from './features/payments/PaymentsPage';
 import { ProvidersListPage } from './features/providers/ProvidersListPage';
 import { ProviderDetailPage } from './features/providers/ProviderDetailPage';
 import { ReportsPage } from './features/reports/ReportsPage';
-import { AnnualReportPage } from './features/reports/AnnualReportPage';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { SendSmsPage } from './features/send-sms/SendSmsPage';
 import { DataBundlesPage } from './features/providers/DataBundlesPage';
@@ -74,7 +73,6 @@ export default function App() {
                 />
               <Route path="/checkers" element={<CheckersPage />} />
               <Route path="/reports" element={<ReportsPage />} />
-              <Route path="/reports/annual" element={<AnnualReportPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/monitoring" element={<MonitoringPage />} />
               <Route path="/alerts" element={<AlertsPage />} />

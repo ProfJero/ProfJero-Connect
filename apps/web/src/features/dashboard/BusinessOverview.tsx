@@ -20,7 +20,7 @@ import { apiFetch } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { cn } from '../../lib/utils';
 
-export type OverviewRange = 'year' | 'today' | '7' | '30' | '90';
+export type OverviewRange = 'today' | '7' | '30' | '90';
 
 interface ServiceSummary {
   id: 'sms' | 'data' | 'checkers';
@@ -58,10 +58,6 @@ interface ActivityItem {
 }
 export interface BusinessOverviewData {
   range: OverviewRange;
-  /** The calendar year shown (range 'year'). Older APIs omit it. */
-  year?: number | null;
-  /** 'month' for a year: series dates are YYYY-MM. */
-  granularity?: 'day' | 'month';
   from: string;
   to: string;
   profitVisible: boolean;
@@ -75,7 +71,6 @@ export interface BusinessOverviewData {
 }
 
 export const RANGES: Array<{ id: OverviewRange; label: string }> = [
-  { id: 'year', label: 'This year' },
   { id: 'today', label: 'Today' },
   { id: '7', label: '7 days' },
   { id: '30', label: '30 days' },
@@ -108,41 +103,23 @@ function ago(iso: string | null): string {
   return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
 }
 
-/**
- * Date range: this year (default, from 1 January Ghana time), a past year
- * from the year list, or today / 7 / 30 / 90 days.
- */
-export function RangePicker({ value, onChange, year, years, onYear }: { value: OverviewRange; onChange: (r: OverviewRange) => void; year?: number; years?: number[]; onYear?: (y: number) => void }) {
-  const thisYear = new Date().getUTCFullYear();
-  const pastYear = value === 'year' && year !== undefined && year !== thisYear;
+export function RangePicker({ value, onChange }: { value: OverviewRange; onChange: (r: OverviewRange) => void }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
-    {onYear && years && years.length > 1 && (
-      <select
-        aria-label="Year"
-        value={year ?? thisYear}
-        onChange={(e) => { onYear(Number(e.target.value)); onChange('year'); }}
-        className={cn('h-8 rounded-lg border bg-white px-2 text-xs font-semibold text-slate-800 shadow-sm', pastYear ? 'border-[#1976d2] ring-1 ring-[#1976d2]' : 'border-slate-200')}
-      >
-        {years.map((y) => <option key={y} value={y}>{y === thisYear ? `${y} (this year)` : y}</option>)}
-      </select>
-    )}
-    <div role="group" aria-label="Date range" className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-white p-0.5 shadow-sm">
+    <div role="group" aria-label="Date range" className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-sm">
       {RANGES.map((r) => (
         <button
           key={r.id}
           type="button"
-          aria-pressed={r.id === 'year' ? value === 'year' && !pastYear : value === r.id}
-          onClick={() => { if (r.id === 'year') onYear?.(thisYear); onChange(r.id); }}
+          aria-pressed={value === r.id}
+          onClick={() => onChange(r.id)}
           className={cn(
             'px-3 py-1.5 text-xs font-semibold rounded-md transition',
-            (r.id === 'year' ? value === 'year' && !pastYear : value === r.id) ? 'bg-[#1976d2] text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100',
+            value === r.id ? 'bg-[#1976d2] text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100',
           )}
         >
           {r.label}
         </button>
       ))}
-    </div>
     </div>
   );
 }
@@ -236,22 +213,19 @@ export function ServiceCards({ data }: { data: BusinessOverviewData }) {
 }
 
 function shortDate(iso: string) {
-  // A year's chart comes by month (YYYY-MM).
-  if (iso.length === 7) return new Date(`${iso}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' });
   return new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 }
 
 export function SalesChart({ data }: { data: BusinessOverviewData }) {
   const [table, setTable] = useState(false);
   const rows = data.series;
-  const monthly = data.granularity === 'month';
   const empty = rows.every((r) => r.smsGhs + r.dataGhs + r.checkersGhs === 0);
   return (
     <section aria-labelledby="sales-chart-h" className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-sm">
       <div className="flex items-center justify-between gap-2 mb-2">
         <div>
           <h2 id="sales-chart-h" className="text-sm font-bold text-slate-900">Sales by service</h2>
-          <p className="text-[11px] text-slate-600">GH₵ per {monthly ? 'month' : 'day'}, stacked</p>
+          <p className="text-[11px] text-slate-600">GH₵ per day, stacked</p>
         </div>
         <button type="button" onClick={() => setTable((v) => !v)} aria-pressed={table} className="text-xs font-semibold text-blue-700 hover:underline">
           {table ? 'Show chart' : 'Show as table'}
@@ -261,7 +235,7 @@ export function SalesChart({ data }: { data: BusinessOverviewData }) {
         <div className="overflow-x-auto max-h-72">
           <table className="w-full text-xs">
             <thead className="text-left text-slate-600 sticky top-0 bg-white">
-              <tr><th className="py-1.5 pr-3 font-semibold">{monthly ? 'Month' : 'Day'}</th>{SERIES.map((s) => <th key={s.key} className="py-1.5 pr-3 font-semibold text-right">{s.name}</th>)}<th className="py-1.5 font-semibold text-right">Total</th></tr>
+              <tr><th className="py-1.5 pr-3 font-semibold">Day</th>{SERIES.map((s) => <th key={s.key} className="py-1.5 pr-3 font-semibold text-right">{s.name}</th>)}<th className="py-1.5 font-semibold text-right">Total</th></tr>
             </thead>
             <tbody className="tabular-nums text-slate-800">
               {[...rows].reverse().map((r) => (
@@ -277,11 +251,11 @@ export function SalesChart({ data }: { data: BusinessOverviewData }) {
       ) : empty ? (
         <p className="h-28 flex items-center justify-center text-xs text-slate-600">No sales in this period yet.</p>
       ) : (
-        <div className="h-64" role="img" aria-label={`${monthly ? 'Monthly' : 'Daily'} sales by service, ${rows.length} ${monthly ? 'months' : 'days'}. Use "Show as table" for the figures.`}>
+        <div className="h-64" role="img" aria-label={`Daily sales by service, ${rows.length} days. Use "Show as table" for the figures.`}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={rows} margin={{ top: 4, right: 4, bottom: 0, left: 0 }} barCategoryGap="20%">
               <CartesianGrid vertical={false} stroke="#e2e8f0" />
-              <XAxis dataKey="date" tickFormatter={shortDate} tick={{ fontSize: 10, fill: '#475569' }} axisLine={false} tickLine={false} minTickGap={monthly ? 4 : 24} interval={monthly ? 0 : 'preserveEnd'} />
+              <XAxis dataKey="date" tickFormatter={shortDate} tick={{ fontSize: 10, fill: '#475569' }} axisLine={false} tickLine={false} minTickGap={24} />
               <YAxis tick={{ fontSize: 10, fill: '#475569' }} axisLine={false} tickLine={false} width={48} tickFormatter={(v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(v))} />
               <Tooltip
                 cursor={{ fill: 'rgba(148,163,184,0.15)' }}

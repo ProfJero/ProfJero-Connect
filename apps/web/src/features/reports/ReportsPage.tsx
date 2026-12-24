@@ -7,7 +7,6 @@ import {
   X,
   TrendingUp,
   AlertCircle,
-  FileText,
 } from 'lucide-react';
 import { KpiCard, type KpiCardData } from '../../components/reports/KpiCard';
 import {
@@ -26,7 +25,7 @@ import { UsageTrendsChart } from '../../components/reports/UsageTrendsChart';
 import { ProviderActivityCard } from '../../components/reports/ProviderActivityCard';
 import { ReportsFooterBanners } from '../../components/reports/ReportsFooterBanners';
 import { useApi } from '../../lib/useApi';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../lib/auth';
 import { OverviewReport, SmsProfitReport, DataProfitReport, CheckersProfitReport, type ProfitReport } from '../../components/reports/ProfitReports';
 import { cn } from '../../lib/utils';
@@ -47,15 +46,9 @@ import type {
   SmsBatchListResponse,
 } from '@profjero/shared';
 
-type PeriodKey = 'year' | '24h' | '7d' | '30d' | '90d' | '180d' | '365d';
-
-/** Days from 1 January (Ghana time = UTC) to today, inclusive. */
-function daysThisYear(now = new Date()): number {
-  return Math.floor((now.getTime() - Date.UTC(now.getUTCFullYear(), 0, 1)) / 86400_000) + 1;
-}
+type PeriodKey = '24h' | '7d' | '30d' | '90d' | '180d' | '365d';
 
 const PERIODS: Array<{ key: PeriodKey; label: string; days: number }> = [
-  { key: 'year', label: 'This year', days: daysThisYear() },
   { key: '24h', label: 'Today', days: 1 },
   { key: '7d', label: '7D', days: 7 },
   { key: '30d', label: '30D', days: 30 },
@@ -64,10 +57,7 @@ const PERIODS: Array<{ key: PeriodKey; label: string; days: number }> = [
   { key: '365d', label: '12M', days: 365 },
 ];
 
-function formatRangeLabel(days: number, year: number | null): string {
-  const thisYear = new Date().getUTCFullYear();
-  if (year !== null && year !== thisYear) return `1 Jan – 31 Dec ${year}`;
-  if (year !== null) return `1 Jan – ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })} ${year}`;
+function formatRangeLabel(days: number): string {
   const end = new Date();
   const start = new Date(end.getTime() - days * 24 * 60 * 60 * 1000);
   const fmt = (d: Date) =>
@@ -421,17 +411,11 @@ const TABS: Array<{ id: ReportTab; label: string }> = [
 export function ReportsPage() {
   const [params, setParams] = useSearchParams();
   const tab: ReportTab = (TABS.find((t) => t.id === params.get('tab'))?.id ?? 'overview');
-  const thisYear = new Date().getUTCFullYear();
-  // A fresh start each year: Reports open on this year (1 January, Ghana time).
-  const [period, setPeriod] = useState<PeriodKey>('year');
-  const [year, setYear] = useState<number>(() => Number(params.get('year')) || thisYear);
+  const [period, setPeriod] = useState<PeriodKey>('30d');
   const periodDays = PERIODS.find((p) => p.key === period)?.days ?? 30;
-  const pastYear = period === 'year' && year !== thisYear;
   const { user } = useAuth();
   const canSeeProfit = ['super_admin', 'admin', 'finance'].includes(user?.role ?? '');
-  const years = useApi<{ years: number[]; current: number }>('/admin/reports/years');
-  const yearOptions = years.data?.years?.length ? years.data.years : [thisYear];
-  const profit = useApi<ProfitReport>(canSeeProfit ? (period === 'year' ? `/admin/reports/profit?year=${year}` : `/admin/reports/profit?days=${periodDays}`) : null);
+  const profit = useApi<ProfitReport>(canSeeProfit ? `/admin/reports/profit?days=${periodDays}` : null);
 
   return (
     <main className="p-4 sm:p-6 lg:p-7 space-y-6 flex-1">
@@ -441,33 +425,17 @@ export function ReportsPage() {
           <p className="text-xs text-slate-600 mt-0.5">SMS, data bundles and results checkers are reported separately, each with its own profit. The overview adds them up.</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          {canSeeProfit && (
-            <Link to={`/reports/annual?year=${period === 'year' ? year : thisYear}`} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#1976d2] text-white text-xs font-semibold shadow-xs hover:bg-[#1565c0]">
-              <FileText className="w-3.5 h-3.5" strokeWidth={2} /> Annual report
-            </Link>
-          )}
           <div className="flex items-center gap-2 px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 shadow-xs">
             <Calendar className="w-4 h-4 text-slate-500" strokeWidth={2} />
-            <span>{formatRangeLabel(periodDays, period === 'year' ? year : null)}</span>
+            <span>{formatRangeLabel(periodDays)}</span>
           </div>
-          <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
-            <span className="sr-only">Year</span>
-            <select
-              value={year}
-              onChange={(e) => { setYear(Number(e.target.value)); setPeriod('year'); }}
-              aria-label="Year"
-              className={cn('h-8 rounded-lg border bg-white px-2 text-xs font-semibold text-slate-800 shadow-xs', period === 'year' ? 'border-[#1976d2] ring-1 ring-[#1976d2]' : 'border-slate-200')}
-            >
-              {yearOptions.map((y) => <option key={y} value={y}>{y === thisYear ? `${y} (this year)` : y}</option>)}
-            </select>
-          </label>
           <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700" role="group" aria-label="Period">
             {PERIODS.map((p) => (
               <button
                 key={p.key}
                 type="button"
                 aria-pressed={period === p.key}
-                onClick={() => { setPeriod(p.key); if (p.key === 'year') setYear(thisYear); }}
+                onClick={() => setPeriod(p.key)}
                 className={cn('px-2.5 py-1 rounded transition', period === p.key ? 'bg-[#1976d2] text-white shadow-xs font-semibold' : 'hover:text-slate-900')}
               >
                 {p.label}
@@ -512,14 +480,7 @@ export function ReportsPage() {
       {tab === 'sms' && (
         <>
           <SmsProfitReport report={profit.data ?? null} loading={profit.loading} />
-          {pastYear ? (
-            <div role="status" className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700">
-              The SMS activity charts cover recent sends. For {year} month by month, open the{' '}
-              <Link to={`/reports/annual?year=${year}`} className="font-semibold text-[#1565c0] underline">{year} annual report</Link>.
-            </div>
-          ) : (
-            <SmsActivityReport period={period} />
-          )}
+          <SmsActivityReport period={period} />
         </>
       )}
       {tab === 'data' && <DataProfitReport report={profit.data ?? null} loading={profit.loading} />}

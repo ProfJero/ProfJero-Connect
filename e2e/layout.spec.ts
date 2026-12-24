@@ -18,7 +18,7 @@ const CUSTOMER_PAGES = [
 
 const ADMIN_PAGES = [
   '/dashboard', '/alerts', '/projects', '/sender-ids', '/pricing', '/sms-logs', '/wallets', '/payments', '/providers',
-  '/providers/data/bundles', '/providers/data/orders', '/providers/data/providers', '/checkers', '/reports', '/reports/annual',
+  '/providers/data/bundles', '/providers/data/orders', '/providers/data/providers', '/checkers', '/reports',
   '/settings', '/settings?tab=services', '/monitoring', '/send-sms',
 ];
 

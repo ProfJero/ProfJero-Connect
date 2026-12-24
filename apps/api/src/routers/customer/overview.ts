@@ -10,8 +10,7 @@ import { listProjectPayments } from '../../services/topups';
 import type { AuthVariables, Env } from '../../types/env';
 
 /**
- * GET /customer/overview?range=year|7|30|90 (default: this year, by month;
- * `days=` still works). Order history pages always list everything.
+ * GET /customer/overview?days=30
  *
  * Everything happening on the account, across services, in one request
  * for the dashboard: money spent per service, usage, a per-day series,
@@ -27,12 +26,8 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 
 router.get('/overview', async (c) => {
   const projectId = c.get('projectId')!;
-  const rawRange = c.req.query('range') ?? c.req.query('days') ?? 'year';
-  const yearly = ![7, 30, 90].includes(Number(rawRange));
-  const days = yearly ? 0 : Number(rawRange);
-  // A year starts on 1 January, Ghana time (UTC+0).
-  const now = new Date();
-  const start = yearly ? new Date(Date.UTC(now.getUTCFullYear(), 0, 1)) : new Date(now.getTime() - (days - 1) * 86400_000);
+  const days = [7, 30, 90].includes(Number(c.req.query('days'))) ? Number(c.req.query('days')) : 30;
+  const start = new Date(Date.now() - (days - 1) * 86400_000);
   start.setUTCHours(0, 0, 0, 0);
   const since = start.toISOString();
 
@@ -46,14 +41,11 @@ router.get('/overview', async (c) => {
   const batches = batchesAll.filter((b) => b.status !== 'queued');
 
   // Per-day buckets.
-  // Per-day buckets, or per month (YYYY-MM) for a year.
-  const series = yearly
-    ? Array.from({ length: 12 }, (_, m) => ({ date: `${now.getUTCFullYear()}-${String(m + 1).padStart(2, '0')}`, smsGhs: 0, dataGhs: 0, messages: 0, dataOrders: 0 }))
-    : Array.from({ length: days }, (_, i) => {
-        const d = new Date(start.getTime() + i * 86400_000).toISOString().slice(0, 10);
-        return { date: d, smsGhs: 0, dataGhs: 0, messages: 0, dataOrders: 0 };
-      });
-  const bucket = (iso: string | null | undefined) => (iso ? series.find((s) => s.date === iso.slice(0, yearly ? 7 : 10)) : undefined);
+  const series = Array.from({ length: days }, (_, i) => {
+    const d = new Date(start.getTime() + i * 86400_000).toISOString().slice(0, 10);
+    return { date: d, smsGhs: 0, dataGhs: 0, messages: 0, dataOrders: 0 };
+  });
+  const bucket = (iso: string | null | undefined) => (iso ? series.find((s) => s.date === iso.slice(0, 10)) : undefined);
 
   // SMS: usage from batches, money from paid top-ups in the window.
   let messages = 0;
@@ -166,9 +158,6 @@ router.get('/overview', async (c) => {
   }
 
   return c.json({
-    range: yearly ? 'year' : String(days),
-    year: yearly ? now.getUTCFullYear() : null,
-    granularity: yearly ? 'month' : 'day',
     days,
     since,
     totals: {
