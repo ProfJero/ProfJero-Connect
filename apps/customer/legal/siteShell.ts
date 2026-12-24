@@ -231,7 +231,7 @@ export function siteFooter(): string {
         <li><a href="/pricing">Pricing</a></li><li><a href="/data">Buy data</a></li><li><a href="/data/track">Track an order</a></li><li><a href="/developers">API docs</a></li>
       </ul></nav>
       <nav aria-labelledby="f-company"><h2 id="f-company">Company</h2><ul>
-        <li><a href="/terms">Terms</a></li><li><a href="/privacy">Privacy</a></li><li><a href="/signup">Create account</a></li><li><a href="/login">Sign in</a></li>
+        <li><a href="/about">About us</a></li><li><a href="/terms">Terms</a></li><li><a href="/privacy">Privacy</a></li><li><a href="/signup">Create account</a></li><li><a href="/login">Sign in</a></li>
       </ul></nav>
       <div><h2>Contact</h2><ul>
         <li><a data-biz-mail href="mailto:${B.email}">${biz('email', B.email)}</a></li>
