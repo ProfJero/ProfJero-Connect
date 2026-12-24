@@ -436,6 +436,55 @@ test.describe('customer app', () => {
     await expect(page.getByRole('heading', { name: /Data delivered|Order received — pending/ })).toBeVisible({ timeout: 15_000 });
   });
 
+  test('payment checks never pause for idleness: 11 minutes with no activity inside the gateway window, the order still confirms by itself', async ({ page }) => {
+    await stuckGateway(page);
+    await page.clock.install();
+    // A window that keeps checking for 20 minutes, so only the idle pause could stop it.
+    await page.addInitScript(() => { (window as unknown as { __pjCheckoutTiming: object }).__pjCheckoutTiming = { firstMs: 7000, everyMs: 7000, limitSeconds: 1200, giveUpSeconds: 1200 }; });
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0245556681');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    const checks: string[] = [];
+    page.on('request', (r) => { if (/\/public\/data\/orders\/pjd_[a-f0-9]+\/refresh$/.test(r.url())) checks.push(r.url()); });
+    await page.getByRole('button', { name: 'Pay GH₵4.60' }).click();
+    await expect(page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' })).toBeVisible();
+    await fetch(`${API}/__test/gateway?status=ongoing`);
+    // The customer is inside the gateway's window: our page sees no mouse or keyboard for 11 minutes.
+    // Jump the clock (a real 11 minutes makes ~9 checks a minute; replaying them all at once would hit the server's per-order limit).
+    await page.clock.fastForward(11 * 60_000);
+    const before = checks.length;
+    await page.clock.runFor(30_000);
+    await expect.poll(() => checks.length, { message: 'still checking after 11 idle minutes' }).toBeGreaterThan(before);
+    await fetch(`${API}/__test/paid`);
+    // Let the next checks run (the clock is fake; the server's answers are real).
+    await expect.poll(async () => { await page.clock.runFor(7_000); return /\/data\/orders\/pjd_/.test(page.url()); }, { timeout: 20_000 }).toBe(true);
+    await expect(page.getByRole('heading', { name: /Data delivered|Order received — pending/ })).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('the order page keeps checking a payment that is not confirmed yet, even when idle 10+ minutes', async ({ page }) => {
+    await stuckGateway(page);
+    await page.clock.install();
+    await page.addInitScript(() => { (window as unknown as { __pjCheckoutTiming: object }).__pjCheckoutTiming = { firstMs: 300, everyMs: 400, limitSeconds: 30 }; });
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0245556682');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    let orderId = '';
+    page.on('request', (r) => { const m = /\/public\/data\/orders\/(pjd_[a-f0-9]+)/.exec(r.url()); if (m) orderId = m[1]; });
+    await page.getByRole('button', { name: 'Pay GH₵4.60' }).click();
+    await expect(page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' })).toBeVisible();
+    await page.clock.runFor(1000);
+    await expect.poll(() => orderId).not.toBe('');
+    // The customer returns from the gateway's own page to the order link, payment still pending.
+    await fetch(`${API}/__test/gateway?status=ongoing`);
+    await page.goto(`${CUSTOMER_URL}/data/orders/${orderId}`);
+    await expect(page.getByRole('heading', { name: 'Confirming your payment…' })).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await page.clock.fastForward(11 * 60_000);
+    await fetch(`${API}/__test/paid`);
+    await expect.poll(async () => { await page.clock.runFor(60_000); return page.getByRole('heading', { name: /Data delivered|Order received — pending/ }).isVisible(); }, { timeout: 20_000 }).toBe(true);
+    await expect(page.getByRole('heading', { name: /Data delivered|Order received — pending/ })).toBeVisible({ timeout: 15_000 });
+  });
+
   test('checkout gives up waiting after the time limit: reference and "still confirming" shown, then moves on by itself once paid', async ({ page }) => {
     await stuckGateway(page);
     await page.addInitScript(() => { (window as unknown as { __pjCheckoutTiming: object }).__pjCheckoutTiming = { firstMs: 300, everyMs: 500, limitSeconds: 3 }; });
