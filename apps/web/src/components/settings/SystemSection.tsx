@@ -18,6 +18,8 @@ interface SystemResponse {
   environment: string;
   time: string;
   firestoreMs: number;
+  /** Today's Firestore use as counted by the API (null until the first 5-minute check). */
+  usage?: { reads: number; writes: number; deletes: number; share: number; low: boolean; exhausted: boolean; resetAt: string; quota: { reads: number; writes: number; deletes: number } } | null;
   config: {
     smsMode: 'live' | 'sandbox' | 'mock';
     deliveryWebhookConfigured: boolean;
@@ -104,6 +106,14 @@ export function SystemSection() {
           )}
           <Row label="Payments" value={data.config.paymentsMode === 'live' ? 'Live' : data.config.paymentsMode === 'test' ? 'Test mode' : 'Not configured'} health={data.config.paymentsMode === 'live' ? 'ok' : isProd ? 'bad' : 'warn'} />
           <EmailRow email={data.config.email} configured={data.config.emailConfigured} />
+          {data.usage && (
+            <Row
+              label="Database use today (free quota)"
+              value={`${Math.round(data.usage.share * 100)}% · ${data.usage.reads.toLocaleString('en-US')} reads, ${data.usage.writes.toLocaleString('en-US')} writes`}
+              health={data.usage.exhausted || data.usage.share >= 0.85 ? 'bad' : data.usage.share >= 0.7 ? 'warn' : 'ok'}
+              hint={`Free plan: ${data.usage.quota.reads.toLocaleString('en-US')} reads and ${data.usage.quota.writes.toLocaleString('en-US')} writes a day, resets at ${new Date(data.usage.resetAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Alert at 70%; low-usage mode at 85% pauses price syncs and dashboard rebuilds.${data.usage.low ? ' Low-usage mode is on.' : ''}`}
+            />
+          )}
           <Row label="Database latency" value={`${data.firestoreMs} ms`} health={data.firestoreMs < 1500 ? 'ok' : 'warn'} hint="Time to run this page's four status queries." />
         </div>
       </Card>
@@ -123,10 +133,10 @@ export function SystemSection() {
             hint={recon?.summary}
           />
           <Row
-            label="Dispatcher: scheduled campaigns + resuming sends (every minute)"
+            label="Dispatcher: scheduled campaigns + resuming sends (every 5 minutes)"
             value={data.jobs.dispatcher ? timeAgo(data.jobs.dispatcher.lastRunAt) : 'Never run'}
-            health={!data.jobs.dispatcher ? (isProd ? 'bad' : 'warn') : !data.jobs.dispatcher.ok || openedAt - new Date(data.jobs.dispatcher.lastRunAt).getTime() > 5 * 60_000 ? 'bad' : 'ok'}
-            hint={data.jobs.dispatcher?.summary ?? 'Needs the "* * * * *" cron trigger in wrangler.toml.'}
+            health={!data.jobs.dispatcher ? (isProd ? 'bad' : 'warn') : !data.jobs.dispatcher.ok || openedAt - new Date(data.jobs.dispatcher.lastRunAt).getTime() > 15 * 60_000 ? 'bad' : 'ok'}
+            hint={data.jobs.dispatcher?.summary ?? 'Needs the "*/5 * * * *" cron trigger in wrangler.toml.'}
           />
           <Row
             label="Data orders: delivery checks (every 15 min)"

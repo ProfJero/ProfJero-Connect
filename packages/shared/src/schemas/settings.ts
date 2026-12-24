@@ -289,6 +289,7 @@ export const AdminAlertSchema = z.object({
   id: z.string(),
   type: z.enum([
     'sender_id_requests',
+    'database_usage',
     'low_balance_wallets',
     'provider_balance',
     'provider_error',

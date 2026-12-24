@@ -10,6 +10,8 @@ export interface Env {
    * Which SMS provider to use. Defaults to "mock" when unset, so a
    * misconfigured environment can never accidentally spend real credits.
    */
+  /** Shared cache (KV). Optional: without it, caches are per server only. */
+  CACHE?: KVNamespace;
   SMS_PROVIDER?: 'mock' | 'arkesel';
 
   /** Arkesel v2 API key. Required when SMS_PROVIDER=arkesel. */

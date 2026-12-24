@@ -5,6 +5,9 @@ import { listRefundsNeedingAction } from '../repositories/dataOrders';
 import { detectIncidents } from './monitoring';
 import type { AdminAlert } from '@profjero/shared';
 import { firestoreQuery } from '../lib/firestore';
+import { lowUsageMode } from '../lib/usage';
+import { sharedMemo } from '../lib/sharedCache';
+import { getUsageSummary } from './usageGuard';
 import { listPendingAssignments, listSenderIds } from '../repositories/senderIds';
 import { listAllWallets } from '../repositories/wallets';
 import { listProjects } from '../repositories/projects';
@@ -34,6 +37,7 @@ let alertsCache: { at: number; alerts: Array<Omit<AdminAlert, 'unread'>> } | nul
 /** For tests and after actions that clear an alert. */
 export function resetAlertsCache(): void {
   alertsCache = null;
+  sharedDropped = Date.now();
 }
 
 /**
@@ -44,7 +48,7 @@ export function resetAlertsCache(): void {
  */
 export async function computeAlerts(env: Env, seenAt: string | null, reads: Record<string, string> = {}): Promise<AdminAlert[]> {
   if (!alertsCache || Date.now() - alertsCache.at > ALERTS_TTL_MS) {
-    alertsCache = { at: Date.now(), alerts: await buildAlerts(env) };
+    alertsCache = await sharedAlerts(env);
   }
   const rank = { error: 0, warning: 1, info: 2 } as const;
   return alertsCache.alerts
@@ -57,19 +61,66 @@ export async function computeAlerts(env: Env, seenAt: string | null, reads: Reco
     .sort((a, b) => rank[a.severity] - rank[b.severity] || b.latestAt.localeCompare(a.latestAt));
 }
 
+/**
+ * Building the bell reads several whole collections (wallets, projects,
+ * payments), so one copy is shared by every server through KV for 10 minutes
+ * (15 in low-usage mode; at most ~150 KV writes a day). Admin actions that clear an alert call
+ * resetAlertsCache, which also drops the shared copy.
+ */
+const SHARED_KEY = 'alerts:v1';
+async function sharedAlerts(env: Env): Promise<{ at: number; alerts: Array<Omit<AdminAlert, 'unread'>> }> {
+  const maxAge = ((await lowUsageMode(env).catch(() => false)) ? 15 : 10) * 60_000;
+  try {
+    const hit = env.CACHE ? ((await env.CACHE.get(SHARED_KEY, 'json')) as { at: number; alerts: Array<Omit<AdminAlert, 'unread'>> } | null) : null;
+    if (hit && Date.now() - hit.at < maxAge && !(sharedDropped && hit.at <= sharedDropped)) return { at: Date.now(), alerts: hit.alerts };
+  } catch (err) {
+    console.error('[alerts] shared cache read failed:', err);
+  }
+  const fresh = { at: Date.now(), alerts: await buildAlerts(env) };
+  try {
+    await env.CACHE?.put(SHARED_KEY, JSON.stringify(fresh), { expirationTtl: 3600 });
+  } catch (err) {
+    console.error('[alerts] shared cache write failed:', err);
+  }
+  return fresh;
+}
+/** Set when this server dropped the cache: a shared copy older than this is ignored here. */
+let sharedDropped = 0;
+
+/**
+ * The inputs that read whole collections (every wallet and project, every
+ * failed payment, the week's sign-ups) change slowly: built at most every
+ * 30 minutes and shared by all servers.
+ */
+async function slowAlertInputs(env: Env, weekAgo: string) {
+  return sharedMemo(env, 'alerts:slow', 30 * 60_000, async () => {
+    const [wallets, projects, failed, customers] = await Promise.all([
+      listAllWallets(env),
+      listProjects(env, {}),
+      firestoreQuery(env, 'payments', [{ field: 'status', op: 'EQUAL', value: 'failed' }]),
+      firestoreQuery(env, 'customers', [{ field: 'createdAt', op: 'GREATER_THAN_OR_EQUAL', value: weekAgo }]),
+    ]);
+    return {
+      names: Object.fromEntries(projects.map((p) => [p.id, p.name])) as Record<string, string>,
+      lowWallets: wallets
+        .filter((w) => w.lowBalanceThreshold !== null && w.availableUnits < w.lowBalanceThreshold)
+        .map((w) => ({ projectId: w.projectId, availableUnits: w.availableUnits, updatedAt: w.updatedAt })),
+      failedPayments: failed.filter((d) => String(d.data.createdAt) >= weekAgo).map((d) => ({ createdAt: String(d.data.createdAt) })),
+      newCustomers: customers.map((d) => ({ name: String(d.data.organisationName ?? d.data.email), createdAt: String(d.data.createdAt) })),
+    };
+  });
+}
+
 async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>> {
   const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
-  const [settings, pendingAssign, pendingValues, wallets, projects, providers, failedPayments, unknownRecords, newCustomers, jobs, reviewOrders, heldOrders, emailHealth, pendingPayments, dataGuard, failedRefunds] =
+  const [settings, pendingAssign, pendingValues, slow, providers, unknownRecords, jobs, reviewOrders, heldOrders, emailHealth, pendingPayments, dataGuard, failedRefunds] =
     await Promise.all([
       getSettings(env),
       listPendingAssignments(env),
       listSenderIds(env, 'pending'),
-      listAllWallets(env),
-      listProjects(env, {}),
+      slowAlertInputs(env, weekAgo),
       listProviderRecords(env),
-      firestoreQuery(env, 'payments', [{ field: 'status', op: 'EQUAL', value: 'failed' }]),
       firestoreQuery(env, 'smsRecords', [{ field: 'status', op: 'EQUAL', value: 'unknown' }]),
-      firestoreQuery(env, 'customers', [{ field: 'createdAt', op: 'GREATER_THAN_OR_EQUAL', value: weekAgo }]),
       getJobRuns(env),
       firestoreQuery(env, 'dataOrders', [{ field: 'needsReview', op: 'EQUAL', value: true }], { limit: 50 }),
       firestoreQuery(env, 'dataOrders', [{ field: 'orderStatus', op: 'EQUAL', value: 'on_hold' }], { limit: 50 }),
@@ -90,7 +141,7 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
     firestoreQuery(env, 'checkerOrders', [{ field: 'smsFailed', op: 'EQUAL', value: true }], { limit: 50 }).catch(() => []),
   ]);
 
-  const names = new Map(projects.map((p) => [p.id, p.name]));
+  const names = new Map(Object.entries(slow.names));
   const alerts: Array<Omit<AdminAlert, 'unread'>> = [];
   const newest = (dates: string[]) => dates.reduce((a, b) => (b > a ? b : a), '');
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -118,7 +169,7 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
     });
   }
 
-  const low = wallets.filter((w) => w.lowBalanceThreshold !== null && w.availableUnits < w.lowBalanceThreshold);
+  const low = slow.lowWallets;
   if (low.length > 0) {
     alerts.push({
       id: 'low_balance_wallets',
@@ -160,7 +211,7 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
     }
   }
 
-  const recentFailed = failedPayments.filter((d) => String(d.data.createdAt) >= weekAgo);
+  const recentFailed = slow.failedPayments;
   if (recentFailed.length > 0) {
     alerts.push({
       id: 'failed_payments',
@@ -170,7 +221,7 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       body: 'Review whether customers need help completing payment.',
       link: '/payments',
       count: recentFailed.length,
-      latestAt: newest(recentFailed.map((d) => String(d.data.createdAt))),
+      latestAt: newest(recentFailed.map((d) => d.createdAt)),
     });
   }
 
@@ -362,16 +413,17 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
     });
   }
 
+  const newCustomers = slow.newCustomers;
   if (newCustomers.length > 0) {
     alerts.push({
       id: 'new_customers',
       type: 'new_customers',
       severity: 'info',
       title: `${plural(newCustomers.length, 'new customer')} this week`,
-      body: newCustomers.slice(0, 3).map((d) => String(d.data.organisationName ?? d.data.email)).join(', '),
+      body: newCustomers.slice(0, 3).map((d) => d.name).join(', '),
       link: '/projects',
       count: newCustomers.length,
-      latestAt: newest(newCustomers.map((d) => String(d.data.createdAt))),
+      latestAt: newest(newCustomers.map((d) => d.createdAt)),
     });
   }
 
@@ -390,17 +442,17 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
         latestAt: last ?? new Date().toISOString(),
       });
     }
-    // The per-minute dispatcher sends scheduled campaigns and resumes deliveries.
+    // The dispatcher (every 5 minutes) sends scheduled campaigns and resumes deliveries.
     const lastDispatch = jobs.dispatcher?.lastRunAt ?? null;
-    if (!lastDispatch || Date.now() - new Date(lastDispatch).getTime() > 5 * 60_000) {
+    if (!lastDispatch || Date.now() - new Date(lastDispatch).getTime() > 15 * 60_000) {
       alerts.push({
         id: 'cron_stale_dispatcher',
         type: 'cron_stale',
         severity: 'error',
         title: 'Scheduled sending has stopped',
         body: lastDispatch
-          ? `The per-minute dispatcher last ran ${lastDispatch}. Scheduled campaigns and large sends are waiting. Check the Worker's "* * * * *" cron trigger.`
-          : 'The per-minute dispatcher has not run yet. Add the "* * * * *" cron trigger and redeploy.',
+          ? `The dispatcher (every 5 minutes) last ran ${lastDispatch}. Scheduled campaigns and large sends are waiting. Check the Worker's "*/5 * * * *" cron trigger.`
+          : 'The dispatcher has not run yet. Add the "*/5 * * * *" cron trigger and redeploy.',
         link: '/monitoring',
         count: 1,
         latestAt: lastDispatch ?? new Date().toISOString(),
@@ -502,5 +554,22 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
     });
   }
 
+  // Free Firestore quota (counted by the API; see lib/usage.ts).
+  const usage = await getUsageSummary(env).catch(() => null);
+  if (usage && (usage.exhausted || usage.share >= 0.7)) {
+    const p = Math.round(usage.share * 100);
+    alerts.push({
+      id: 'database_usage',
+      type: 'database_usage',
+      severity: usage.share >= 0.85 || usage.exhausted ? 'error' : 'warning',
+      title: usage.exhausted
+        ? 'Database quota used up for today'
+        : usage.low ? `Database use at ${p}%: low-usage mode is on` : `Database use at ${p}% of the free daily quota`,
+      body: `${usage.reads.toLocaleString('en-US')} of ${usage.quota.reads.toLocaleString('en-US')} reads and ${usage.writes.toLocaleString('en-US')} of ${usage.quota.writes.toLocaleString('en-US')} writes today. ${usage.low ? 'Price syncs and dashboard rebuilds are paused; payments and deliveries keep running. ' : ''}Resets at ${usage.resetAt.slice(11, 16)} UTC.`,
+      link: '/settings?tab=system',
+      count: 1,
+      latestAt: usage.day,
+    });
+  }
   return alerts;
 }

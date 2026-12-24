@@ -366,10 +366,13 @@ adminPlatformRouter.get('/system', async (c) => {
   const hourAgo = new Date(Date.now() - 3600_000).toISOString();
   const tenMinAgo = new Date(Date.now() - 600_000).toISOString();
 
+  const { getUsageSummary } = await import('../services/usageGuard');
+  const usage = await getUsageSummary(c.env).catch(() => null);
   return c.json({
     environment: c.env.ENVIRONMENT,
     time: new Date().toISOString(),
     firestoreMs,
+    usage,
     config: {
       smsMode: c.env.SMS_PROVIDER === 'arkesel' ? (c.env.ARKESEL_SANDBOX === 'true' ? 'sandbox' : 'live') : 'mock',
       deliveryWebhookConfigured: !!c.env.ARKESEL_WEBHOOK_URL,

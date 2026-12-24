@@ -94,7 +94,7 @@ export interface CheckoutWatch {
 }
 
 /** Test hook: shorter timings (window.__pjCheckoutTiming = { firstMs, everyMs, limitSeconds }). */
-interface CheckoutTiming { firstMs?: number; everyMs?: number; limitSeconds?: number }
+interface CheckoutTiming { firstMs?: number; everyMs?: number; giveUpSeconds?: number; limitSeconds?: number }
 declare global {
   interface Window { __pjCheckoutTiming?: CheckoutTiming }
 }
@@ -209,11 +209,13 @@ export async function openCheckout(
   }
 
   const timing = window.__pjCheckoutTiming ?? {};
-  const firstMs = timing.firstMs ?? 6000;
-  const everyMs = timing.everyMs ?? 4000;
+  // Each check is a server request that reads the database, so ask every 7 s, and
+  // stop asking after 2 minutes: the gateway's own success callback and its
+  // webhook still confirm a payment finished later.
+  const firstMs = timing.firstMs ?? 7000;
+  const everyMs = timing.everyMs ?? 7000;
   const limitMs = (timing.limitSeconds ?? watch?.limitSeconds ?? 60) * 1000;
-  /** Stop asking after this long even if nothing has started (window left open). */
-  const giveUpMs = 20 * 60_000;
+  const giveUpMs = (timing.giveUpSeconds ?? 120) * 1000;
 
   return new Promise<CheckoutOutcome>((resolve) => {
     let settled = false;
@@ -246,7 +248,8 @@ export async function openCheckout(
       if (r === 'paid') return done('paid');
       if (r === 'pending' && startedAt === null) startedAt = Date.now();
       if (startedAt !== null && Date.now() - startedAt >= limitMs) return done('unconfirmed');
-      if (Date.now() - opened >= giveUpMs) return done(startedAt !== null ? 'unconfirmed' : 'closed');
+      // Nothing started after 2 minutes: stop asking and leave the window open (its callbacks still work).
+      if (Date.now() - opened >= giveUpMs) return;
       timer = window.setTimeout(poll, everyMs);
     };
     try {

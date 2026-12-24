@@ -3,6 +3,17 @@ import { HTTPException } from 'hono/http-exception';
 import { DomainError } from '../lib/domainError';
 import { recordServerError } from '../lib/monitor';
 import { MissingIndexError } from '../lib/firestore';
+import { isQuotaExhausted, quotaResetAt, shareQuotaExhausted } from '../lib/usage';
+
+/** The free daily database quota is used up: a calm message, never an error dump. */
+export function temporarilyUnavailable(c: Context): Response {
+  const resetAt = quotaResetAt();
+  c.header('Retry-After', String(Math.max(60, Math.round((Date.parse(resetAt) - Date.now()) / 1000))));
+  return c.json(
+    { error: { code: 'temporarily_unavailable', message: 'Temporarily unavailable, back shortly.', requestId: c.get('requestId') ?? '', retryAt: resetAt } },
+    503,
+  );
+}
 
 export interface ApiErrorBody {
   error: {
@@ -46,6 +57,17 @@ export function errorHandler(err: Error, c: Context): Response {
       },
       err.status as 400 | 401 | 402 | 403 | 404 | 409 | 429 | 500,
     );
+  }
+
+  // Firestore's free daily quota is used up: tell every server (KV) and answer calmly.
+  if (isQuotaExhausted(err)) {
+    console.error(`[${requestId}] Firestore quota exhausted until ${quotaResetAt()}`);
+    try {
+      c.executionCtx.waitUntil(shareQuotaExhausted(c.env).catch(() => {}));
+    } catch {
+      void shareQuotaExhausted(c.env).catch(() => {});
+    }
+    return temporarilyUnavailable(c);
   }
 
   // A database index isn't deployed: say so plainly (the operator sees the

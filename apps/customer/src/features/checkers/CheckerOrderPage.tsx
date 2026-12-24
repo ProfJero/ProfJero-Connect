@@ -85,7 +85,9 @@ export function CheckerOrderPage() {
         }
         if (FINAL.has(o.orderStatus) || (o.orderStatus === 'pending_payment' && (o.paymentStatus === 'failed' || o.paymentStatus === 'abandoned'))) return;
         const elapsed = Date.now() - started.current;
-        next = elapsed < 60_000 ? 3000 : elapsed < 300_000 ? 10_000 : 30_000;
+        // Each check reads the database twice: slow down over time (free daily quota).
+        next = elapsed < 120_000 ? 7000 : elapsed < 30 * 60_000 ? 60_000 : 300_000;
+        if (document.visibilityState === 'hidden') next = Math.max(next, 300_000);
       } catch (err) {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 404) { setNotFound(true); return; }

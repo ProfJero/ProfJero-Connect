@@ -253,7 +253,7 @@ export function MonitoringPage() {
                 ok={data.health.dbLatencyMs < 1500}
                 value={`${data.health.dbLatencyMs} ms round-trip`}
               />
-              <JobHealth label="Dispatcher (every minute)" run={data.health.jobs.dispatcher} maxAgeMin={5} />
+              <JobHealth label="Dispatcher (every 5 minutes)" run={data.health.jobs.dispatcher} maxAgeMin={15} />
               <JobHealth label="Reconciliation (15 min)" run={data.health.jobs.reconciliation} maxAgeMin={45} />
               <Health
                 icon={<Clock className="w-4 h-4" />}

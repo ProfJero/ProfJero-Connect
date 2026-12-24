@@ -44,8 +44,8 @@ export function StillConfirming({
       const r = await check().catch((): PaymentCheck => 'pending');
       if (stop) return;
       if (r === 'paid') return paidRef.current();
-      // About ten minutes of quiet checks; after that, My Orders and the bell take over.
-      if (++n >= 60) return setChecking(false);
+      // Two minutes of quiet checks (each reads the database); after that, My Orders and the bell take over.
+      if (++n >= 12) return setChecking(false);
       timer = window.setTimeout(tick, everyMs);
     };
     timer = window.setTimeout(tick, everyMs);

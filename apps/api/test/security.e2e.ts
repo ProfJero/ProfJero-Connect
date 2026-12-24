@@ -867,9 +867,9 @@ await step('scheduled jobs record heartbeats that the System page reads', async 
   const scheduled = worker.scheduled as (c: unknown, e: Env, x: unknown) => Promise<void>;
   await scheduled({ cron: '*/15 * * * *', scheduledTime: Date.now(), noRetry() {} }, h.env, {});
   await scheduled({ cron: '0 4 * * *', scheduledTime: Date.now(), noRetry() {} }, h.env, {});
-  // The other quarter-hourly jobs run in their own every-minute firings, one per minute after the quarter hour.
-  for (const minute of [2, 4, 6, 8, 10]) {
-    await scheduled({ cron: '* * * * *', scheduledTime: Date.UTC(2026, 0, 1, 10, minute), noRetry() {} }, h.env, {});
+  // The other jobs rotate through the 5-minute runs (12 an hour).
+  for (const minute of [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]) {
+    await scheduled({ cron: '*/5 * * * *', scheduledTime: Date.UTC(2026, 0, 1, 10, minute), noRetry() {} }, h.env, {});
   }
   const sys = await call('GET', '/admin/system', { token: VIEWER });
   assert.equal(sys.status, 200);

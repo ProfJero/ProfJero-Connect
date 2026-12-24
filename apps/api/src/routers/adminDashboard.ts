@@ -7,6 +7,7 @@ import {
 import { listProjects } from '../repositories/projects';
 import { listAllWallets } from '../repositories/wallets';
 import type { AuthVariables, Env } from '../types/env';
+import { sharedMemo } from '../lib/sharedCache';
 import { getBusinessOverview, OVERVIEW_RANGES, type OverviewRange } from '../services/businessOverview';
 
 export const adminDashboardRouter = new Hono<{
@@ -231,7 +232,9 @@ adminDashboardRouter.get('/overview', async (c) => {
   const raw = c.req.query('range') ?? '7';
   const range = (OVERVIEW_RANGES as string[]).includes(raw) ? (raw as OverviewRange) : '7';
   const role = c.get('admin').role;
-  const overview = await getBusinessOverview(c.env, range, { profitVisible: ['super_admin', 'admin', 'finance'].includes(role) });
+  const profitVisible = ['super_admin', 'admin', 'finance'].includes(role);
+  // Built from many documents: shared by all admins and servers for 5 minutes (15 in low-usage mode).
+  const overview = await sharedMemo(c.env, `overview:${JSON.stringify(range)}:${profitVisible}`, 5 * 60_000, () => getBusinessOverview(c.env, range, { profitVisible }));
   c.header('Cache-Control', 'private, no-store');
   return c.json(overview);
 });
