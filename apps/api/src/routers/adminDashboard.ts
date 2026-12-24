@@ -222,16 +222,18 @@ adminDashboardRouter.get('/', async (c) => {
   );
 });
 /**
- * GET /admin/dashboard/overview?range=today|7|30|90 — the whole business:
+ * GET /admin/dashboard/overview?range=year|today|7|30|90[&year=YYYY] — the whole business:
  * each service's sales, profit, orders and success rate, totals, a daily
  * chart by service, saved provider wallet balances and recent activity.
  * Profit only for super admins, admins and finance, as on Reports.
  */
 adminDashboardRouter.get('/overview', async (c) => {
-  const raw = c.req.query('range') ?? '7';
-  const range = (OVERVIEW_RANGES as string[]).includes(raw) ? (raw as OverviewRange) : '7';
+  const raw = c.req.query('range') ?? 'year';
+  const range = (OVERVIEW_RANGES as string[]).includes(raw) ? (raw as OverviewRange) : 'year';
   const role = c.get('admin').role;
-  const overview = await getBusinessOverview(c.env, range, { profitVisible: ['super_admin', 'admin', 'finance'].includes(role) });
+  const y = Number(c.req.query('year'));
+  const year = range === 'year' && Number.isInteger(y) && y >= 2020 && y <= new Date().getUTCFullYear() ? y : undefined;
+  const overview = await getBusinessOverview(c.env, range, { profitVisible: ['super_admin', 'admin', 'finance'].includes(role), year });
   c.header('Cache-Control', 'private, no-store');
   return c.json(overview);
 });
