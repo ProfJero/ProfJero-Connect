@@ -93,7 +93,7 @@ export default {
 function publicPageKind(path) {
   if (path === '/') return 'home';
   const p = path.replace(/\/+$/, '').replace(/\.html$/, '');
-  return p === '/terms' || p === '/privacy' || p === '/pricing' || p === '/data' || p === '/checkers' ? p.slice(1) : null;
+  return p === '/terms' || p === '/privacy' || p === '/about' || p === '/pricing' || p === '/data' || p === '/checkers' ? p.slice(1) : null;
 }
 
 /** Forward to the API with the /api prefix removed. Method, headers and body pass through. */

@@ -727,8 +727,12 @@ test.describe('customer app', () => {
     await expect(raw.getByRole('link', { name: 'Buy data, no account needed' })).toHaveAttribute('href', '/data');
     // The quick buy is a plain form, so it works without JavaScript too.
     expect(await raw.locator('form.qb').getAttribute('action')).toBe('/data');
-    const ld = (await raw.locator('script[type="application/ld+json"]').allTextContents()).map((j) => JSON.parse(j)['@type']);
-    expect(ld).toEqual(expect.arrayContaining(['LocalBusiness', 'WebSite', 'FAQPage']));
+    const ldDocs = (await raw.locator('script[type="application/ld+json"]').allTextContents()).map((j) => JSON.parse(j));
+    expect(ldDocs.map((j) => j['@type'])).toEqual(expect.arrayContaining(['Organization', 'WebSite', 'FAQPage']));
+    const org = ldDocs.find((j) => j['@type'] === 'Organization');
+    expect(org.sameAs).toEqual(expect.arrayContaining(['https://profjerohub.pages.dev/', 'https://www.tiktok.com/@profjero']));
+    expect(org.founder).toMatchObject({ name: 'Benjamin Amoako', alternateName: 'ProfJero', url: 'https://profjero.pages.dev/' });
+    expect(ldDocs.find((j) => j['@type'] === 'WebSite').publisher['@id']).toBe(org['@id']);
     expect(await raw.locator('link[rel="canonical"]').getAttribute('href')).toMatch(/\/$/);
     expect(await raw.locator('meta[property="og:image"]').getAttribute('content')).toMatch(/og-image\.jpg$/);
     // No real-looking phone numbers in the samples; no fake testimonials or stats.
@@ -950,6 +954,29 @@ test.describe('customer app', () => {
     await ip.getByRole('region', { name: 'Install the app' }).getByRole('button', { name: 'Install' }).click();
     await expect(ip.getByRole('dialog', { name: 'Install on iPhone or iPad' })).toBeVisible();
     await ios.close();
+  });
+
+  test('about page: readable without JavaScript, real contact details, structured data, linked from the footer and sitemap', async ({ browser, page }) => {
+    const noJs = await browser.newContext({ javaScriptEnabled: false });
+    const raw = await noJs.newPage();
+    await raw.goto(`${CUSTOMER_URL}/about`);
+    await expect(raw.getByRole('heading', { level: 1 })).toHaveText('About ProfJero Connect');
+    const text = await raw.locator('main').innerText();
+    for (const t of ['ProfJero Digital Studio', 'Benjamin Amoako (ProfJero)', 'Cape Coast, Ghana', '0531207256', 'profjero.org@gmail.com']) expect(text).toContain(t);
+    await expect(raw.locator('main a[href="https://profjerohub.pages.dev/"]').first()).toBeVisible();
+    await expect(raw.locator('main a[href="https://profjero.pages.dev/"]').first()).toBeVisible();
+    const types = (await raw.locator('script[type="application/ld+json"]').allTextContents()).map((j) => JSON.parse(j)['@type']);
+    expect(types).toEqual(expect.arrayContaining(['AboutPage', 'Organization', 'BreadcrumbList']));
+    expect(await raw.locator('link[rel="canonical"]').getAttribute('href')).toMatch(/\/about$/);
+    await expect(raw.getByRole('contentinfo').getByRole('link', { name: 'About us' })).toHaveAttribute('href', '/about');
+    await noJs.close();
+    const sitemap = await (await page.request.get(`${CUSTOMER_URL}/sitemap.xml`)).text();
+    expect(sitemap).toContain('/about</loc>');
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await expect(page.getByRole('contentinfo').last().getByRole('link', { name: 'About us' })).toHaveAttribute('href', '/about');
+    await page.goto(`${CUSTOMER_URL}/about`);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('About ProfJero Connect');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   });
 
   test('terms and privacy are readable without JavaScript and show the registration number once set', async ({ browser, page }) => {

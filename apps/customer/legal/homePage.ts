@@ -11,7 +11,8 @@
  * Signed-in visitors are sent on to /dashboard by a tiny script that reads
  * a flag the app sets on sign-in (`pj_signed_in`).
  */
-import { renderPublicPage, ORGANIZATION_LD } from './legalPages.ts';
+import { renderPublicPage } from './legalPages.ts';
+import { organizationLd } from './aboutPage.ts';
 import { BUSINESS_DEFAULTS as B } from '../../../packages/shared/src/lib/business.ts';
 
 export const HOME_FAQ: Array<{ q: string; a: string }> = [
@@ -545,20 +546,8 @@ export function renderHomePage(opts: { apiUrl: string; siteUrl: string; publicAp
     apiUrl: opts.apiUrl,
     bare: true,
     jsonLd: [
-      {
-        '@context': 'https://schema.org',
-        ...ORGANIZATION_LD,
-        '@type': 'LocalBusiness',
-        '@id': `${opts.siteUrl}/#business`,
-        url: `${opts.siteUrl}/`,
-        logo: `${opts.siteUrl}/icon-512.png`,
-        image: `${opts.siteUrl}/og-image.jpg`,
-        description: 'Bulk SMS, data bundles for MTN, Telecel and AirtelTigo, and an SMS API for businesses in Ghana.',
-        areaServed: { '@type': 'Country', name: 'Ghana' },
-        priceRange: 'GH₵',
-        contactPoint: { '@type': 'ContactPoint', contactType: 'customer support', email: B.email, telephone: B.phone, areaServed: 'GH', availableLanguage: 'English' },
-      },
-      { '@context': 'https://schema.org', '@type': 'WebSite', name: 'ProfJero Connect', url: `${opts.siteUrl}/`, publisher: { '@id': `${opts.siteUrl}/#business` } },
+      organizationLd(opts.siteUrl),
+      { '@context': 'https://schema.org', '@type': 'WebSite', '@id': `${opts.siteUrl}/#website`, name: 'ProfJero Connect', url: `${opts.siteUrl}/`, inLanguage: 'en-GH', publisher: { '@id': `${opts.siteUrl}/#organization` } },
       {
         '@context': 'https://schema.org',
         '@type': 'FAQPage',

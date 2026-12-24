@@ -7,6 +7,7 @@ import { defineConfig, loadEnv, type Plugin } from 'vite'
 import { LEGAL_KINDS, renderLegalPage } from './legal/legalPages.ts'
 import { renderPricingPage } from './legal/pricingPage.ts'
 import { renderHomePage } from './legal/homePage.ts'
+import { renderAboutPage } from './legal/aboutPage.ts'
 import { makeShell, shellPages } from './legal/appShells.ts'
 
 /**
@@ -71,6 +72,7 @@ function legalPages(mode: string): Plugin {
         this.emitFile({ type: 'asset', fileName: `${kind}.html`, source: renderLegalPage(kind, opts) })
       }
       this.emitFile({ type: 'asset', fileName: 'pricing.html', source: renderPricingPage(opts) })
+      this.emitFile({ type: 'asset', fileName: 'about.html', source: renderAboutPage(opts) })
       // Served at / by the Pages worker (home.html would otherwise be /home).
       this.emitFile({ type: 'asset', fileName: 'home.html', source: renderHomePage({ ...opts, publicApiUrl: publicApi }) })
       // The home page's small script (tabs, quick buy, calculator), shared pricing maths included.
@@ -109,6 +111,11 @@ function legalPages(mode: string): Plugin {
             res.setHeader('Content-Type', 'text/javascript; charset=utf-8')
             res.end(js)
           }, next)
+          return
+        }
+        if (path === '/about') {
+          res.setHeader('Content-Type', 'text/html; charset=utf-8')
+          res.end(renderAboutPage(opts))
           return
         }
         if (!kind && path !== '/pricing' && !home) return next()
