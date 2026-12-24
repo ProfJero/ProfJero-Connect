@@ -1009,9 +1009,14 @@ await step('Firestore usage: a measured day of background jobs stays well inside
     resetSettingsCache();
     await scheduled({ cron, scheduledTime: at, noRetry() {} }, h.env, { waitUntil() {}, passThroughOnException() {} });
   };
-  const hourOfRuns = async (hour: number) => {
+  const perRun: string[] = [];
+  const hourOfRuns = async (hour: number, log = false) => {
     for (let m = 0; m < 60; m += 5) {
-      for (const cron of ['*/5 * * * *', ...(m % 15 === 0 ? ['*/15 * * * *'] : [])]) await run(cron, hour + m * 60_000);
+      for (const cron of ['*/5 * * * *', ...(m % 15 === 0 ? ['*/15 * * * *'] : [])]) {
+        const r0 = cloud.usage.reads, w0 = cloud.usage.writes;
+        await run(cron, hour + m * 60_000);
+        if (log) perRun.push(`:${String(m).padStart(2, '0')} ${cron === '*/5 * * * *' ? '5m' : '15m'} r${cloud.usage.reads - r0}/w${cloud.usage.writes - w0}`);
+      }
     }
   };
   const hour = Date.UTC(2026, 0, 2, 10, 0);
@@ -1022,7 +1027,8 @@ await step('Firestore usage: a measured day of background jobs stays well inside
   assert(cloud.usage.reads === before, 'the every-minute schedule does nothing between 5-minute marks');
   cloud.resetUsage();
   // Fresh caches every run, as if each run were a new worker; then scale to a day.
-  await hourOfRuns(hour + 3600_000);
+  await hourOfRuns(hour + 3600_000, true);
+  console.log('    per run (one hour):', perRun.join(', '));
   const perDay = { reads: cloud.usage.reads * 24, writes: cloud.usage.writes * 24, deletes: cloud.usage.deletes * 24 };
   const byCol = [...cloud.usage.byCollection.entries()].sort((a, b) => b[1].reads + b[1].writes - a[1].reads - a[1].writes).slice(0, 10);
   console.log(`    background jobs per day: ${perDay.reads} reads, ${perDay.writes} writes, ${perDay.deletes} deletes`);

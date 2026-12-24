@@ -1421,7 +1421,9 @@ export async function markDataOrderDelivered(env: Env, orderId: string, note = '
   }
   if (order.orderStatus === 'delivered') return order;
   if (order.orderStatus !== 'processing') throw new DomainError(`Only orders still processing can be marked delivered (this one is ${order.orderStatus.replace('_', ' ')}).`, 409);
-  return finishDelivered(env, orderId, { note: note.trim(), actor });
+  const done = await finishDelivered(env, orderId, { note: note.trim(), actor });
+  await invalidateReportMonth(env, order.createdAt);
+  return done;
 }
 
 /**
@@ -1557,6 +1559,7 @@ export async function markDataOrderRefundedManually(env: Env, orderId: string, n
     refundedBy: actor,
   });
   await logOrderEvent(env, orderId, 'refunded_manually', clean.slice(0, 300), actor);
+  await invalidateReportMonth(env, order.createdAt);
   resetAlertsCache();
   count({ data_refunded: 1 });
   await tellBuyer(env, order, {

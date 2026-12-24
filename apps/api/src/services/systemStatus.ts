@@ -28,7 +28,30 @@ export interface JobRun {
   durationMs: number;
 }
 
+/**
+ * A scheduled run collects its jobs' heartbeats and saves them in one write
+ * at the end (was one write per job: ~1,000 writes a day).
+ */
+let batch: Partial<Record<JobName, JobRun>> | null = null;
+export function startJobBatch(): void {
+  batch = {};
+}
+export async function flushJobBatch(env: Env): Promise<void> {
+  const b = batch;
+  batch = null;
+  if (!b || Object.keys(b).length === 0) return;
+  try {
+    await withReserve(() => firestoreUpdateDoc(env, 'systemStatus', 'cron', b));
+  } catch (err) {
+    console.error('[systemStatus] could not record job runs:', err);
+  }
+}
+
 export async function recordJobRun(env: Env, job: JobName, run: JobRun): Promise<void> {
+  if (batch) {
+    batch[job] = run;
+    return;
+  }
   try {
     // May use the request reserve: a job that stopped at the limit still records why.
     await withReserve(() => firestoreUpdateDoc(env, 'systemStatus', 'cron', { [job]: run }));

@@ -1,6 +1,6 @@
 import { emailSubrequestHits } from './subrequestAlerts';
 import { reconcileUnknownRecords } from './reconciliation';
-import { recordJobRun } from './systemStatus';
+import { flushJobBatch, recordJobRun, startJobBatch } from './systemStatus';
 import { refreshProviderBalances } from './providerBalance';
 import { resumeStalledBatches } from './sms';
 import { flushMetrics } from '../lib/monitor';
@@ -53,9 +53,16 @@ export async function handleScheduled(
   }
 
   if (cron === '*/15 * * * *') {
-    await runReconciliation(env);
-    await runDataOrderReconciliation(env);
-    await flushMetrics(env);
+    if (!(await runUsageCheck(env))) return;
+    startJobBatch();
+    try {
+      await runReconciliation(env);
+      // Paid orders with the provider: ask for their status (only orders still in progress).
+      await runDataOrderReconciliation(env);
+    } finally {
+      await flushJobBatch(env);
+      await flushMetrics(env);
+    }
     return;
   }
 
@@ -82,7 +89,7 @@ export async function handleScheduled(
  * can't use up another's 50 outside requests.
  */
 export async function runFiveMinuteJobs(env: Env, minute: number): Promise<void> {
-  const { checkUsage, lowUsageMode } = await import('./usageGuard');
+  const { lowUsageMode } = await import('./usageGuard');
   const usage = await import('../lib/usage');
   // Quota used up: nothing can be read or written until the reset, so don't try.
   await usage.getUsageMode(env).catch(() => null);
@@ -90,18 +97,34 @@ export async function runFiveMinuteJobs(env: Env, minute: number): Promise<void>
     console.log(`[cron] Firestore quota used up until ${usage.quotaResetAt()}: skipped this run`);
     return;
   }
-  // Firestore usage first: raises the 70 % alert and switches low-usage mode on or off.
+  const low = await lowUsageMode(env);
+  startJobBatch();
+  try {
+    await fiveMinuteWork(env, minute, low);
+  } finally {
+    await flushJobBatch(env);
+    await flushMetrics(env);
+  }
+}
+
+/** Firestore usage (one read): the 70 % alert, low-usage mode on or off. Every 15 minutes. */
+async function runUsageCheck(env: Env): Promise<boolean> {
+  const { checkUsage } = await import('./usageGuard');
+  const usage = await import('../lib/usage');
   try {
     await checkUsage(env);
   } catch (err) {
     if (usage.isQuotaExhausted(err)) {
       await usage.shareQuotaExhausted(env);
       console.error('[cron] Firestore quota used up: skipped this run');
-      return;
+      return false;
     }
     console.error('[cron] usage check failed:', jobErrorSummary(err));
   }
-  const low = await lowUsageMode(env);
+  return true;
+}
+
+async function fiveMinuteWork(env: Env, minute: number, low: boolean): Promise<void> {
   // Paid data orders first: they're waiting on a provider attempt.
   await runDataHandoffs(env);
   await runDispatcher(env);
@@ -119,7 +142,6 @@ export async function runFiveMinuteJobs(env: Env, minute: number): Promise<void>
   } catch (err) {
     console.error('[cron] stranded Paystack events failed:', jobErrorSummary(err));
   }
-  await flushMetrics(env);
 }
 
 /**
@@ -158,6 +180,14 @@ export async function runQuarterHourSlot(env: Env, slot: number, opts: { low?: b
     }
     // Provider statistics (smart routing) now run once a day at 04:00: they read every order of the last 30 days.
     case 11: {
+      // Held data orders, hourly: retry ones whose provider is back, refund ones past the hold window.
+      try {
+        const { processHeldOrders } = await import('./dataOrders');
+        const h = await processHeldOrders(env);
+        if (h.held || h.retried || h.refunded) console.log(`[cron] held orders: held=${h.held} retried=${h.retried} delivered=${h.delivered} refunded=${h.refunded}`);
+      } catch (err) {
+        console.error('[cron] held orders failed:', jobErrorSummary(err));
+      }
       await emailSubrequestHits(env).catch((err) => console.error('[cron] request-limit alert email failed:', jobErrorSummary(err), err));
       break;
     }
@@ -492,9 +522,8 @@ async function runDataOrderReconciliation(env: Env): Promise<void> {
   const started = Date.now();
   try {
     const { reconcileDataOrders } = await import('./dataOrders');
-    const { processHeldOrders } = await import('./dataOrders');
     const r = await reconcileDataOrders(env);
-    const h = await processHeldOrders(env);
+    const h = { held: 0, retried: 0, delivered: 0, refunded: 0 };
     await recordJobRun(env, 'dataOrders', {
       lastRunAt: new Date().toISOString(),
       ok: true,

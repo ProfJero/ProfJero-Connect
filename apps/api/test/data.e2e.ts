@@ -1538,4 +1538,56 @@ await step('a month with an order still pending is not stored (worked out again 
   assert.ok(Math.abs(sales - after.body.report.overall.revenueGhs) < 0.05, `${sales} vs ${after.body.report.overall.revenueGhs}`);
 });
 
+await step('this month: settled days come from a stored running total, only the last few days are read again', async () => {
+  const { resetProfitReportCache } = await import('../src/services/profitReport');
+  const now = new Date();
+  const y = now.getUTCFullYear(), m = now.getUTCMonth();
+  const monthFrom = Date.UTC(y, m, 1);
+  const settledDay = Date.UTC(y, m, now.getUTCDate()) - 4 * 86400_000;
+  if (settledDay < monthFrom + 86400_000) {
+    console.log('    (early in the month: no settled days yet, skipped)');
+    return;
+  }
+  const k = `${y}-${String(m + 1).padStart(2, '0')}`;
+  const base = cloud.get('dataOrders/pjd_0dd0000000000000000000a1')!;
+  const put = (id: string, at: number, extra: Record<string, unknown> = {}) => {
+    const iso = new Date(at).toISOString();
+    cloud.put(`dataOrders/${id}`, { ...base, createdAt: iso, completedAt: iso, updatedAt: iso, orderStatus: 'delivered', resolution: null, ...extra });
+  };
+  put('pjd_0ee0000000000000000000a1', monthFrom + 3600_000);
+  put('pjd_0ee0000000000000000000a2', settledDay - 3600_000);
+  put('pjd_0ee0000000000000000000a3', now.getTime() - 60_000); // today: always live
+  resetProfitReportCache();
+  // Recalculate (admins): this month's settled days are worked out from scratch and stored.
+  const first = await call('GET', `/admin/reports/annual?year=${y}&refresh=1`, { token: root });
+  assert.equal(first.status, 200);
+  const sofar = cloud.get(`reportMonths/${k}-sofar`);
+  assert.ok(sofar?.json, 'the settled days of this month are stored');
+  const delivered0 = first.body.report.data.delivered;
+
+  // A late document in the stored days is not reread (proves they come from the store)...
+  put('pjd_0ee0000000000000000000a4', monthFrom + 7200_000);
+  resetProfitReportCache();
+  const r0 = cloud.usage.reads;
+  const again = await call('GET', `/admin/reports/annual?year=${y}`, { token: root });
+  const readsAgain = cloud.usage.reads - r0;
+  assert.equal(again.body.report.data.delivered, delivered0, 'stored days are not reread');
+  // ...while a new order today shows at once.
+  put('pjd_0ee0000000000000000000a5', now.getTime() - 30_000);
+  resetProfitReportCache();
+  const live = await call('GET', `/admin/reports/annual?year=${y}`, { token: root });
+  assert.equal(live.body.report.data.delivered, delivered0 + 1, "today's order counts straight away");
+  console.log(`    second build read ${readsAgain} documents`);
+
+  // A correction to an order this month drops the stored days, so they are read again.
+  put('pjd_0ee0000000000000000000a6', monthFrom + 9000_000, { orderStatus: 'failed', completedAt: null, refundClaimedAt: new Date(monthFrom + 9600_000).toISOString(), refundError: 'Insufficient balance' });
+  const fix = await call('POST', '/admin/providers/data/orders/pjd_0ee0000000000000000000a6/mark-replaced', { token: root, body: { note: 'Sent from our own line' } });
+  assert.equal(fix.status, 200, JSON.stringify(fix.body));
+  assert.ok(!cloud.get(`reportMonths/${k}-sofar`)?.json, 'stored days dropped after the correction');
+  resetProfitReportCache();
+  const after = await call('GET', `/admin/reports/annual?year=${y}`, { token: root });
+  assert.equal(after.body.report.data.delivered, live.body.report.data.delivered + 2, 'the late order and the replaced one now count');
+  assert.ok(cloud.get(`reportMonths/${k}-sofar`)?.json, 'and stored again');
+});
+
 finish('Data bundles suite');
