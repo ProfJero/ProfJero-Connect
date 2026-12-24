@@ -47,7 +47,10 @@ export async function checkUsage(env: Env): Promise<UsageMode> {
       `ProfJero Connect has used ${pct(share)} of today's free Firestore quota. At 85% it switches to low-usage mode automatically.\n\n${line}`).catch((e) => console.error('[usage] alert failed:', e));
   }
   if (mode.low !== !!prev?.low && prev?.day === day) console.log(`[usage] low-usage mode ${mode.low ? 'ON' : 'off'} at ${pct(share)}`);
-  await setUsageMode(env, mode);
+  // KV's free plan allows 1,000 writes a day: save when something changed, otherwise every 30 minutes (≈ 50 a day).
+  const changed = !prev || prev.day !== day || prev.low !== mode.low || prev.exhaustedUntil !== mode.exhaustedUntil
+    || (prev as { alerted70?: boolean }).alerted70 !== mode.alerted70 || (prev as { alerted85?: boolean }).alerted85 !== mode.alerted85;
+  if (changed || Date.now() - Date.parse(prev.at) >= 30 * 60_000) await setUsageMode(env, mode);
   return mode;
 }
 

@@ -63,13 +63,13 @@ export async function computeAlerts(env: Env, seenAt: string | null, reads: Reco
 
 /**
  * Building the bell reads several whole collections (wallets, projects,
- * payments), so one copy is shared by every server through KV for 5 minutes
- * (15 in low-usage mode). Admin actions that clear an alert call
+ * payments), so one copy is shared by every server through KV for 10 minutes
+ * (15 in low-usage mode; at most ~150 KV writes a day). Admin actions that clear an alert call
  * resetAlertsCache, which also drops the shared copy.
  */
 const SHARED_KEY = 'alerts:v1';
 async function sharedAlerts(env: Env): Promise<{ at: number; alerts: Array<Omit<AdminAlert, 'unread'>> }> {
-  const maxAge = ((await lowUsageMode(env).catch(() => false)) ? 15 : 5) * 60_000;
+  const maxAge = ((await lowUsageMode(env).catch(() => false)) ? 15 : 10) * 60_000;
   try {
     const hit = env.CACHE ? ((await env.CACHE.get(SHARED_KEY, 'json')) as { at: number; alerts: Array<Omit<AdminAlert, 'unread'>> } | null) : null;
     if (hit && Date.now() - hit.at < maxAge && !(sharedDropped && hit.at <= sharedDropped)) return { at: Date.now(), alerts: hit.alerts };

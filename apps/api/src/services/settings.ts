@@ -19,7 +19,7 @@ import type { Env } from '../types/env';
  * the local cache immediately; other isolates pick up changes within TTL.
  */
 
-const CACHE_TTL_MS = 30_000;
+const CACHE_TTL_MS = 60_000;
 /** Shared copy of all settings (KV), replaced on every save; expires after 30 minutes as a safety net. */
 const SETTINGS_KV_KEY = 'settings:v1';
 const SETTINGS_KV_TTL_S = 1800;

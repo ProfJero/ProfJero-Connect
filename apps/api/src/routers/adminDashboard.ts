@@ -233,8 +233,8 @@ adminDashboardRouter.get('/overview', async (c) => {
   const range = (OVERVIEW_RANGES as string[]).includes(raw) ? (raw as OverviewRange) : '7';
   const role = c.get('admin').role;
   const profitVisible = ['super_admin', 'admin', 'finance'].includes(role);
-  // Built from many documents: shared by all admins and servers for 2 minutes (15 in low-usage mode).
-  const overview = await sharedMemo(c.env, `overview:${JSON.stringify(range)}:${profitVisible}`, 2 * 60_000, () => getBusinessOverview(c.env, range, { profitVisible }));
+  // Built from many documents: shared by all admins and servers for 5 minutes (15 in low-usage mode).
+  const overview = await sharedMemo(c.env, `overview:${JSON.stringify(range)}:${profitVisible}`, 5 * 60_000, () => getBusinessOverview(c.env, range, { profitVisible }));
   c.header('Cache-Control', 'private, no-store');
   return c.json(overview);
 });

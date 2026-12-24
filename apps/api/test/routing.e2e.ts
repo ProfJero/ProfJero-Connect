@@ -1081,4 +1081,30 @@ await step('Firestore usage: counter, 70 % alert, low-usage mode at 85 %, quota 
   usage.resetUsageState();
 });
 
+await step('KV cache failing or over its daily limit: everything still works from the database', async () => {
+  const { resetSettingsCache, getSettings } = await import('../src/services/settings');
+  const usage = await import('../src/lib/usage');
+  const fail = async () => { throw new Error('KV PUT failed: 429 Too Many Requests (daily limit)'); };
+  const env = { ...h.env, CACHE: { get: fail, put: fail, delete: fail } } as unknown as Env;
+  usage.resetUsageState();
+  resetSettingsCache();
+  const errs = console.error;
+  console.error = () => {};
+  try {
+    const st = await getSettings(env);
+    assert.ok(st.payments, 'settings load from Firestore');
+    assert.equal(await usage.lowUsageMode(env), false, 'usage mode unknown → normal');
+    const res = await worker.fetch(new Request('http://x/public/data/bundles'), env, { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext);
+    assert.equal(res.status, 200, 'public API answers without the cache');
+    const { computeAlerts, resetAlertsCache } = await import('../src/services/alerts');
+    resetAlertsCache();
+    assert.ok(Array.isArray(await computeAlerts(env, null)), 'the bell builds without the cache');
+    const { checkUsage } = await import('../src/services/usageGuard');
+    await checkUsage(env);
+  } finally {
+    console.error = errs;
+    usage.resetUsageState();
+  }
+});
+
 finish('Routing suite');

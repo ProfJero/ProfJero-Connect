@@ -74,11 +74,6 @@ export function markQuotaExhausted(now = new Date()): void {
 export function quotaExhaustedNow(now = Date.now()): boolean {
   return exhaustedUntil > now;
 }
-/** Tests only. */
-export function resetUsageState(): void {
-  exhaustedUntil = 0;
-  drainTally();
-}
 
 // ---------- Shared state in KV (one read per server per minute, no Firestore) ----------
 
@@ -129,4 +124,11 @@ export async function shareQuotaExhausted(env: Env): Promise<void> {
     reads: prev?.reads ?? 0, writes: prev?.writes ?? 0, deletes: prev?.deletes ?? 0,
     day: quotaDay(), at: new Date().toISOString(),
   });
+}
+
+/** Tests only. */
+export function resetUsageState(): void {
+  exhaustedUntil = 0;
+  modeCache = null;
+  drainTally();
 }
