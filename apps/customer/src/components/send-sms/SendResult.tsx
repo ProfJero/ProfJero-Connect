@@ -1,3 +1,4 @@
+import { isActive } from '../../lib/activity';
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, AlertTriangle, XCircle, Loader2, CalendarClock } from 'lucide-react';
@@ -24,7 +25,9 @@ export function SendResult({ batch: initial, onNew }: { batch: SmsBatch; onNew: 
       refreshAccount();
       return;
     }
-    const id = window.setInterval(reload, 2000);
+    const id = window.setInterval(() => {
+      if (isActive()) reload();
+    }, 2000);
     return () => window.clearInterval(id);
   }, [inProgress, reload, refreshAccount]);
 

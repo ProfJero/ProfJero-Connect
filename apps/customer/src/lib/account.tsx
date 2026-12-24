@@ -1,3 +1,4 @@
+import { isActive, onResume } from './activity';
 import type { ContentRule } from '@profjero/shared/content-rules';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useApi } from './useApi';
@@ -89,10 +90,15 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
+    // Only while someone is looking (tab visible, active in the last 10 minutes); once when they come back.
     const id = window.setInterval(() => {
-      if (document.visibilityState === 'visible') refreshNotifications();
+      if (isActive()) refreshNotifications();
     }, NOTIFICATION_POLL_MS);
-    return () => window.clearInterval(id);
+    const off = onResume(refreshNotifications);
+    return () => {
+      window.clearInterval(id);
+      off();
+    };
   }, [refreshNotifications]);
 
   const refreshWallet = wallet.refresh;

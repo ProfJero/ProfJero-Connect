@@ -1,3 +1,4 @@
+import { useResume } from '../../lib/activity';
 import { useMemo, useState } from 'react';
 import {
   Calendar,
@@ -342,6 +343,8 @@ function SmsActivityReport({ period }: { period: PeriodKey }) {
     providersApi.reload();
     providerRequestsApi.reload();
   };
+  // Back after being away (tab hidden or idle 10 minutes): refresh once.
+  useResume(reload);
 
   return (
     <div className="space-y-6">

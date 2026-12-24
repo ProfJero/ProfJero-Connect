@@ -1,3 +1,4 @@
+import { whenActive } from '../../lib/activity';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Check, CheckCircle2, CircleDashed, Clock, Copy, CreditCard, Hourglass, Loader2, RefreshCw, RotateCcw, Wifi, XCircle } from 'lucide-react';
@@ -70,7 +71,12 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
       } finally {
         if (!cancelled) setChecking(false);
       }
-      timer = window.setTimeout(tick, next);
+      // Nobody looking (tab hidden or idle 10 minutes): wait until they come back, then check once.
+      timer = window.setTimeout(() => {
+        void whenActive().then(() => {
+          if (!cancelled) void tick();
+        });
+      }, next);
     };
     void tick();
     return () => {

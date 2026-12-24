@@ -1052,6 +1052,25 @@ test.describe('customer app', () => {
     await page.locator('#message').fill('See our menu: bit.ly/menu');
     await expect(page.getByText('Check this message before sending:')).toBeVisible();
   });
+  test('the bell stops refreshing after 10 idle minutes and refreshes once on return', async ({ page }) => {
+    await page.clock.install();
+    await customerSignup(page, 'Idle Org');
+    await page.waitForLoadState('networkidle');
+    const hits: string[] = [];
+    page.on('request', (r) => { if (new URL(r.url()).pathname.endsWith('/customer/notifications')) hits.push(r.url()); });
+    await page.mouse.move(10, 10);
+    await page.clock.runFor(2 * 60_000 + 1000);
+    await expect.poll(() => hits.length).toBeGreaterThan(0);
+    await page.clock.runFor(10 * 60_000);
+    await page.waitForLoadState('networkidle');
+    hits.length = 0;
+    await page.clock.runFor(20 * 60_000);
+    await page.waitForLoadState('networkidle');
+    expect(hits, 'nothing refreshes while idle').toEqual([]);
+    await page.keyboard.press('Shift');
+    await expect.poll(() => hits.length).toBe(1);
+  });
+
   test('notifications: the bell panel marks one read / unread and all read; the count updates at once', async ({ page }) => {
     const email = await customerSignup(page, 'Bell Org');
     // Give the account a few notifications to work with.

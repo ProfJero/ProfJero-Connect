@@ -1,3 +1,4 @@
+import { whenActive } from '../../lib/activity';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { Check, CheckCircle2, Copy, ExternalLink, GraduationCap, Hourglass, Loader2, MessageSquare, RotateCcw, ShieldAlert, XCircle } from 'lucide-react';
@@ -95,7 +96,12 @@ export function CheckerOrderPage() {
         else setError(errorMessage(err));
         next = 30_000;
       }
-      timer = window.setTimeout(tick, next);
+      // Nobody looking (tab hidden or idle 10 minutes): wait until they come back, then check once.
+      timer = window.setTimeout(() => {
+        void whenActive().then(() => {
+          if (!cancelled) void tick();
+        });
+      }, next);
     };
     void tick();
     return () => { cancelled = true; window.clearTimeout(timer); };

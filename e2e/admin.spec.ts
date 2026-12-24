@@ -3,6 +3,34 @@ import { test, expect, adminLogin, adminApi, adminNavLink, customerSignup, API, 
 const NAV = ['Dashboard', 'Projects / Clients', 'Sender IDs', 'Pricing', 'SMS Logs', 'Wallets & Units', 'Payments', 'Providers', 'Data Bundles', 'Data Orders', 'Data Providers', 'Reports', 'Monitoring', 'Settings'];
 
 test.describe('admin dashboard', () => {
+  test('the bell and dashboard stop refreshing when idle 10 minutes or hidden, and refresh once on return', async ({ page }) => {
+    await page.clock.install();
+    await adminLogin(page);
+    await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    const hits: string[] = [];
+    page.on('request', (r) => {
+      const u = new URL(r.url());
+      if (u.pathname === '/admin/alerts' || u.pathname === '/admin/dashboard/overview') hits.push(u.pathname);
+    });
+    // Active: the bell refreshes every 2 minutes.
+    await page.mouse.move(10, 10);
+    await page.clock.runFor(2 * 60_000 + 1000);
+    await expect.poll(() => hits.filter((h) => h === '/admin/alerts').length).toBeGreaterThan(0);
+    // No input for 10 minutes: refreshes stop.
+    await page.clock.runFor(10 * 60_000);
+    await page.waitForLoadState('networkidle');
+    hits.length = 0;
+    await page.clock.runFor(20 * 60_000);
+    await page.waitForLoadState('networkidle');
+    expect(hits, 'nothing refreshes while idle').toEqual([]);
+    // Back: one refresh of the bell and the dashboard.
+    await page.mouse.move(200, 200);
+    await expect.poll(() => hits.includes('/admin/alerts') && hits.includes('/admin/dashboard/overview')).toBe(true);
+    await page.waitForLoadState('networkidle');
+    expect(hits.filter((h) => h === '/admin/alerts').length, 'once, not repeatedly').toBe(1);
+  });
+
   test('every nav page loads without errors', async ({ page }) => {
     await adminLogin(page);
     for (const label of NAV) {

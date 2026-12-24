@@ -1,3 +1,4 @@
+import { useResume } from '../../lib/activity';
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, Download, Info, Loader2, Printer, RefreshCw, Trophy } from 'lucide-react';
@@ -134,6 +135,8 @@ export function AnnualReportPage() {
   const canSee = ['super_admin', 'admin', 'finance'].includes(user?.role ?? '');
   const canRefresh = ['super_admin', 'admin'].includes(user?.role ?? '');
   const api = useApi<AnnualReport>(canSee ? `/admin/reports/annual?year=${year}${refreshKey ? `&refresh=1&k=${refreshKey}` : ''}` : null);
+  // Back after being away (tab hidden or idle 10 minutes): refresh once.
+  useResume(api.reload);
   const a = api.data;
   const r = a?.report;
 

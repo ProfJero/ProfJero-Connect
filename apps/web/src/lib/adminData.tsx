@@ -1,3 +1,4 @@
+import { isActive, onResume } from './activity';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { AdminAlert, Provider } from '@profjero/shared';
 import { apiFetch } from './api';
@@ -43,12 +44,19 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
   const { reload: reloadProviders } = providers;
 
   useEffect(() => {
-    const id = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
+    // Only while someone is looking (tab visible, active in the last 10 minutes); once when they come back.
+    const refresh = () => {
       reloadAlerts();
       reloadProviders();
+    };
+    const id = window.setInterval(() => {
+      if (isActive()) refresh();
     }, POLL_MS);
-    return () => window.clearInterval(id);
+    const off = onResume(refresh);
+    return () => {
+      window.clearInterval(id);
+      off();
+    };
   }, [reloadAlerts, reloadProviders]);
 
   const markAlertsSeen = useCallback(async () => {

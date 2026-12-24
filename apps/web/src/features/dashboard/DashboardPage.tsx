@@ -1,3 +1,4 @@
+import { useResume } from '../../lib/activity';
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { AlertCircle, BadgeCheck, ArrowRight } from 'lucide-react';
@@ -54,6 +55,8 @@ export function DashboardPage() {
     senderQueueApi.reload();
     overviewApi.reload();
   };
+  // Back after being away (tab hidden or idle 10 minutes): refresh once.
+  useResume(reload);
   const overview = overviewApi.data;
   const needsAction = needsActionGroups(alerts).reduce((n, g) => n + g.count, 0);
 
