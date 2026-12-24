@@ -60,7 +60,8 @@ export function AlertsBell() {
             ref={panelRef}
             role="dialog"
             aria-label="Alerts"
-            className="absolute right-0 top-full mt-2 w-[min(92vw,380px)] bg-white rounded-xl shadow-xl border border-slate-200 z-40 overflow-hidden"
+            // Phones: pinned to the screen edges below the top bar (the bell isn't at the far right, so a panel anchored to it ran off the left edge).
+            className="fixed sm:absolute inset-x-2 sm:inset-x-auto sm:right-0 top-[4.25rem] sm:top-full sm:mt-2 sm:w-[380px] max-h-[calc(100dvh-5rem)] flex flex-col bg-white rounded-xl shadow-xl border border-slate-200 z-40 overflow-hidden"
           >
             <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
               <div>

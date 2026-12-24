@@ -102,4 +102,40 @@ test.describe('layout fills the screen @layout', () => {
       }
     }
   });
+
+  test('bells and top-bar menus stay fully on screen, 320–1440px', async ({ page }) => {
+    const onScreen = async (label: string) => {
+      const boxes = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>('[role="dialog"], [role="menu"]')]
+          .filter((el) => el.offsetParent !== null || getComputedStyle(el).position === 'fixed')
+          .map((el) => { const r = el.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), w: Math.round(r.width), name: el.getAttribute('aria-label') ?? el.id }; })
+          .filter((b) => b.w > 0),
+      );
+      expect(boxes.length, `${label}: panel opened`).toBeGreaterThan(0);
+      const vw = page.viewportSize()!.width;
+      for (const b of boxes) {
+        expect(b.l, `${label}: "${b.name}" starts ${-b.l}px off the left edge`).toBeGreaterThanOrEqual(0);
+        expect(b.r, `${label}: "${b.name}" ends ${b.r - vw}px off the right edge`).toBeLessThanOrEqual(vw);
+        expect(b.t, `${label}: "${b.name}" starts above the screen`).toBeGreaterThanOrEqual(0);
+      }
+    };
+    await page.setViewportSize({ width: 1440, height: HEIGHT });
+    await customerSignup(page, 'Bell Org');
+    for (const w of WIDTHS) {
+      await page.setViewportSize({ width: w, height: HEIGHT });
+      await page.goto(`${CUSTOMER_URL}/dashboard`);
+      const bell = page.getByRole('button', { name: /^Notifications/ });
+      await bell.click();
+      await onScreen(`customer bell ${w}px`);
+      await page.keyboard.press('Escape');
+    }
+    await adminLogin(page);
+    for (const w of WIDTHS) {
+      await page.setViewportSize({ width: w, height: HEIGHT });
+      await page.goto(`${ADMIN_URL}/dashboard`);
+      await page.getByRole('button', { name: /^Alerts/ }).click();
+      await onScreen(`admin bell ${w}px`);
+      await page.keyboard.press('Escape');
+    }
+  });
 });
