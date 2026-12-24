@@ -125,6 +125,9 @@ export interface FakeCloud {
   firestoreDown: boolean;
   /** Count of Firestore HTTP calls (for load/efficiency checks). */
   firestoreCalls: number;
+  /** Billable Firestore reads / writes / deletes since the last reset. */
+  usage: { reads: number; writes: number; deletes: number; byCollection: Map<string, { reads: number; writes: number }> };
+  resetUsage(): void;
   fetch: typeof fetch;
   /** Decoded view of one document, for assertions. */
   get(path: string): Record<string, unknown> | null;
@@ -246,6 +249,17 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     webhookSecret: 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0a1b2',
   };
   const state = { firestoreDown: false, firestoreCalls: 0 };
+  // Billable Firestore operations, counted like Google does (a query reads each
+  // document returned, at least 1; a count reads 1 per 1000 matches).
+  const usage = { reads: 0, writes: 0, deletes: 0, byCollection: new Map<string, { reads: number; writes: number }>() };
+  const bill = (kind: 'reads' | 'writes' | 'deletes', path: string, n = 1) => {
+    usage[kind] += n;
+    if (kind === 'deletes') return;
+    const col = path.split('/')[0] || '?';
+    const c = usage.byCollection.get(col) ?? { reads: 0, writes: 0 };
+    c[kind] += n;
+    usage.byCollection.set(col, c);
+  };
   let clock = 0;
   let autoId = 0;
 
@@ -289,9 +303,15 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
       .map(([p, d]) => ({ path: p, id: p.split('/')[1], doc: d }));
 
   type FieldFilter = { field: { fieldPath: string }; op: string; value: FsValue };
+  type RawFilter = { fieldFilter?: FieldFilter; unaryFilter?: { op: string; field: { fieldPath: string } } };
+  const unwrap = (f: RawFilter): FieldFilter =>
+    f.unaryFilter ? { field: f.unaryFilter.field, op: f.unaryFilter.op, value: { nullValue: null } } : f.fieldFilter!;
+  const whereFilters = (w: (RawFilter & { compositeFilter?: { filters: RawFilter[] } }) | undefined): FieldFilter[] =>
+    !w ? [] : w.compositeFilter ? w.compositeFilter.filters.map(unwrap) : [unwrap(w)];
   const matches = (data: Record<string, unknown>, f: FieldFilter) => {
     const actual = data[f.field.fieldPath];
     const expected = decodeValue(f.value);
+    if (f.op === 'IS_NULL') return actual === null;
     // Like Firestore: range filters only match values of the same type (a null never matches a string range).
     if (f.op !== 'EQUAL' && (actual === null || typeof actual !== typeof expected)) return false;
     switch (f.op) {
@@ -321,21 +341,18 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
 
     if (url.pathname.endsWith(':runAggregationQuery')) {
       const q = body.structuredAggregationQuery.structuredQuery;
-      const filters: FieldFilter[] = q.where?.fieldFilter
-        ? [q.where.fieldFilter]
-        : (q.where?.compositeFilter?.filters ?? []).map((f: { fieldFilter: FieldFilter }) => f.fieldFilter);
+      const filters: FieldFilter[] = whereFilters(q.where);
       const n = collectionDocs(q.from[0].collectionId)
         .map((r) => decodeFields(r.doc.fields))
         .filter((d) => filters.every((f) => matches(d, f))).length;
+      bill('reads', q.from[0].collectionId, Math.max(1, Math.ceil(n / 1000)));
       return json([{ result: { aggregateFields: { n: { integerValue: String(n) } } }, readTime: now() }]);
     }
 
     if (url.pathname.endsWith(':runQuery')) {
       const q = body.structuredQuery;
       const collection = q.from[0].collectionId;
-      const filters: FieldFilter[] = q.where?.fieldFilter
-        ? [q.where.fieldFilter]
-        : (q.where?.compositeFilter?.filters ?? []).map((f: { fieldFilter: FieldFilter }) => f.fieldFilter);
+      const filters: FieldFilter[] = whereFilters(q.where);
       // Simulate an undeployed composite index for chosen collections.
       if (missingIndexes.has(collection) && (filters.length > 1 || (filters.length === 1 && q.orderBy?.length))) {
         return json({ error: { code: 400, message: `The query requires an index. You can create it here: https://console.firebase.google.com/v1/r/project/${opts.projectId}/firestore/indexes?create_composite=abc`, status: 'FAILED_PRECONDITION' } }, 400);
@@ -350,6 +367,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
           .sort((a, b) => compare(a.data[field.fieldPath], b.data[field.fieldPath]) * (direction === 'DESCENDING' ? -1 : 1));
       }
       if (q.limit) rows = rows.slice(0, q.limit);
+      bill('reads', collection, Math.max(1, rows.length));
       if (rows.length === 0) return json([{ readTime: now() }]);
       return json(rows.map((r) => ({ document: toFs(r.path, r.doc) })));
     }
@@ -368,6 +386,10 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
         if (cur?.updateTime && existing?.updateTime !== cur.updateTime) {
           return fsError(400, 'FAILED_PRECONDITION', `updateTime mismatch for ${path}`);
         }
+      }
+      for (const w of writes) {
+        if (w.delete) bill('deletes', String(w.delete).replace(`${root}/`, ''));
+        else bill('writes', String((w.update as { name: string }).name).replace(`${root}/`, ''));
       }
       for (const w of writes) {
         if (w.delete) {
@@ -397,6 +419,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
 
     if (url.pathname.endsWith(':batchGet')) {
       const names: string[] = body.documents ?? [];
+      for (const n of names) bill('reads', n.replace(`${root}/`, ''));
       return json(
         names.map((n) => {
           const path = n.replace(`${root}/`, '');
@@ -410,12 +433,14 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     if (parts.length === 1) {
       const collection = parts[0];
       if (method === 'GET') {
+        bill('reads', collection, Math.max(1, collectionDocs(collection).length));
         return json({ documents: collectionDocs(collection).map((r) => toFs(r.path, r.doc)) });
       }
       if (method === 'POST') {
         const id = url.searchParams.get('documentId') ?? `auto${String(++autoId).padStart(6, '0')}`;
         const path = `${collection}/${id}`;
         if (docs.has(path)) return fsError(409, 'ALREADY_EXISTS', `Document already exists: ${path}`);
+        bill('writes', path);
         write(path, body.fields ?? {});
         return json(toFs(path, docs.get(path)!));
       }
@@ -424,15 +449,18 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     if (parts.length === 2) {
       const path = rest;
       if (method === 'GET') {
+        bill('reads', path);
         const d = docs.get(path);
         return d ? json(toFs(path, d)) : fsError(404, 'NOT_FOUND', `not found: ${path}`);
       }
       if (method === 'PATCH') {
+        bill('writes', path);
         const mask = url.searchParams.getAll('updateMask.fieldPaths');
         write(path, body.fields ?? {}, mask.length ? mask : undefined);
         return json(toFs(path, docs.get(path)!));
       }
       if (method === 'DELETE') {
+        bill('deletes', path);
         docs.delete(path);
         return json({});
       }
@@ -810,6 +838,8 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     set firestoreDown(v: boolean) {
       state.firestoreDown = v;
     },
+    usage,
+    resetUsage() { usage.reads = 0; usage.writes = 0; usage.deletes = 0; usage.byCollection.clear(); },
     get firestoreCalls() {
       return state.firestoreCalls;
     },

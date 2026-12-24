@@ -117,6 +117,10 @@ async function request<T>(
 
   if (!res.ok) {
     const env = json as ApiErrorEnvelope | null;
+    if (env?.error?.code === 'temporarily_unavailable') {
+      // The service is paused until the database quota resets: one calm banner for the whole app.
+      window.dispatchEvent(new CustomEvent('pj:unavailable', { detail: { retryAt: (env.error as { retryAt?: string }).retryAt ?? null } }));
+    }
     if (env?.error?.code) {
       throw new ApiError(
         res.status,

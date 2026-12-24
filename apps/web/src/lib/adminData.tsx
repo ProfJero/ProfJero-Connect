@@ -31,7 +31,8 @@ interface AdminDataValue {
 }
 
 const AdminDataContext = createContext<AdminDataValue | null>(null);
-const POLL_MS = 60_000;
+// Every 2 minutes while visible: the bell is shared across servers for 5 minutes anyway.
+const POLL_MS = 120_000;
 
 export function AdminDataProvider({ children }: { children: ReactNode }) {
   const alerts = useApi<AlertsResponse>('/admin/alerts');

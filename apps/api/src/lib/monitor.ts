@@ -1,3 +1,4 @@
+import { drainTally, quotaDay, restoreTally } from './usage';
 import type { Context } from 'hono';
 import { firestoreCreateDoc, firestoreIncrement } from './firestore';
 import type { Env } from '../types/env';
@@ -20,8 +21,10 @@ import type { Env } from '../types/env';
  * and monitorEvents to have old data deleted automatically.
  */
 
-const FLUSH_MS = 10_000;
-const FLUSH_COUNT = 300;
+// Saving counters costs Firestore writes (one per minute touched plus the hour
+// and the usage day), so a worker saves at most every 2 minutes.
+const FLUSH_MS = 120_000;
+const FLUSH_COUNT = 1000;
 const MAX_IPS = 40;
 const EVENTS_PER_TYPE_PER_MIN = 20;
 
@@ -183,13 +186,15 @@ function background(c: Context | null, work: Promise<unknown>) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function maybeFlush(c: Context<any>) {
   if (buffer.pending >= FLUSH_COUNT || Date.now() - buffer.lastFlush >= FLUSH_MS) {
+    buffer.lastFlush = Date.now();
     background(c, flushMetrics(c.env));
   }
 }
 
 /** Write buffered counters. Safe to call any time (no-op when empty). */
 export async function flushMetrics(env: Env): Promise<void> {
-  if (buffer.minute.size === 0) return;
+  const tally = drainTally();
+  if (buffer.minute.size === 0 && tally.r + tally.w + tally.d === 0) return;
   const minutes = buffer.minute;
   buffer.minute = new Map();
   buffer.pending = 0;
@@ -217,10 +222,19 @@ export async function flushMetrics(env: Env): Promise<void> {
       set: { t: t.toISOString(), expiresAt: new Date(t.getTime() + 90 * 86_400_000).toISOString() },
     });
   }
+  // Firestore usage for the quota day (see lib/usage.ts): rides along in the same commit.
+  if (tally.r + tally.w + tally.d > 0) {
+    docs.push({
+      path: `usageDay/${quotaDay()}`,
+      increments: Object.fromEntries(Object.entries({ reads: tally.r, writes: tally.w, deletes: tally.d }).filter(([, v]) => v > 0)),
+      set: { day: quotaDay(), updatedAt: new Date().toISOString() },
+    });
+  }
   try {
     await firestoreIncrement(env, docs);
   } catch (err) {
     // Monitoring must never break the API. Put the counts back for the next flush.
+    restoreTally(tally);
     console.error('[monitor] flush failed:', err);
     for (const [mk, counters] of minutes) {
       const cur = buffer.minute.get(mk) ?? new Map();

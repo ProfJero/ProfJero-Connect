@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { firestoreBatchWrite, firestoreGetDoc } from '../../lib/firestore';
+import { firestoreBatchWrite, firestoreCount, firestoreGetDoc } from '../../lib/firestore';
 import {
   listNotificationsForProject,
   markNotificationRead,
@@ -19,6 +19,15 @@ const router = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
  */
 router.get('/notifications', async (c) => {
   const projectId = c.get('projectId')!;
+  // The bell (polled by every open tab) only needs the unread count: a server-side
+  // count costs one read per 1,000 notifications instead of reading them all.
+  if (c.req.query('summary') === '1') {
+    const unreadCount = await firestoreCount(c.env, 'notifications', [
+      { field: 'projectId', op: 'EQUAL', value: projectId },
+      { field: 'readAt', op: 'IS_NULL', value: null },
+    ]);
+    return c.json({ notifications: [], count: 0, nextCursor: null, total: null, unreadCount, counts: {} });
+  }
   const limit = parseLimit(c.req.query('limit'), 20, 100);
   const type = c.req.query('type');
   const unreadOnly = c.req.query('unread') === 'true';

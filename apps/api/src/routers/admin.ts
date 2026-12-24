@@ -1,3 +1,4 @@
+import { sharedMemo } from '../lib/sharedCache';
 import { Hono } from 'hono';
 import { getProfitReport } from '../services/profitReport';
 import { requireRole } from '../middleware/roles';
@@ -55,7 +56,8 @@ adminRouter.route('/checkers', adminCheckersRouter);
 adminRouter.get('/reports/profit', requireRole('super_admin', 'admin', 'finance'), async (c) => {
   const raw = Number(c.req.query('days') ?? 30);
   const days = [1, 7, 30, 90, 180, 365].includes(raw) ? raw : 30;
-  return c.json(await getProfitReport(c.env, days));
+  // Reads every order in the period: shared by all admins and servers for 5 minutes (15 in low-usage mode).
+  return c.json(await sharedMemo(c.env, `profit:${days}`, 5 * 60_000, () => getProfitReport(c.env, days)));
 });
 
 adminRouter.route('/', adminPlatformRouter);

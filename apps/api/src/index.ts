@@ -17,6 +17,8 @@ import { monitorPublicRouter } from './routers/monitorPublic';
 import { publicDataRouter } from './routers/publicData';
 import { publicCheckersRouter } from './routers/publicCheckers';
 
+import { getUsageMode, quotaExhaustedNow } from './lib/usage';
+import { temporarilyUnavailable } from './middleware/errors';
 const app = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 // ---- CORS ----
@@ -55,6 +57,14 @@ app.use('*', async (c, next) => {
   const started = Date.now();
   await next();
   recordRequest(c, Date.now() - started);
+});
+
+// ---- Free database quota used up: answer at once, without touching Firestore ----
+app.use('*', async (c, next) => {
+  if (c.req.method === 'OPTIONS' || c.req.path === '/health') return next();
+  await getUsageMode(c.env).catch(() => null);
+  if (quotaExhaustedNow()) return temporarilyUnavailable(c);
+  return next();
 });
 
 app.onError(errorHandler);

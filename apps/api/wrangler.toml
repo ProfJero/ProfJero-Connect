@@ -32,9 +32,15 @@ ADMIN_APP_URL = "https://manage-profjeroconnect.pages.dev"
 enabled = true
 head_sampling_rate = 1
 
+# Shared cache: settings, low-usage mode and the "quota used up" flag, so
+# servers don't each re-read Firestore (free plan: 50K reads a day).
+[[env.production.kv_namespaces]]
+binding = "CACHE"
+id = "39ae0fc8849e4b8a8f19a96e61074180"
+
 [env.production.triggers]
 crons = [
-  "* * * * *",
+  "*/5 * * * *",
   "*/15 * * * *",
   "0 4 * * *",
   "0 */6 * * *",

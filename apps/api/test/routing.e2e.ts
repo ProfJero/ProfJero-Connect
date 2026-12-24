@@ -92,7 +92,7 @@ async function drainHandoffs(): Promise<number> {
   const scheduled = worker.scheduled as (c: unknown, e: Env, x: unknown) => Promise<void>;
   let n = 0;
   while (cloud.list('dataOrders').some((d) => d.data.continueAt) && n < 5) {
-    await scheduled({ cron: '* * * * *', scheduledTime: Date.UTC(2026, 0, 1, 10, 1), noRetry() {} }, h.env, { waitUntil() {}, passThroughOnException() {} });
+    await scheduled({ cron: '*/5 * * * *', scheduledTime: Date.UTC(2026, 0, 1, 10, 5), noRetry() {} }, h.env, { waitUntil() {}, passThroughOnException() {} });
     n++;
   }
   return n;
@@ -980,10 +980,10 @@ await step('the every-minute job stays well under 50 outside requests in every m
   const counts: Record<number, number> = {};
   const synced: string[] = [];
   try {
-    for (let minute = 0; minute < 15; minute++) {
+    for (let minute = 0; minute < 60; minute += 5) {
       clearRoutingMemo();
       const from = subrequestTrace.runs.length;
-      await scheduled({ cron: '* * * * *', scheduledTime: Date.UTC(2026, 0, 1, 10, 30 + minute), noRetry() {} }, h.env, { waitUntil() {}, passThroughOnException() {} });
+      await scheduled({ cron: '*/5 * * * *', scheduledTime: Date.UTC(2026, 0, 1, 10, minute), noRetry() {} }, h.env, { waitUntil() {}, passThroughOnException() {} });
       const runs = subrequestTrace.runs.slice(from).filter((b) => b.label.startsWith('cron'));
       counts[minute] = Math.max(0, ...runs.map((b) => b.count));
       assert.ok(runs.every((b) => !b.hitLimit), `minute ${minute} hit the request limit`);
@@ -996,8 +996,89 @@ await step('the every-minute job stays well under 50 outside requests in every m
   }
   console.log('    requests per minute slot:', JSON.stringify(counts));
   for (const [m, n] of Object.entries(counts)) assert.ok(n <= 35, `minute ${m} used ${n} outside requests`);
-  // Every provider still gets its price sync within the quarter hour, one per run.
+  // Every provider still gets its price sync within the hour, one per run.
   assert.deepEqual([...synced].sort(), ['dataplug', 'elitedata', 'ordermart']);
+});
+
+await step('Firestore usage: a measured day of background jobs stays well inside the free quota', async () => {
+  const { resetSettingsCache } = await import('../src/services/settings');
+  const usage = await import('../src/lib/usage');
+  const scheduled = worker.scheduled as (c: unknown, e: Env, x: unknown) => Promise<void>;
+  const run = async (cron: string, at: number) => {
+    clearRoutingMemo();
+    resetSettingsCache();
+    await scheduled({ cron, scheduledTime: at, noRetry() {} }, h.env, { waitUntil() {}, passThroughOnException() {} });
+  };
+  const hourOfRuns = async (hour: number) => {
+    for (let m = 0; m < 60; m += 5) {
+      for (const cron of ['*/5 * * * *', ...(m % 15 === 0 ? ['*/15 * * * *'] : [])]) await run(cron, hour + m * 60_000);
+    }
+  };
+  const hour = Date.UTC(2026, 0, 2, 10, 0);
+  await hourOfRuns(hour); // warm up (first syncs)
+  // The old every-minute schedule still works (only on 5-minute marks).
+  const before = cloud.usage.reads;
+  await run('* * * * *', hour + 61 * 60_000);
+  assert(cloud.usage.reads === before, 'the every-minute schedule does nothing between 5-minute marks');
+  cloud.resetUsage();
+  // Fresh caches every run, as if each run were a new worker; then scale to a day.
+  await hourOfRuns(hour + 3600_000);
+  const perDay = { reads: cloud.usage.reads * 24, writes: cloud.usage.writes * 24, deletes: cloud.usage.deletes * 24 };
+  const byCol = [...cloud.usage.byCollection.entries()].sort((a, b) => b[1].reads + b[1].writes - a[1].reads - a[1].writes).slice(0, 10);
+  console.log(`    background jobs per day: ${perDay.reads} reads, ${perDay.writes} writes, ${perDay.deletes} deletes`);
+  console.log('    top collections per day:', byCol.map(([c, v]) => `${c} r${v.reads * 24}/w${v.writes * 24}`).join(', '));
+  // Target: all normal use under 50 % of the free quota; background jobs get at most a quarter.
+  assert(perDay.reads <= 0.25 * usage.FREE_QUOTA.reads, `background reads ${perDay.reads}/day exceed 25% of the free quota`);
+  assert(perDay.writes <= 0.25 * usage.FREE_QUOTA.writes, `background writes ${perDay.writes}/day exceed 25% of the free quota`);
+});
+
+await step('Firestore usage: counter, 70 % alert, low-usage mode at 85 %, quota used up', async () => {
+  const usage = await import('../src/lib/usage');
+  const guard = await import('../src/services/usageGuard');
+  const kv = new Map<string, string>();
+  const env = { ...h.env, CACHE: { get: async (k: string, t?: string) => { const v = kv.get(k); return v === undefined ? null : t === 'json' ? JSON.parse(v) : v; }, put: async (k: string, v: string) => { kv.set(k, v); }, delete: async (k: string) => { kv.delete(k); } } } as unknown as Env;
+  usage.resetUsageState();
+  const day = usage.quotaDay();
+  // The counter rides along with the metrics flush.
+  usage.countReads(7); usage.countWrites(3);
+  await (await import('../src/lib/monitor')).flushMetrics(env);
+  const counted = await guard.readUsageDay(env, day);
+  assert(counted.reads >= 7 && counted.writes >= 3, `usage counted (${JSON.stringify(counted)})`);
+  // 72 % → alert, mode stays normal.
+  cloud.put(`usageDay/${day}`, { day, reads: 36_000, writes: 1000, deletes: 0 });
+  let m = await guard.checkUsage(env);
+  assert(!m.low && (m as { alerted70?: boolean }).alerted70 === true, '70 % alert raised, low-usage mode still off');
+  assert(!(await usage.lowUsageMode(env)), 'not low at 72 %');
+  // 86 % → low-usage mode on; non-essential jobs are skipped.
+  cloud.put(`usageDay/${day}`, { day, reads: 43_000, writes: 1000, deletes: 0 });
+  m = await guard.checkUsage(env);
+  assert(m.low, 'low-usage mode on at 86 %');
+  // Fresh server: reads the mode from the shared cache.
+  usage.resetUsageState();
+  assert(await usage.lowUsageMode(env), 'low-usage mode shared through KV');
+  const logs: string[] = [];
+  const orig = console.log;
+  console.log = (...a: unknown[]) => { logs.push(a.join(' ')); };
+  try {
+    const cronMod = await import('../src/services/cron');
+    await cronMod.runQuarterHourSlot(env, 0, { low: true });
+  } finally {
+    console.log = orig;
+  }
+  assert(logs.some((l) => /low-usage mode: skipped provider price sync/.test(l)), 'price sync skipped in low-usage mode');
+  // Quota used up: the API answers 503 "Temporarily unavailable, back shortly" without touching Firestore.
+  await usage.shareQuotaExhausted(env);
+  const r0 = cloud.usage.reads;
+  const res = await worker.fetch(new Request('http://x/public/data/bundles'), env, { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext);
+  assert(res.status === 503, `503 while the quota is used up (got ${res.status})`);
+  const body = (await res.json()) as { error: { code: string; message: string } };
+  assert(body.error.code === 'temporarily_unavailable' && body.error.message === 'Temporarily unavailable, back shortly.', 'calm message');
+  assert(cloud.usage.reads === r0, 'no database reads while the quota is used up');
+  const health = await worker.fetch(new Request('http://x/health'), env, { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext);
+  assert(health.status !== 503, '/health still answers');
+  assert(usage.isQuotaExhausted(new Error('Firestore query failed (429): {"error":{"code":429,"message":"Quota exceeded.","status":"RESOURCE_EXHAUSTED"}}')), 'recognises the quota error');
+  assert(!usage.isQuotaExhausted(new Error('Firestore query failed (429): RESOURCE_EXHAUSTED too much contention')), 'other 429s are not the quota');
+  usage.resetUsageState();
 });
 
 finish('Routing suite');

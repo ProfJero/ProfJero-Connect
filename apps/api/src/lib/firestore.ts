@@ -1,3 +1,4 @@
+import { countDeletes, countReads, countWrites } from './usage';
 import { importPKCS8, SignJWT } from 'jose';
 import type { Env } from '../types/env';
 import { DomainError } from './domainError';
@@ -202,6 +203,7 @@ export async function firestoreGetDoc(
     env,
     baseUrl(env, `${collection}/${encodeURIComponent(docId)}`),
   );
+  countReads(1);
   if (res.status === 404) return null;
   if (!res.ok) {
     const body = await res.text();
@@ -229,6 +231,7 @@ export async function firestoreListDocs(
     documents?: FsDocument[];
     nextPageToken?: string;
   };
+  countReads(data.documents?.length ?? 0);
   return {
     docs: (data.documents ?? []).map(docFromFs),
     nextPageToken: data.nextPageToken ?? null,
@@ -256,6 +259,7 @@ export async function firestoreCreateDoc(
     const body = await res.text();
     throw new Error(`Firestore createDoc failed (${res.status}): ${body}`);
   }
+  countWrites(1);
   const doc = (await res.json()) as FsDocument;
   return docFromFs(doc);
 }
@@ -283,6 +287,7 @@ export async function firestoreUpdateDoc(
     const body = await res.text();
     throw new Error(`Firestore updateDoc failed (${res.status}): ${body}`);
   }
+  countWrites(1);
   const doc = (await res.json()) as FsDocument;
   return docFromFs(doc);
 }
@@ -298,6 +303,7 @@ export async function firestoreDeleteDoc(
     baseUrl(env, `${collection}/${encodeURIComponent(docId)}`),
     { method: 'DELETE' },
   );
+  countDeletes(1);
   if (!res.ok && res.status !== 404) {
     const body = await res.text();
     throw new Error(`Firestore deleteDoc failed (${res.status}): ${body}`);
@@ -306,7 +312,13 @@ export async function firestoreDeleteDoc(
 
 // ---------- Structured queries ----------
 
-export type QueryOp = 'EQUAL' | 'LESS_THAN' | 'LESS_THAN_OR_EQUAL' | 'GREATER_THAN' | 'GREATER_THAN_OR_EQUAL';
+export type QueryOp = 'EQUAL' | 'LESS_THAN' | 'LESS_THAN_OR_EQUAL' | 'GREATER_THAN' | 'GREATER_THAN_OR_EQUAL' | 'IS_NULL';
+
+/** One filter in Firestore's REST shape (IS_NULL is a unary filter; its value is ignored). */
+function encodeFilter(f: QueryFilter): Record<string, unknown> {
+  if (f.op === 'IS_NULL') return { unaryFilter: { op: 'IS_NULL', field: { fieldPath: f.field } } };
+  return { fieldFilter: { field: { fieldPath: f.field }, op: f.op, value: encodeValue(f.value) } };
+}
 
 /**
  * A query needs a composite index that isn't deployed. Deploy them with
@@ -339,8 +351,8 @@ export async function firestoreCount(env: Env, collection: string, filters: Quer
     filters.length === 0
       ? undefined
       : filters.length === 1
-        ? { fieldFilter: { field: { fieldPath: filters[0].field }, op: filters[0].op, value: encodeValue(filters[0].value) } }
-        : { compositeFilter: { op: 'AND', filters: filters.map((f) => ({ fieldFilter: { field: { fieldPath: f.field }, op: f.op, value: encodeValue(f.value) } })) } };
+        ? encodeFilter(filters[0])
+        : { compositeFilter: { op: 'AND', filters: filters.map(encodeFilter) } };
   const res = await fetch(url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -350,7 +362,9 @@ export async function firestoreCount(env: Env, collection: string, filters: Quer
   });
   if (!res.ok) throw new Error(`Firestore count failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
   const rows = (await res.json()) as Array<{ result?: { aggregateFields?: { n?: { integerValue?: string } } } }>;
-  return Number(rows[0]?.result?.aggregateFields?.n?.integerValue ?? 0);
+  const n = Number(rows[0]?.result?.aggregateFields?.n?.integerValue ?? 0);
+  countReads(Math.ceil(n / 1000));
+  return n;
 }
 
 export async function firestoreQuery(
@@ -367,26 +381,9 @@ export async function firestoreQuery(
   };
 
   if (filters.length === 1) {
-    query.where = {
-      fieldFilter: {
-        field: { fieldPath: filters[0].field },
-        op: filters[0].op,
-        value: encodeValue(filters[0].value),
-      },
-    };
+    query.where = encodeFilter(filters[0]);
   } else if (filters.length > 1) {
-    query.where = {
-      compositeFilter: {
-        op: 'AND',
-        filters: filters.map((f) => ({
-          fieldFilter: {
-            field: { fieldPath: f.field },
-            op: f.op,
-            value: encodeValue(f.value),
-          },
-        })),
-      },
-    };
+    query.where = { compositeFilter: { op: 'AND', filters: filters.map(encodeFilter) } };
   }
 
   if (opts.orderBy) {
@@ -419,6 +416,7 @@ export async function firestoreQuery(
 
   // runQuery returns an array of { document } or { readTime } for empty rows.
   const results = (await res.json()) as Array<{ document?: FsDocument }>;
+  countReads(results.filter((r) => r.document).length);
   return results
     .filter((r): r is { document: FsDocument } => !!r.document)
     .map((r) => docFromFs(r.document));
@@ -484,6 +482,7 @@ async function getDocInTransaction(
   const res = await fetch(url.toString(), {
     headers: { Authorization: `Bearer ${token}` },
   });
+  countReads(1);
   if (res.status === 404) return null;
   if (!res.ok) {
     const body = await res.text();
@@ -534,6 +533,7 @@ async function commitTransaction(
     const body = await res.text();
     throw new Error(`commitTransaction failed (${res.status}): ${body}`);
   }
+  countWrites(writes.length);
 }
 
 /**
@@ -635,6 +635,8 @@ export async function firestoreBatchWrite(
       const body = await res.text();
       throw new Error(`firestoreBatchWrite failed (${res.status}): ${body}`);
     }
+    countWrites(chunk.filter((w) => !('delete' in w)).length);
+    countDeletes(chunk.filter((w) => 'delete' in w).length);
   }
 }
 
@@ -672,6 +674,7 @@ export async function firestoreIncrement(
       body: JSON.stringify({ writes: writes.slice(i, i + 500) }),
     });
     if (!res.ok) throw new Error(`firestoreIncrement failed (${res.status}): ${await res.text()}`);
+    countWrites(Math.min(500, writes.length - i));
   }
 }
 
@@ -692,6 +695,7 @@ export async function firestoreBatchGet(env: Env, collection: string, ids: strin
     );
     if (!res.ok) throw new Error(`firestoreBatchGet failed (${res.status}): ${await res.text()}`);
     const rows = (await res.json()) as Array<{ found?: FsDocument }>;
+    countReads(rows.length);
     for (const r of rows) if (r.found) out.push(docFromFs(r.found));
   }
   return out;

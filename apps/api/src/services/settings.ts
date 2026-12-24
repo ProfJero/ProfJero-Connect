@@ -20,6 +20,9 @@ import type { Env } from '../types/env';
  */
 
 const CACHE_TTL_MS = 30_000;
+/** Shared copy of all settings (KV), replaced on every save; expires after 30 minutes as a safety net. */
+const SETTINGS_KV_KEY = 'settings:v1';
+const SETTINGS_KV_TTL_S = 1800;
 let cache: { value: PlatformSettings; expiresAt: number; meta: SettingsMeta } | null = null;
 
 export type SettingsMeta = Record<SettingsSection, { updatedAt: string | null; updatedBy: string | null }>;
@@ -30,6 +33,19 @@ export async function getSettingsWithMeta(
 ): Promise<{ settings: PlatformSettings; meta: SettingsMeta }> {
   if (!opts.fresh && cache && cache.expiresAt > Date.now()) {
     return { settings: cache.value, meta: cache.meta };
+  }
+
+  // Shared copy in KV first: every server reading every section costs ~1 Firestore read per section.
+  if (!opts.fresh && env.CACHE) {
+    try {
+      const shared = (await env.CACHE.get(SETTINGS_KV_KEY, 'json')) as { settings: PlatformSettings; meta: SettingsMeta } | null;
+      if (shared?.settings && shared.meta) {
+        cache = { value: shared.settings, meta: shared.meta, expiresAt: Date.now() + CACHE_TTL_MS };
+        return shared;
+      }
+    } catch (err) {
+      console.error('[settings] shared cache read failed:', err);
+    }
   }
 
   // One request for every section (each separate read counts against the per-run request limit).
@@ -56,6 +72,11 @@ export async function getSettingsWithMeta(
   });
 
   cache = { value: settings, meta, expiresAt: Date.now() + CACHE_TTL_MS };
+  try {
+    await env.CACHE?.put(SETTINGS_KV_KEY, JSON.stringify({ settings, meta }), { expirationTtl: SETTINGS_KV_TTL_S });
+  } catch (err) {
+    console.error('[settings] shared cache write failed:', err);
+  }
   return { settings, meta };
 }
 
@@ -76,6 +97,8 @@ export async function writeSettingsSection<S extends SettingsSection>(
     updatedBy: actor,
   });
   cache = null;
+  // Replace the shared copy straight away, so other servers see the change within about a minute.
+  await getSettingsWithMeta(env, { fresh: true }).catch((err) => console.error('[settings] refresh after save failed:', err));
   // Public answers built from settings (business details, catalogues) show the change at once in this isolate.
   clearPublicMemo();
 }

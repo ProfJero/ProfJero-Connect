@@ -34,27 +34,22 @@ export async function handleScheduled(
 
   console.log(`[cron] trigger fired: ${cron} at ${new Date().toISOString()}`);
 
-  if (cron === '* * * * *') {
-    // Paid data orders first: they're waiting on a provider attempt.
-    await runDataHandoffs(env);
-    await runDispatcher(env);
-    await runQuarterHourSlot(env, new Date(controller.scheduledTime || Date.now()).getUTCMinutes());
-    // Admin alerts queued by payment webhooks (kept out of those runs to save requests).
-    try {
-      const { flushAdminOutbox } = await import('./adminNotify');
-      await flushAdminOutbox(env);
-    } catch (err) {
-      console.error('[cron] admin alert queue failed:', jobErrorSummary(err));
-    }
-    // Paystack events whose after-the-reply work didn't finish (rare): one per run, if it fits.
-    try {
-      const { processStrandedPaystackEvents } = await import('./paystackEvents');
-      await processStrandedPaystackEvents(env);
-    } catch (err) {
-      console.error('[cron] stranded Paystack events failed:', jobErrorSummary(err));
-    }
-    await flushMetrics(env);
+  // Every 5 minutes (was every minute; the free Firestore quota is 50K reads a day).
+  // '* * * * *' is still accepted so an older schedule keeps working during a deploy.
+  if (cron === '*/5 * * * *' || cron === '* * * * *') {
+    const minute = new Date(controller.scheduledTime || Date.now()).getUTCMinutes();
+    if (cron === '* * * * *' && minute % 5 !== 0) return;
+    await runFiveMinuteJobs(env, minute);
     return;
+  }
+
+  if (cron !== '*/5 * * * *' && cron !== '* * * * *') {
+    const usage = await import('../lib/usage');
+    await usage.getUsageMode(env).catch(() => null);
+    if (usage.quotaExhaustedNow()) {
+      console.log(`[cron] Firestore quota used up: skipped ${cron}`);
+      return;
+    }
   }
 
   if (cron === '*/15 * * * *') {
@@ -67,6 +62,8 @@ export async function handleScheduled(
   if (cron === '0 4 * * *') {
     await runProviderRequestCleanup(env);
     await runMonitorEventCleanup(env);
+    // Once a day: these read every data order and attempt of the last 30 days.
+    await runProviderPerformance(env);
     return;
   }
 
@@ -80,31 +77,75 @@ export async function handleScheduled(
 }
 
 /**
+ * Every 5 minutes: the work that keeps payments and deliveries moving, then
+ * one rotating job (12 slots an hour), each in its own run so one busy job
+ * can't use up another's 50 outside requests.
+ */
+export async function runFiveMinuteJobs(env: Env, minute: number): Promise<void> {
+  const { checkUsage, lowUsageMode } = await import('./usageGuard');
+  const usage = await import('../lib/usage');
+  // Quota used up: nothing can be read or written until the reset, so don't try.
+  await usage.getUsageMode(env).catch(() => null);
+  if (usage.quotaExhaustedNow()) {
+    console.log(`[cron] Firestore quota used up until ${usage.quotaResetAt()}: skipped this run`);
+    return;
+  }
+  // Firestore usage first: raises the 70 % alert and switches low-usage mode on or off.
+  try {
+    await checkUsage(env);
+  } catch (err) {
+    if (usage.isQuotaExhausted(err)) {
+      await usage.shareQuotaExhausted(env);
+      console.error('[cron] Firestore quota used up: skipped this run');
+      return;
+    }
+    console.error('[cron] usage check failed:', jobErrorSummary(err));
+  }
+  const low = await lowUsageMode(env);
+  // Paid data orders first: they're waiting on a provider attempt.
+  await runDataHandoffs(env);
+  await runDispatcher(env);
+  await runCheckerQueue(env);
+  await runQuarterHourSlot(env, Math.floor(minute / 5) % 12, { low });
+  try {
+    const { flushAdminOutbox } = await import('./adminNotify');
+    await flushAdminOutbox(env);
+  } catch (err) {
+    console.error('[cron] admin alert queue failed:', jobErrorSummary(err));
+  }
+  try {
+    const { processStrandedPaystackEvents } = await import('./paystackEvents');
+    await processStrandedPaystackEvents(env);
+  } catch (err) {
+    console.error('[cron] stranded Paystack events failed:', jobErrorSummary(err));
+  }
+  await flushMetrics(env);
+}
+
+/**
  * The rest of the quarter-hourly work, one job per minute after the
  * quarter hour. Each cron firing is its own invocation with its own
  * subrequest allowance, so one busy job can no longer use up the allowance
  * and make every job after it fail (as happened when they all ran in the
  * quarter-hour invocation: from the provider sync on, every database call failed).
  */
-export async function runQuarterHourSlot(env: Env, minute: number): Promise<void> {
-  switch (minute % 15) {
-    // Data providers: one price/balance sync per run (oldest first), so three
-    // providers never share one run's 50 outside requests.
-    case 2: case 7: case 14: await runDataProviderSync(env); break;
-    case 3: await runProviderRefundChecks(env); break;
-    case 4: await runSenderIdRegistrations(env); break;
-    case 6: await runDeliveryPoll(env); break;
-    case 8: await runBalanceRefresh(env); break;
-    case 10: await checkIncidents(env); break;
-    case 12: {
-      await emailSubrequestHits(env).catch((err) => console.error('[cron] request-limit alert email failed:', jobErrorSummary(err), err));
-      await runProviderPerformance(env);
+export async function runQuarterHourSlot(env: Env, slot: number, opts: { low?: boolean } = {}): Promise<void> {
+  // Low-usage mode (85 % of the free quota): skip the non-essential jobs.
+  const skip = (what: string) => console.log(`[cron] low-usage mode: skipped ${what}`);
+  switch (slot % 12) {
+    // Data providers: one price/balance sync per run (oldest first): each provider about hourly.
+    case 0: case 4: case 8:
+      if (opts.low) skip('provider price sync'); else await runDataProviderSync(env);
       break;
-    }
-    // Results checkers: retries, stalled purchases and the end of holds (about every 5 minutes).
-    case 0: case 5: case 11: await runCheckerQueue(env); break;
-    case 13: await runSupplierBalance(env); break;
-    case 9: {
+    // SMS delivery checks: small batches; the 15-minute run checks more.
+    case 1: case 5: case 9: await runDeliveryPoll(env, DELIVERY_POLL_BATCH, slot === 1); break;
+    case 2: case 10: await runSenderIdRegistrations(env); break;
+    case 3:
+      if (opts.low) skip('provider refund checks'); else await runProviderRefundChecks(env);
+      break;
+    case 6: await runBalanceRefresh(env); await runSupplierBalance(env); break;
+    case 7: {
+      await checkIncidents(env);
       // Orders marked delivered on the customer's word: ask the provider until it confirms (or alert on a failure).
       try {
         const { checkManualDeliveries } = await import('./dataOrders');
@@ -115,10 +156,11 @@ export async function runQuarterHourSlot(env: Env, minute: number): Promise<void
       }
       break;
     }
-    // Spare minutes: a further small batch of delivery checks, so a backlog
-    // clears within hours on the Workers Free plan (50 outside requests per
-    // run; each record costs 1–6 database calls).
-    default: await runDeliveryPoll(env, DELIVERY_POLL_BATCH, false); break;
+    // Provider statistics (smart routing) now run once a day at 04:00: they read every order of the last 30 days.
+    case 11: {
+      await emailSubrequestHits(env).catch((err) => console.error('[cron] request-limit alert email failed:', jobErrorSummary(err), err));
+      break;
+    }
   }
 }
 

@@ -51,7 +51,12 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
         // Paid and with the network: it's pending — check now and then, not constantly.
         const pending = res.order.paymentStatus === 'paid';
         const elapsed = Date.now() - started.current;
-        next = pending ? (elapsed < 60_000 ? 8000 : 30_000) : elapsed < 120_000 ? 3000 : 15_000;
+        // Each check reads the database: slow down over time (free daily quota), and much more once delivery is in progress.
+        next = pending
+          ? elapsed < 120_000 ? 15_000 : elapsed < 30 * 60_000 ? 60_000 : 300_000
+          : elapsed < 120_000 ? 7000 : 60_000;
+        // A hidden tab checks rarely; the order updates by itself on the server either way.
+        if (document.visibilityState === 'hidden') next = Math.max(next, 300_000);
       } catch (err) {
         if (cancelled) return;
         // A wrong order ID won't start existing: stop checking.

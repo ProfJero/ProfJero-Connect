@@ -79,7 +79,7 @@ async function guestBuy(exam: 'bece' | 'wassce' = 'bece', phone = '0241234567', 
 const order = (id: string) => cloud.get(`checkerOrders/${id}`)!;
 const minuteJob = async (minute: number) => {
   const scheduled = worker.scheduled as (c: unknown, e: Env, x: unknown) => Promise<void>;
-  await scheduled({ cron: '* * * * *', scheduledTime: Date.UTC(2026, 0, 1, 10, minute), noRetry() {} }, h.env, { waitUntil() {}, passThroughOnException() {} });
+  await scheduled({ cron: '*/5 * * * *', scheduledTime: Date.UTC(2026, 0, 1, 10, minute), noRetry() {} }, h.env, { waitUntil() {}, passThroughOnException() {} });
 };
 function due(id: string, holdEnded = false) {
   const past = new Date(Date.now() - 60_000).toISOString();
@@ -355,7 +355,7 @@ await step('out of stock after payment: on hold, admin alerted at once, buyer to
   assert.ok(alerts.body.alerts.some((a: { type: string }) => a.type === 'checker_orders_held'));
   // Retry still out of stock: nothing changes, one more attempt.
   due(heldOrder);
-  await minuteJob(11);
+  await minuteJob(10);
   assert.equal(order(heldOrder).orderStatus, 'on_hold');
   assert.equal(cloud.idatagh.purchases.filter((p) => String(p.client_reference).startsWith(heldOrder)).length, 2);
 });
@@ -394,7 +394,7 @@ await step('hold window ends with the outcome still unknown: needs attention, NO
   const b = await guestBuy('bece', '0241234566');
   await paidWebhook(b.order.id);
   due(b.order.id, true);
-  await minuteJob(11);
+  await minuteJob(10);
   const o = order(b.order.id);
   assert.equal(o.orderStatus, 'needs_attention');
   assert.ok(!cloud.refunds.includes(b.order.id));
@@ -451,7 +451,7 @@ await step('a failed gateway refund: kept, flagged, never bought later; admin ca
   const b = await guestBuy('bece', '0241234599');
   await paidWebhook(b.order.id);
   due(b.order.id, true);
-  await minuteJob(11);
+  await minuteJob(10);
   let o = order(b.order.id);
   assert.notEqual(o.orderStatus, 'refunded');
   assert.ok(o.refundError);

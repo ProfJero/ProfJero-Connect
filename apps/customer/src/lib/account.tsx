@@ -72,11 +72,12 @@ const DEFAULT_CONFIG: PlatformConfig = {
 export const AccountContext = createContext<AccountContextValue | null>(null);
 
 /** Poll interval for the unread badge; notifications are not push yet. */
-const NOTIFICATION_POLL_MS = 60_000;
+// Every 2 minutes, only while the tab is visible (each check is one count on the server).
+const NOTIFICATION_POLL_MS = 120_000;
 
 export function AccountProvider({ children }: { children: ReactNode }) {
   const wallet = useApi<WalletData>('/customer/wallet');
-  const notifications = useApi<NotificationsResponse>('/customer/notifications?limit=1');
+  const notifications = useApi<NotificationsResponse>('/customer/notifications?summary=1');
   const configApi = useApi<Partial<PlatformConfig>>('/customer/config');
   const refreshNotifications = notifications.refresh;
   // Optimistic badge change, keyed to the response it adjusts: a fresh response drops it.
