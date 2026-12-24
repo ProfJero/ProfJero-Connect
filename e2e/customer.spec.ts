@@ -436,6 +436,84 @@ test.describe('customer app', () => {
     await expect(page.getByRole('heading', { name: /Data delivered|Order received — pending/ })).toBeVisible({ timeout: 15_000 });
   });
 
+  test('payment checks never pause for idleness: 11 minutes with no activity inside the gateway window, the order still confirms by itself', async ({ page }) => {
+    await stuckGateway(page);
+    await page.clock.install();
+    // A window that keeps checking for 20 minutes, so only the idle pause could stop it.
+    await page.addInitScript(() => { (window as unknown as { __pjCheckoutTiming: object }).__pjCheckoutTiming = { firstMs: 7000, everyMs: 7000, limitSeconds: 1200, giveUpSeconds: 1200 }; });
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0245556681');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    const checks: string[] = [];
+    page.on('request', (r) => { if (/\/public\/data\/orders\/pjd_[a-f0-9]+\/refresh$/.test(r.url())) checks.push(r.url()); });
+    await page.getByRole('button', { name: 'Pay GH₵4.60' }).click();
+    await expect(page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' })).toBeVisible();
+    await fetch(`${API}/__test/gateway?status=ongoing`);
+    // The customer is inside the gateway's window: our page sees no mouse or keyboard for 11 minutes.
+    // Jump the clock (a real 11 minutes makes ~9 checks a minute; replaying them all at once would hit the server's per-order limit).
+    await page.clock.fastForward(11 * 60_000);
+    const before = checks.length;
+    await page.clock.runFor(30_000);
+    await expect.poll(() => checks.length, { message: 'still checking after 11 idle minutes' }).toBeGreaterThan(before);
+    await fetch(`${API}/__test/paid`);
+    // Let the next checks run (the clock is fake; the server's answers are real).
+    await expect.poll(async () => { await page.clock.runFor(7_000); return /\/data\/orders\/pjd_/.test(page.url()); }, { timeout: 20_000 }).toBe(true);
+    await expect(page.getByRole('heading', { name: /Data delivered|Order received — pending/ })).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('the order page keeps checking a payment that is not confirmed yet, even when idle 10+ minutes', async ({ page }) => {
+    await stuckGateway(page);
+    await page.clock.install();
+    await page.addInitScript(() => { (window as unknown as { __pjCheckoutTiming: object }).__pjCheckoutTiming = { firstMs: 300, everyMs: 400, limitSeconds: 30 }; });
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0245556682');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    let orderId = '';
+    page.on('request', (r) => { const m = /\/public\/data\/orders\/(pjd_[a-f0-9]+)/.exec(r.url()); if (m) orderId = m[1]; });
+    await page.getByRole('button', { name: 'Pay GH₵4.60' }).click();
+    await expect(page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' })).toBeVisible();
+    await page.clock.runFor(1000);
+    await expect.poll(() => orderId).not.toBe('');
+    // The customer returns from the gateway's own page to the order link, payment still pending.
+    await fetch(`${API}/__test/gateway?status=ongoing`);
+    await page.goto(`${CUSTOMER_URL}/data/orders/${orderId}`);
+    await expect(page.getByRole('heading', { name: 'Confirming your payment…' })).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await page.clock.fastForward(11 * 60_000);
+    await fetch(`${API}/__test/paid`);
+    await expect.poll(async () => { await page.clock.runFor(60_000); return page.getByRole('heading', { name: /Data delivered|Order received — pending/ }).isVisible(); }, { timeout: 20_000 }).toBe(true);
+    await expect(page.getByRole('heading', { name: /Data delivered|Order received — pending/ })).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('after the automatic checks stop, "Check payment again" confirms a slow payment with one check per tap', async ({ page }) => {
+    await stuckGateway(page);
+    await page.addInitScript(() => { (window as unknown as { __pjCheckoutTiming: object }).__pjCheckoutTiming = { firstMs: 300, everyMs: 600, limitSeconds: 2 }; });
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0245556683');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    const checks: string[] = [];
+    page.on('request', (r) => { if (/\/public\/data\/orders\/pjd_[a-f0-9]+\/refresh$/.test(r.url())) checks.push(r.url()); });
+    await page.getByRole('button', { name: 'Pay GH₵4.60' }).click();
+    await expect(page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' })).toBeVisible();
+    await fetch(`${API}/__test/gateway?status=ongoing`);
+    const note = page.getByTestId('still-confirming');
+    await expect(note).toBeVisible({ timeout: 15_000 });
+    const again = note.getByRole('button', { name: 'Check payment again' });
+    await expect(again).toBeVisible({ timeout: 15_000 }); // the automatic checks have stopped
+    await page.waitForLoadState('networkidle');
+    const before = checks.length;
+    await again.click();
+    await expect(note.getByText(/Not confirmed yet/)).toBeVisible();
+    expect(checks.length - before, 'one check per tap').toBe(1);
+    await expect(again).toBeDisabled(); // a short pause between taps
+    // The customer approves late; the next tap moves on.
+    await fetch(`${API}/__test/paid`);
+    await expect(again).toBeEnabled({ timeout: 8000 });
+    await again.click();
+    await page.waitForURL(/\/data\/orders\/pjd_/, { timeout: 15_000 });
+    expect(await axeViolations(page)).toEqual([]);
+  });
+
   test('checkout gives up waiting after the time limit: reference and "still confirming" shown, then moves on by itself once paid', async ({ page }) => {
     await stuckGateway(page);
     await page.addInitScript(() => { (window as unknown as { __pjCheckoutTiming: object }).__pjCheckoutTiming = { firstMs: 300, everyMs: 500, limitSeconds: 3 }; });
@@ -736,7 +814,7 @@ test.describe('customer app', () => {
     expect(await raw.locator('link[rel="canonical"]').getAttribute('href')).toMatch(/\/$/);
     expect(await raw.locator('meta[property="og:image"]').getAttribute('content')).toMatch(/og-image\.jpg$/);
     // No real-looking phone numbers in the samples; no fake testimonials or stats.
-    expect(await raw.content()).not.toMatch(/053 120 7256|024 455 5531/);
+    expect(await raw.content()).not.toMatch(/053 120 7256|055 136 5207|024 455 5531/);
     await expect(raw.locator('[data-live="home-quotes"]')).toBeHidden();
     await noJs.close();
 
@@ -956,13 +1034,37 @@ test.describe('customer app', () => {
     await ios.close();
   });
 
+  test('the contact number is one setting: changing Support phone updates the footer, About, tel and WhatsApp links', async ({ browser, page }) => {
+    const noJs = await browser.newContext({ javaScriptEnabled: false });
+    const raw = await noJs.newPage();
+    await raw.goto(`${CUSTOMER_URL}/about`);
+    const ld = (await raw.locator('script[type="application/ld+json"]').allTextContents()).join(' ');
+    expect(ld).toContain('"telephone":"+233551365207"');
+    expect(await raw.locator('main a[data-wa]').getAttribute('href')).toBe('https://wa.me/233551365207');
+    await noJs.close();
+    const cur = (await adminApi('GET', '/admin/settings')).settings.general;
+    await adminApi('PUT', '/admin/settings/general', { ...cur, supportPhone: '0209998887', whatsappNumber: null });
+    try {
+      await page.goto(`${CUSTOMER_URL}/about`);
+      const main = page.locator('main');
+      await expect(main.getByText('0209998887').first()).toBeVisible();
+      await expect(main.locator('a[data-biz-tel]')).toHaveAttribute('href', 'tel:0209998887');
+      await expect(main.locator('a[data-wa]')).toHaveAttribute('href', 'https://wa.me/233209998887');
+      await expect(page.getByRole('contentinfo').getByText('0209998887')).toBeVisible();
+      await page.goto(`${CUSTOMER_URL}/terms`);
+      await expect(page.getByText('0209998887').first()).toBeVisible();
+    } finally {
+      await adminApi('PUT', '/admin/settings/general', cur);
+    }
+  });
+
   test('about page: readable without JavaScript, real contact details, structured data, linked from the footer and sitemap', async ({ browser, page }) => {
     const noJs = await browser.newContext({ javaScriptEnabled: false });
     const raw = await noJs.newPage();
     await raw.goto(`${CUSTOMER_URL}/about`);
     await expect(raw.getByRole('heading', { level: 1 })).toHaveText('About ProfJero Connect');
     const text = await raw.locator('main').innerText();
-    for (const t of ['ProfJero Digital Studio', 'Benjamin Amoako (ProfJero)', 'Cape Coast, Ghana', '0531207256', 'profjero.org@gmail.com']) expect(text).toContain(t);
+    for (const t of ['ProfJero Digital Studio', 'Benjamin Amoako (ProfJero)', 'Cape Coast, Ghana', '0551365207', 'profjero.org@gmail.com']) expect(text).toContain(t);
     await expect(raw.locator('main a[href="https://profjerohub.pages.dev/"]').first()).toBeVisible();
     await expect(raw.locator('main a[href="https://profjero.pages.dev/"]').first()).toBeVisible();
     const types = (await raw.locator('script[type="application/ld+json"]').allTextContents()).map((j) => JSON.parse(j)['@type']);
@@ -1052,6 +1154,25 @@ test.describe('customer app', () => {
     await page.locator('#message').fill('See our menu: bit.ly/menu');
     await expect(page.getByText('Check this message before sending:')).toBeVisible();
   });
+  test('the bell stops refreshing after 10 idle minutes and refreshes once on return', async ({ page }) => {
+    await page.clock.install();
+    await customerSignup(page, 'Idle Org');
+    await page.waitForLoadState('networkidle');
+    const hits: string[] = [];
+    page.on('request', (r) => { if (new URL(r.url()).pathname.endsWith('/customer/notifications')) hits.push(r.url()); });
+    await page.mouse.move(10, 10);
+    await page.clock.runFor(2 * 60_000 + 1000);
+    await expect.poll(() => hits.length).toBeGreaterThan(0);
+    await page.clock.runFor(10 * 60_000);
+    await page.waitForLoadState('networkidle');
+    hits.length = 0;
+    await page.clock.runFor(20 * 60_000);
+    await page.waitForLoadState('networkidle');
+    expect(hits, 'nothing refreshes while idle').toEqual([]);
+    await page.keyboard.press('Shift');
+    await expect.poll(() => hits.length).toBe(1);
+  });
+
   test('notifications: the bell panel marks one read / unread and all read; the count updates at once', async ({ page }) => {
     const email = await customerSignup(page, 'Bell Org');
     // Give the account a few notifications to work with.

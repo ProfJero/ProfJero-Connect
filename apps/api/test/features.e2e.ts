@@ -950,14 +950,14 @@ await step('ProfJero content rules: ordinary business wording (the owner\'s exam
 await step('provider test: super admins only; the temporary diagnostics route is closed unless its token is set', async () => {
   await h.seedAdmin('fin2', 'finance');
   assert.equal((await call('POST', '/admin/sms/provider-test', { token: await h.token('fin2', 'fin2@ops.example'), body: { senderId: 'X', recipient: '0241', message: 'x' } })).status, 403);
-  const r = await call('POST', '/admin/sms/provider-test', { token: rootTok, body: { senderId: 'KOJOSTORE', recipient: '0531207256', message: 'Hello from the provider test.' }, env: { ARKESEL_API_KEY: 'k' } });
+  const r = await call('POST', '/admin/sms/provider-test', { token: rootTok, body: { senderId: 'KOJOSTORE', recipient: '0241234567', message: 'Hello from the provider test.' }, env: { ARKESEL_API_KEY: 'k' } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.provider.httpStatus, 200);
-  assert.equal(r.body.request.recipient, '233531207256');
+  assert.equal(r.body.request.recipient, '233241234567');
   assert.equal((await call('POST', '/webhooks/diag/provider-test', { headers: { 'X-Diag-Token': 'anything' }, body: { senderId: 'A', recipient: 'b', message: 'c' } })).status, 404);
   const tok = 'd'.repeat(40);
   assert.equal((await call('POST', '/webhooks/diag/provider-test', { headers: { 'X-Diag-Token': 'wrong' }, body: {}, env: { DIAG_TOKEN: tok } })).status, 404);
-  const ok = await call('POST', '/webhooks/diag/provider-test', { headers: { 'X-Diag-Token': tok }, body: { senderId: 'KOJOSTORE', recipient: '0531207256', message: 'Your refund is ready.' }, env: { DIAG_TOKEN: tok, ARKESEL_API_KEY: 'k' } });
+  const ok = await call('POST', '/webhooks/diag/provider-test', { headers: { 'X-Diag-Token': tok }, body: { senderId: 'KOJOSTORE', recipient: '0241234567', message: 'Your refund is ready.' }, env: { DIAG_TOKEN: tok, ARKESEL_API_KEY: 'k' } });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
   assert.equal(ok.body.provider.httpStatus, 422, 'fake provider refuses "refund"');
   assert.equal(ok.body.profjeroRules, 'no ProfJero rule matched');
@@ -1430,7 +1430,8 @@ await step('GET /public/business serves the business details, and the registrati
   assert.equal(d.status, 200, JSON.stringify(d.body));
   assert.equal(d.body.business.legalName, 'ProfJero Digital Studio');
   assert.equal(d.body.business.address, 'Cape Coast, Ghana');
-  assert.equal(d.body.business.phone, '0531207256');
+  assert.equal(d.body.business.phone, '0551365207');
+  assert.equal(d.body.business.whatsapp, '233551365207', 'WhatsApp follows the support phone');
   assert.equal(d.body.business.email, 'profjero.org@gmail.com');
   assert.equal(d.body.business.registrationNumber, null, 'left out until the admin fills it in');
   const root = await h.token('root', 'root@ops.example');

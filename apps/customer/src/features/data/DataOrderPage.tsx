@@ -1,3 +1,4 @@
+import { whenActive } from '../../lib/activity';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Check, CheckCircle2, CircleDashed, Clock, Copy, CreditCard, Hourglass, Loader2, RefreshCw, RotateCcw, Wifi, XCircle } from 'lucide-react';
@@ -28,6 +29,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
   const [manual, setManual] = useState(0);
   const nightMessage = useNightNotice(order !== null && order.paymentStatus === 'paid' && !['delivered', 'failed', 'refunded'].includes(order.orderStatus));
   const started = useRef(0);
+  const paidRef = useRef(false);
   const apiBase = guest ? '/public/data' : '/customer/data';
   const shopPath = guest ? '/data' : '/services/data';
   const ordersPath = guest ? '/data/track' : '/services/data/orders';
@@ -44,6 +46,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
         const res = await api.post<{ order: DataOrder }>(`${apiBase}/orders/${encodeURIComponent(id)}/refresh`);
         if (cancelled) return;
         setOrder(res.order);
+        paidRef.current = res.order.paymentStatus === 'paid';
         setError(null);
         const done = FINAL.has(res.order.orderStatus) ||
           (res.order.orderStatus === 'pending_payment' && (res.order.paymentStatus === 'failed' || res.order.paymentStatus === 'abandoned'));
@@ -70,7 +73,14 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
       } finally {
         if (!cancelled) setChecking(false);
       }
-      timer = window.setTimeout(tick, next);
+      // Payment not confirmed yet: never pause (the customer may be inside Paystack's window,
+      // where our page sees no activity). Once paid, delivery checks wait while nobody is looking.
+      timer = window.setTimeout(() => {
+        if (!paidRef.current) return void tick();
+        void whenActive().then(() => {
+          if (!cancelled) void tick();
+        });
+      }, next);
     };
     void tick();
     return () => {

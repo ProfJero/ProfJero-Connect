@@ -1,3 +1,4 @@
+import { whenActive } from '../../lib/activity';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { Check, CheckCircle2, Copy, ExternalLink, GraduationCap, Hourglass, Loader2, MessageSquare, RotateCcw, ShieldAlert, XCircle } from 'lucide-react';
@@ -29,6 +30,7 @@ export function CheckerOrderPage() {
   const [error, setError] = useState<string | null>(null);
   const [resend, setResend] = useState<{ busy: boolean; note: string | null }>({ busy: false, note: null });
   const started = useRef(Date.now());
+  const paidRef = useRef(false);
 
   // A key in the link (#k=…) wins; keep it on this device and drop it from the address bar.
   const linkKey = /(?:^#|&)k=([A-Za-z0-9_-]{16,128})/.exec(hash)?.[1] ?? null;
@@ -77,6 +79,7 @@ export function CheckerOrderPage() {
         const o = await load();
         if (cancelled) return;
         setOrder(o);
+        paidRef.current = o?.paymentStatus === 'paid';
         setError(null);
         if (!o) return;
         // Not final yet: ask the server to check the payment / continue the purchase.
@@ -95,7 +98,15 @@ export function CheckerOrderPage() {
         else setError(errorMessage(err));
         next = 30_000;
       }
-      timer = window.setTimeout(tick, next);
+      // Nobody looking (tab hidden or idle 10 minutes): wait until they come back, then check once.
+      // Payment not confirmed yet: never pause (the customer may be inside Paystack's window,
+      // where our page sees no activity). Once paid, checks wait while nobody is looking.
+      timer = window.setTimeout(() => {
+        if (!paidRef.current) return void tick();
+        void whenActive().then(() => {
+          if (!cancelled) void tick();
+        });
+      }, next);
     };
     void tick();
     return () => { cancelled = true; window.clearTimeout(timer); };

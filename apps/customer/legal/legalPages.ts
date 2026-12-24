@@ -8,7 +8,7 @@
  * GET /public/business, so a change in admin → Settings → General shows up
  * without a rebuild. The registration number line stays hidden until set.
  */
-import { BUSINESS_DEFAULTS, businessDisplayName } from '../../../packages/shared/src/lib/business.ts';
+import { BUSINESS_DEFAULTS, businessDisplayName, intlPhone } from '../../../packages/shared/src/lib/business.ts';
 import { SITE_CSS, HEAD_SCRIPT, SITE_SCRIPT, siteHeader, siteFooter } from './siteShell.ts';
 
 export const LEGAL_LAST_UPDATED = '21 December 2026';
@@ -307,6 +307,7 @@ function liveScript(apiUrl: string): string {
       document.querySelectorAll('[data-biz]').forEach(function(el){var v=clean(b[el.getAttribute('data-biz')]); if(v) el.textContent=v;});
       document.querySelectorAll('[data-biz-mail]').forEach(function(el){if(b.email) el.setAttribute('href','mailto:'+b.email);});
       document.querySelectorAll('[data-biz-tel]').forEach(function(el){if(b.phone) el.setAttribute('href','tel:'+b.phone.replace(/\\s+/g,''));});
+      if(b.whatsapp) document.querySelectorAll('a[data-wa]').forEach(function(el){el.setAttribute('href','https://wa.me/'+b.whatsapp);});
       var reg=clean(b.registrationNumber);
       if(reg) document.querySelectorAll('[data-biz-reg]').forEach(function(el){
         var k=el.getAttribute('data-biz-reg');
@@ -431,7 +432,7 @@ export const ORGANIZATION_LD = {
   '@type': 'Organization',
   name: businessDisplayName(B),
   email: B.email,
-  telephone: B.phone,
+  telephone: intlPhone(B.phone),
   address: { '@type': 'PostalAddress', addressLocality: 'Cape Coast', addressCountry: 'GH' },
 };
 
