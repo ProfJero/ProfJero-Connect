@@ -9,6 +9,11 @@ import { cn } from '../../lib/utils';
 
 export interface AccountOverviewData {
   days: number;
+  /** 'year' (from 1 January) or the number of days. Older APIs omit it. */
+  range?: string;
+  year?: number | null;
+  /** 'month' for a year: series dates are YYYY-MM. */
+  granularity?: 'day' | 'month';
   totals: { spentGhs: number; activeServices: number };
   services: {
     sms: { spentGhs: number; messages: number; unitsUsed: number; delivered: number; batches: number; balanceUnits: number };
@@ -19,7 +24,14 @@ export interface AccountOverviewData {
   attention: Array<{ id: string; tone: 'warning' | 'info' | 'error'; text: string; link: string; action: string }>;
 }
 
-const PERIODS = [7, 30, 90] as const;
+type Period = 'year' | '7' | '30' | '90';
+const PERIODS: Array<{ id: Period; label: string }> = [
+  { id: 'year', label: 'This year' },
+  { id: '7', label: '7 days' },
+  { id: '30', label: '30 days' },
+  { id: '90', label: '90 days' },
+];
+const periodText = (p: Period) => (p === 'year' ? `this year (since 1 January ${new Date().getUTCFullYear()})` : `last ${p} days`);
 
 // Validated categorical pair (light / dark surfaces), fixed order: SMS, Data.
 const SERIES = {
@@ -32,8 +44,9 @@ const SERIES = {
  * a mixed activity feed, for the chosen period. One request.
  */
 export function AccountOverview() {
-  const [days, setDays] = useState<(typeof PERIODS)[number]>(30);
-  const { data, loading, error, refresh } = useApi<AccountOverviewData>(`/customer/overview?days=${days}`);
+  // A fresh start each year: totals open on this year. Order history pages still list everything.
+  const [period, setPeriod] = useState<Period>('year');
+  const { data, loading, error, refresh } = useApi<AccountOverviewData>(`/customer/overview?range=${period}`);
   const o = data;
 
   return (
@@ -41,21 +54,21 @@ export function AccountOverview() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 id="overview-title" className="text-sm font-bold text-slate-900 dark:text-slate-100">Account overview</h2>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">Every service on your account, last {days} days.</p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">Every service on your account, {periodText(period)}. Your full order history is in each service's orders page.</p>
         </div>
         <div role="group" aria-label="Period" className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5">
           {PERIODS.map((p) => (
             <button
-              key={p}
+              key={p.id}
               type="button"
-              aria-pressed={p === days}
-              onClick={() => setDays(p)}
+              aria-pressed={p.id === period}
+              onClick={() => setPeriod(p.id)}
               className={cn(
                 'px-3 py-1.5 rounded-md text-xs font-semibold transition',
-                p === days ? 'bg-[#1a6cf0] text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800',
+                p.id === period ? 'bg-[#1a6cf0] text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800',
               )}
             >
-              {p} days
+              {p.label}
             </button>
           ))}
         </div>
@@ -148,11 +161,14 @@ function SpendingChart({ data, loading }: { data: AccountOverviewData | undefine
   const { theme } = useTheme();
   const c = SERIES[theme === 'dark' ? 'dark' : 'light'];
   const days = data?.days ?? 30;
-  // Weekly buckets for 90 days keep bars readable.
+  const monthly = data?.granularity === 'month';
+  // A year comes by month; weekly buckets for 90 days keep bars readable.
   const rows = (data?.series ?? []).reduce<Array<{ label: string; sms: number; data: number }>>((acc, d, i) => {
-    const date = new Date(`${d.date}T00:00:00Z`);
-    const label = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-    if (days === 90) {
+    const date = new Date(monthly ? `${d.date}-01T00:00:00Z` : `${d.date}T00:00:00Z`);
+    const label = monthly
+      ? date.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })
+      : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    if (!monthly && days === 90) {
       const w = Math.floor(i / 7);
       if (!acc[w]) acc[w] = { label: `w/c ${label}`, sms: 0, data: 0 };
       acc[w].sms += d.smsGhs;
@@ -176,7 +192,7 @@ function SpendingChart({ data, loading }: { data: AccountOverviewData | undefine
         </div>
       </div>
       <p className="sr-only">
-        In the last {days} days you spent {formatGhs(totalSms)} on SMS units and {formatGhs(totalData)} on data bundles.
+        {monthly ? 'This year' : `In the last ${days} days`} you spent {formatGhs(totalSms)} on SMS units and {formatGhs(totalData)} on data bundles.
       </p>
       <div className="mt-4 h-[220px] relative" aria-hidden="true">
         {loading ? (
@@ -186,7 +202,7 @@ function SpendingChart({ data, loading }: { data: AccountOverviewData | undefine
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={rows} margin={{ top: 8, right: 4, bottom: 0, left: -12 }} barCategoryGap="28%" accessibilityLayer={false}>
                 <CartesianGrid vertical={false} stroke={c.grid} />
-                <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: c.axis, fontSize: 10 }} interval="preserveStartEnd" minTickGap={18} />
+                <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: c.axis, fontSize: 10 }} interval={monthly ? 0 : 'preserveStartEnd'} minTickGap={monthly ? 2 : 18} />
                 <YAxis tickLine={false} axisLine={false} tick={{ fill: c.axis, fontSize: 10 }} width={44} tickFormatter={(v: number) => (v >= 1000 ? `${Math.round(v / 100) / 10}k` : String(v))} />
                 <Tooltip
                   cursor={{ fill: theme === 'dark' ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.04)' }}

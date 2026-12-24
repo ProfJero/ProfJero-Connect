@@ -17,7 +17,9 @@ test.describe('admin dashboard', () => {
     await adminLogin(page);
     await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
     const range = page.getByRole('group', { name: 'Date range' });
-    await expect(range.getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'true');
+    // A fresh start each year: the dashboard opens on this year.
+    await expect(range.getByRole('button', { name: 'This year' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(range.getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'false');
     const services = page.getByRole('region', { name: 'All services' });
     for (const name of ['Bulk SMS', 'Data bundles', 'Results checkers', 'Airtime']) await expect(services.getByRole('heading', { name, level: 3 })).toBeVisible();
     await expect(services.getByText('Sales, all services')).toBeVisible();
@@ -30,6 +32,7 @@ test.describe('admin dashboard', () => {
     await expect(page.getByRole('heading', { name: 'Sales by service' })).toBeVisible();
     await page.getByRole('button', { name: 'Show as table' }).click();
     await expect(page.getByRole('columnheader', { name: 'Data bundles' })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: 'Month' })).toBeVisible();
     // Switching the range reloads the figures for that period.
     const reply = page.waitForResponse((r) => r.url().includes('/admin/dashboard/overview?range=30') && r.ok());
     await range.getByRole('button', { name: '30 days' }).click();
@@ -219,6 +222,56 @@ test.describe('admin dashboard', () => {
     await page.getByRole('tab', { name: 'Data bundles' }).click();
     await expect(page.getByRole('heading', { name: 'How data profit is worked out' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'How SMS profit is worked out' })).toHaveCount(0);
+  });
+
+  test('reports open on this year, with a year picker; the annual report shows every month and exports to Excel and PDF', async ({ page }) => {
+    const y = new Date().getUTCFullYear();
+    await adminLogin(page);
+    const yearly = page.waitForResponse((r) => r.url().includes(`/admin/reports/profit?year=${y}`) && r.ok());
+    await page.goto(`${ADMIN_URL}/reports`);
+    await yearly;
+    await expect(page.getByRole('group', { name: 'Period' }).getByRole('button', { name: 'This year' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByText(`1 Jan – `)).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Year' })).toHaveValue(String(y));
+    // The day ranges are still there.
+    const days = page.waitForResponse((r) => r.url().includes('/admin/reports/profit?days=30') && r.ok());
+    await page.getByRole('group', { name: 'Period' }).getByRole('button', { name: '30D' }).click();
+    await days;
+    // Annual report.
+    await page.getByRole('link', { name: 'Annual report' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: `Annual report ${y}` })).toBeVisible();
+    const table = page.getByRole('table', { name: /each month of/ });
+    await expect(table.getByRole('rowheader', { name: /^January/ })).toBeVisible();
+    await expect(table.getByRole('rowheader', { name: /^December/ })).toBeVisible();
+    await expect(table.getByRole('rowheader', { name: 'Total' })).toBeVisible();
+    for (const name of ['Bulk SMS', 'Data bundles', 'Results checkers', 'Airtime']) await expect(page.getByRole('heading', { name, level: 3 })).toBeVisible();
+    await expect(page.getByText('Best month', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Top customers' })).toBeVisible();
+    // Excel (CSV): every month, the year's total and the top customers; no PINs or phone numbers.
+    const dl = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Excel (CSV)' }).click();
+    const file = await dl;
+    expect(file.suggestedFilename()).toBe(`profjero-connect-annual-report-${y}.csv`);
+    const text = (await (await import('node:fs/promises')).readFile((await file.path())!, 'utf8'));
+    expect(text.charCodeAt(0)).toBe(0xfeff);
+    for (const m of ['January', 'June', 'December', `Total ${y}`, 'Top customers', 'Data replaced manually']) expect(text).toContain(m);
+    expect(text).not.toMatch(/(?<![0-9])0\d{9}(?![0-9])/);
+    // PDF: the browser's print dialog ("Save as PDF"), with the navigation left out.
+    await page.evaluate(() => { (window as unknown as { __printed: number }).__printed = 0; window.print = () => { (window as unknown as { __printed: number }).__printed++; }; });
+    await page.getByRole('button', { name: 'PDF' }).click();
+    expect(await page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('aside')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Excel (CSV)' })).toBeHidden();
+    await expect(page.getByRole('heading', { level: 1, name: `Annual report ${y}` })).toBeVisible();
+    await page.emulateMedia({ media: 'screen' });
+    expect(await axeViolations(page)).toEqual([]);
+  });
+
+  test('the annual report is for money roles only', async ({ page }) => {
+    await adminLogin(page, VIEWER);
+    await page.goto(`${ADMIN_URL}/reports/annual`);
+    await expect(page.getByText('The annual report is available to super admins, admins and finance.')).toBeVisible();
   });
 
   test('a project page shows real metrics, not "coming soon"', async ({ page }) => {
