@@ -1,3 +1,4 @@
+import { invalidateReportMonth } from './profitReport';
 /**
  * Results checkers (BECE, WASSCE): checkout, purchase from iDataGH, PIN
  * delivery, holds and refunds.
@@ -887,6 +888,7 @@ export async function markCheckerRefundedManually(env: Env, orderId: string, not
     history: withHistory(order, 'refunded', `Marked refunded manually: ${note}`, actor),
   });
   resetAlertsCache();
+  await invalidateReportMonth(env, order.createdAt);
   return (await getCheckerOrder(env, orderId))!;
 }
 

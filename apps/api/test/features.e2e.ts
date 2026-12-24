@@ -1398,7 +1398,15 @@ await step('API and admin-started SMS top-ups carry the 2% service charge at the
   const r = await call('POST', '/v1/payments', { token: secretKey, headers: { 'Idempotency-Key': ikey('pay') }, body: { packageId: 'starter', email: 'billing@kojo.example' } });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   assert.equal(r.body.payment.amountGhs, 20, 'the customer-facing price is unchanged');
-  assert.ok(!JSON.stringify(r.body).match(/charge|fee/i), 'nothing about the charge in the response');
+  // Field names and wording only: random references are hex and may contain "fee" by chance.
+  const words: string[] = [];
+  const walk = (v: unknown) => {
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { words.push(k); walk(x); }
+    else if (typeof v === 'string' && !/^[a-z]{2,4}_[0-9a-f]+$|^https?:\/\//i.test(v)) words.push(v);
+  };
+  walk(r.body);
+  assert.ok(!words.some((w) => /charge|fee/i.test(w)), `nothing about the charge in the response: ${words.filter((w) => /charge|fee/i.test(w))}`);
   const doc = cloud.list('payments').find((p) => p.id === r.body.payment.reference || p.data.reference === r.body.payment.reference)!;
   assert.equal(doc.data.chargePesewas, 2040, 'gateway charged GH₵20.40');
   const root = await h.token('root', 'root@ops.example');

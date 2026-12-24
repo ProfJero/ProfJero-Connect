@@ -1,7 +1,7 @@
 import { dataProfit, type FeeModel } from '@profjero/shared';
 import type { DataOrder } from '@profjero/shared';
 import { feesFor, orderCostGhs, orderProvider } from './dataCost';
-import { type BatchWrite, firestoreBatchGet, firestoreBatchWrite, firestoreDeleteDoc, firestoreListDocs, firestoreQuery } from '../lib/firestore';
+import { type BatchWrite, firestoreBatchGet, firestoreBatchWrite, firestoreDeleteDoc, firestoreGetDoc, firestoreListDocs, firestoreQuery } from '../lib/firestore';
 import { getProviderRecord } from '../repositories/providers';
 import { getSettings } from './settings';
 import type { Env } from '../types/env';
@@ -357,6 +357,11 @@ function merge(a: Accum, b: Accum): Accum {
 
 /** Read and sum [from, to). */
 async function collect(env: Env, settings: Settings, fromIso: string, toIso: string | null): Promise<Accum> {
+  return (await collectWithQueue(env, settings, fromIso, toIso)).acc;
+}
+
+/** collect(), also saying whether any SMS batch in the range is still queued. */
+async function collectWithQueue(env: Env, settings: Settings, fromIso: string, toIso: string | null): Promise<{ acc: Accum; queued: boolean }> {
   const range = [
     { field: 'createdAt', op: 'GREATER_THAN_OR_EQUAL' as const, value: fromIso },
     ...(toIso ? [{ field: 'createdAt', op: 'LESS_THAN' as const, value: toIso }] : []),
@@ -367,8 +372,58 @@ async function collect(env: Env, settings: Settings, fromIso: string, toIso: str
     firestoreQuery(env, 'dataOrders', range, { limit: MAX_DOCS }),
     firestoreQuery(env, 'checkerOrders', range, { limit: MAX_DOCS }).catch(() => []),
   ]);
-  return accumulate(settings, { payments, batches, orders, checkers });
+  return { acc: accumulate(settings, { payments, batches, orders, checkers }), queued: batches.some((d) => d.data.status === 'queued') };
 }
+
+/** Nothing in it can still change: no pending or held order, no queued batch, not cut short. */
+const settledAccum = (acc: Accum, queued: boolean) => !queued && !acc.truncated && acc.data.pending === 0 && acc.data.held === 0 && acc.checkers.held === 0;
+
+/** Stored totals of the current month's settled days: reportMonths/{YYYY-MM}-sofar. */
+const sofarId = (monthKeyStr: string) => `${monthKeyStr}-sofar`;
+
+/**
+ * The current month: its settled days (older than SETTLE_MS, nothing
+ * pending) come from a stored running total, extended at most once a day;
+ * only the last few days are read live. Returns the totals and where the
+ * live part starts.
+ */
+async function currentMonth(env: Env, settings: Settings, year: number, month: number, now: Date, force: boolean): Promise<{ acc: Accum; liveFrom: string }> {
+  const k = monthKey(year, month);
+  const monthFrom = monthStart(year, month);
+  const dayCut = new Date(now.getTime() - SETTLE_MS);
+  const cut = new Date(Date.UTC(dayCut.getUTCFullYear(), dayCut.getUTCMonth(), dayCut.getUTCDate())).toISOString();
+  let base: Accum | null = null;
+  let upTo = monthFrom;
+  if (!force) {
+    const doc = await firestoreGetDoc(env, MONTHS, sofarId(k)).catch(() => null);
+    if (doc && doc.data.v === ACC_VERSION && typeof doc.data.upTo === 'string' && doc.data.upTo >= monthFrom) {
+      try {
+        base = JSON.parse(String(doc.data.json)) as Accum;
+        upTo = doc.data.upTo;
+      } catch { base = null; upTo = monthFrom; }
+    }
+  }
+  const parts: Accum[] = base ? [base] : [];
+  let liveFrom = upTo;
+  if (cut > upTo) {
+    const inc = await collectWithQueue(env, settings, upTo, cut);
+    parts.push(inc.acc);
+    if (settledAccum(inc.acc, inc.queued)) {
+      // Extend the stored running total (at most once a day: the cut moves by days).
+      const next = base ? merge(base, inc.acc) : inc.acc;
+      await firestoreBatchWrite(env, [{ path: `${MONTHS}/${sofarId(k)}`, fields: { json: JSON.stringify(next), upTo: cut, computedAt: now.toISOString(), v: ACC_VERSION } }])
+        .catch((err) => console.error('[reports] storing month-so-far failed:', err));
+      parts.length = 0;
+      parts.push(next);
+      liveFrom = cut;
+    }
+    // Not settled: counted now, read again next time (liveFrom stays at upTo).
+  }
+  const fromLive = cut > upTo ? cut : upTo;
+  const acc = parts.reduce((a, b) => merge(a, b), await collect(env, settings, fromLive, null));
+  return { acc, liveFrom };
+}
+
 
 interface FinalizeOpts {
   from: string;
@@ -631,8 +686,9 @@ export async function getYearProfitReport(env: Env, year: number, opts: { force?
   // The current month, live.
   let liveFrom: string | null = null;
   if (year === thisYear) {
-    liveFrom = monthStart(year, lastMonth);
-    merge(total, await collect(env, ctx.settings, liveFrom, null));
+    const cm = await currentMonth(env, ctx.settings, year, lastMonth, now, !!opts.force);
+    liveFrom = cm.liveFrom;
+    merge(total, cm.acc);
   }
   if (writes.length) await firestoreBatchWrite(env, writes).catch((err) => console.error('[reports] storing month totals failed:', err));
 
@@ -661,8 +717,13 @@ export async function invalidateReportMonth(env: Env, createdAtIso: string | nul
   if (!/^\d{4}-\d{2}$/.test(k)) return;
   cache.clear();
   const now = new Date();
-  if (k === monthKey(now.getUTCFullYear(), now.getUTCMonth())) return; // the current month is always live
+  if (k === monthKey(now.getUTCFullYear(), now.getUTCMonth())) {
+    // The current month: drop its stored settled days, so they are read again.
+    await firestoreDeleteDoc(env, MONTHS, sofarId(k)).catch(() => {});
+    return;
+  }
   await firestoreDeleteDoc(env, MONTHS, k).catch(() => {});
+  await firestoreDeleteDoc(env, MONTHS, sofarId(k)).catch(() => {});
 }
 
 /** For tests. */
