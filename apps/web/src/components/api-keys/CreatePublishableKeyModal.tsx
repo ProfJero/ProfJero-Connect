@@ -227,7 +227,7 @@ function CreatePublishableKeyModalForm({
                   }}
                   placeholder={
                     recipientMode === 'allowlist'
-                      ? '+233531207256'
+                      ? '+233241234567'
                       : '+23353'
                   }
                   className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#1976d2] focus:ring-2 focus:ring-[#1976d2]/20"

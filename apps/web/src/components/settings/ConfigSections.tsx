@@ -105,7 +105,7 @@ export function GeneralSection(props: SectionProps<GeneralSettings>) {
         <Field label="Support email" htmlFor="g-email" hint="Customers see a “Contact support” button with this address.">
           <input id="g-email" type="email" maxLength={200} disabled={ro} value={v.supportEmail ?? ''} onChange={(e) => draft.set('supportEmail', e.target.value.trim() || null)} className={inputCls} placeholder="support@yourdomain.com" />
         </Field>
-        <Field label="Support phone" htmlFor="g-phone">
+        <Field label="Support phone" htmlFor="g-phone" hint="The business contact number everywhere: both websites (footer, About, Terms, Privacy, search-engine data), the customer app and the WhatsApp link (unless set below).">
           <input id="g-phone" type="tel" maxLength={30} disabled={ro} value={v.supportPhone ?? ''} onChange={(e) => draft.set('supportPhone', e.target.value.trim() || null)} className={inputCls} placeholder="+233 …" />
         </Field>
         <Field label="Registered business name" htmlFor="g-legal" hint="Shown with the platform name as the trading name, e.g. “ProfJero Digital Studio (trading as ProfJero Connect)”, on the Terms, Privacy Policy and site footer.">
@@ -122,7 +122,7 @@ export function GeneralSection(props: SectionProps<GeneralSettings>) {
         <div className="md:col-span-2 border-t border-slate-200 pt-4 mt-1">
           <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Public home page</h3>
         </div>
-        <Field label="WhatsApp number" htmlFor="g-wa" hint="For the “Chat on WhatsApp” link on the home page. Leave empty to use the support phone.">
+        <Field label="WhatsApp number" htmlFor="g-wa" hint="For the “Chat on WhatsApp” links (home and About pages). Leave empty to use the support phone.">
           <input id="g-wa" type="tel" maxLength={30} disabled={ro} value={v.whatsappNumber ?? ''} onChange={(e) => draft.set('whatsappNumber', e.target.value.trim() || null)} className={inputCls} placeholder="Same as support phone" />
         </Field>
         <div>
@@ -362,7 +362,7 @@ export function NotificationsSection(props: SectionProps<NotificationSettings>) 
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Field label="SMS alerts to (phone, optional)" htmlFor="n-phone" hint="Held data orders are also sent here by SMS, using our SMS provider.">
-            <input id="n-phone" inputMode="tel" maxLength={20} disabled={ro} value={v.adminAlertPhone ?? ''} onChange={(e) => draft.set('adminAlertPhone', e.target.value.trim() || null)} className={inputCls} placeholder="e.g. 0531207256" />
+            <input id="n-phone" inputMode="tel" maxLength={20} disabled={ro} value={v.adminAlertPhone ?? ''} onChange={(e) => draft.set('adminAlertPhone', e.target.value.trim() || null)} className={inputCls} placeholder="e.g. 024 123 4567" />
           </Field>
           <Field label="SMS alert Sender ID" htmlFor="n-sender" hint="An approved Sender ID (e.g. PROFJERO). Both fields are needed for SMS alerts.">
             <input id="n-sender" maxLength={11} disabled={ro} value={v.adminAlertSenderId ?? ''} onChange={(e) => draft.set('adminAlertSenderId', e.target.value.trim() || null)} className={inputCls} placeholder="PROFJERO" />

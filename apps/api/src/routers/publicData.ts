@@ -4,7 +4,7 @@ import { checkNumberForNetwork } from '../services/numberCheck';
 import { getBundle } from '../repositories/dataBundles';
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { BUSINESS_DEFAULTS, tidyAddress, GuestDataOrderInputSchema, canonicalNetwork, resolveServiceBadges, type BusinessDetails, type DataOrder, type TrackedDataOrder } from '@profjero/shared';
+import { BUSINESS_DEFAULTS, tidyAddress, waDigits, GuestDataOrderInputSchema, canonicalNetwork, resolveServiceBadges, type BusinessDetails, type DataOrder, type TrackedDataOrder } from '@profjero/shared';
 import { customerAppBaseUrl } from '../lib/origins';
 import { durableLimit, memoryLimit } from '../lib/rateLimit';
 import { isValidNormalizedPhone, normalizePhone } from '../lib/phone';
@@ -55,6 +55,7 @@ router.get('/business', async (c) => {
     email: t(g.supportEmail) || BUSINESS_DEFAULTS.email,
     registrationNumber: t(g.registrationNumber),
   };
+  b.whatsapp = waDigits(t(g.whatsappNumber) || b.phone) || null;
   c.header('Cache-Control', 'public, max-age=300');
   return c.json({ business: b });
 });
@@ -98,10 +99,10 @@ router.get('/home', async (c) => {
       console.error('[public/home] stats failed:', err instanceof Error ? err.message : err);
     }
   }
-  const wa = (g.whatsappNumber || g.supportPhone || BUSINESS_DEFAULTS.phone).replace(/\D/g, '');
+  const wa = waDigits(g.whatsappNumber || g.supportPhone || BUSINESS_DEFAULTS.phone);
   c.header('Cache-Control', 'public, max-age=300');
   return c.json({
-    whatsapp: wa ? (wa.startsWith('0') ? '233' + wa.slice(1) : wa) : null,
+    whatsapp: wa || null,
     stats,
     testimonials: g.homeTestimonials ?? [],
     badges: await serviceBadges(c.env),

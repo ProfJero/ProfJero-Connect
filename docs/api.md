@@ -359,7 +359,7 @@ Request body:
 
 json
 {
-  "recipients": ["+233531207256", "+233240000010"],
+  "recipients": ["+233241234567", "+233240000010"],
   "message": "Your verification code is 482931.",
   "senderId": "GABS"
 }
@@ -400,7 +400,7 @@ json
       "id": "webhook-test-41a2a86b-b4ce-41d2-b959-1491a265535f__r0",
       "batchId": "webhook-test-41a2a86b-b4ce-41d2-b959-1491a265535f",
       "projectId": "e7hADD1MxLpNsUrqjDcZ",
-      "recipient": "+233531207256",
+      "recipient": "+233241234567",
       "message": "Your verification code is 482931.",
       "senderId": "GABS",
       "unitsPerMessage": 1,

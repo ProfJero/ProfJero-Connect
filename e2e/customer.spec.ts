@@ -814,7 +814,7 @@ test.describe('customer app', () => {
     expect(await raw.locator('link[rel="canonical"]').getAttribute('href')).toMatch(/\/$/);
     expect(await raw.locator('meta[property="og:image"]').getAttribute('content')).toMatch(/og-image\.jpg$/);
     // No real-looking phone numbers in the samples; no fake testimonials or stats.
-    expect(await raw.content()).not.toMatch(/053 120 7256|024 455 5531/);
+    expect(await raw.content()).not.toMatch(/053 120 7256|055 136 5207|024 455 5531/);
     await expect(raw.locator('[data-live="home-quotes"]')).toBeHidden();
     await noJs.close();
 
@@ -1034,13 +1034,37 @@ test.describe('customer app', () => {
     await ios.close();
   });
 
+  test('the contact number is one setting: changing Support phone updates the footer, About, tel and WhatsApp links', async ({ browser, page }) => {
+    const noJs = await browser.newContext({ javaScriptEnabled: false });
+    const raw = await noJs.newPage();
+    await raw.goto(`${CUSTOMER_URL}/about`);
+    const ld = (await raw.locator('script[type="application/ld+json"]').allTextContents()).join(' ');
+    expect(ld).toContain('"telephone":"+233551365207"');
+    expect(await raw.locator('main a[data-wa]').getAttribute('href')).toBe('https://wa.me/233551365207');
+    await noJs.close();
+    const cur = (await adminApi('GET', '/admin/settings')).settings.general;
+    await adminApi('PUT', '/admin/settings/general', { ...cur, supportPhone: '0209998887', whatsappNumber: null });
+    try {
+      await page.goto(`${CUSTOMER_URL}/about`);
+      const main = page.locator('main');
+      await expect(main.getByText('0209998887').first()).toBeVisible();
+      await expect(main.locator('a[data-biz-tel]')).toHaveAttribute('href', 'tel:0209998887');
+      await expect(main.locator('a[data-wa]')).toHaveAttribute('href', 'https://wa.me/233209998887');
+      await expect(page.getByRole('contentinfo').getByText('0209998887')).toBeVisible();
+      await page.goto(`${CUSTOMER_URL}/terms`);
+      await expect(page.getByText('0209998887').first()).toBeVisible();
+    } finally {
+      await adminApi('PUT', '/admin/settings/general', cur);
+    }
+  });
+
   test('about page: readable without JavaScript, real contact details, structured data, linked from the footer and sitemap', async ({ browser, page }) => {
     const noJs = await browser.newContext({ javaScriptEnabled: false });
     const raw = await noJs.newPage();
     await raw.goto(`${CUSTOMER_URL}/about`);
     await expect(raw.getByRole('heading', { level: 1 })).toHaveText('About ProfJero Connect');
     const text = await raw.locator('main').innerText();
-    for (const t of ['ProfJero Digital Studio', 'Benjamin Amoako (ProfJero)', 'Cape Coast, Ghana', '0531207256', 'profjero.org@gmail.com']) expect(text).toContain(t);
+    for (const t of ['ProfJero Digital Studio', 'Benjamin Amoako (ProfJero)', 'Cape Coast, Ghana', '0551365207', 'profjero.org@gmail.com']) expect(text).toContain(t);
     await expect(raw.locator('main a[href="https://profjerohub.pages.dev/"]').first()).toBeVisible();
     await expect(raw.locator('main a[href="https://profjero.pages.dev/"]').first()).toBeVisible();
     const types = (await raw.locator('script[type="application/ld+json"]').allTextContents()).map((j) => JSON.parse(j)['@type']);

@@ -136,6 +136,23 @@ async function businessDetails(env, ctx) {
 const clean = (v) => String(v ?? '').trim().replace(/[.\s]+$/, '');
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+/** Rewrites every "telephone" in a JSON-LD block (text can arrive in chunks). */
+function ldPhone(phone) {
+  const d = String(phone || '').replace(/\D/g, '');
+  const intl = d ? '+' + (d.startsWith('0') ? '233' + d.slice(1) : d) : '';
+  let buf = '';
+  return {
+    text(t) {
+      if (!intl) return;
+      buf += t.text;
+      if (!t.lastInTextNode) { t.remove(); return; }
+      const out = buf.replace(/"telephone":"[^"]*"/g, '"telephone":' + JSON.stringify(intl));
+      buf = '';
+      t.replace(out, { html: true });
+    },
+  };
+}
+
 async function fillBusiness(res, env, ctx) {
   const b = await businessDetails(env, ctx);
   if (!b) return res;
@@ -151,6 +168,9 @@ async function fillBusiness(res, env, ctx) {
     })
     .on('a[data-biz-mail]', { element(el) { const v = clean(b.email); if (v) el.setAttribute('href', 'mailto:' + v); } })
     .on('a[data-biz-tel]', { element(el) { const v = clean(b.phone); if (v) el.setAttribute('href', 'tel:' + v.replace(/\s+/g, '')); } })
+    .on('a[data-wa]', { element(el) { const v = clean(b.whatsapp); if (v) el.setAttribute('href', 'https://wa.me/' + v.replace(/\D/g, '')); } })
+    // Structured data: the phone from Settings → General, so search engines see the current number.
+    .on('script[type="application/ld+json"]', ldPhone(clean(b.phone)))
     .on('[data-biz-reg]', {
       element(el) {
         if (!reg) return;

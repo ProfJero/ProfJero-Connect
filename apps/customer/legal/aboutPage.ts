@@ -3,7 +3,7 @@
  * (readable without JavaScript and by search engines), like Terms and
  * Privacy. Business details are refreshed in the browser from Settings → General.
  */
-import { BUSINESS_DEFAULTS } from '../../../packages/shared/src/lib/business.ts';
+import { BUSINESS_DEFAULTS, intlPhone, waDigits } from '../../../packages/shared/src/lib/business.ts';
 import { ORGANIZATION_LD, renderPublicPage } from './legalPages.ts';
 
 const B = BUSINESS_DEFAULTS;
@@ -14,7 +14,7 @@ export const LINKS = {
   founder: 'https://profjero.pages.dev/',
   facebook: 'https://www.facebook.com/profile.php?id=61585853362550',
   tiktok: 'https://www.tiktok.com/@profjero',
-  whatsapp: 'https://wa.me/233531207256',
+  whatsapp: `https://wa.me/${waDigits(BUSINESS_DEFAULTS.phone)}`,
 } as const;
 
 export const FOUNDER = { name: 'Benjamin Amoako', alternateName: 'ProfJero' } as const;
@@ -36,7 +36,7 @@ export function organizationLd(siteUrl: string) {
     founder: { '@type': 'Person', name: FOUNDER.name, alternateName: FOUNDER.alternateName, url: LINKS.founder, sameAs: [LINKS.founder] },
     parentOrganization: { '@type': 'Organization', name: 'ProfJero Hub', url: LINKS.hub },
     sameAs: [LINKS.hub, LINKS.facebook, LINKS.tiktok],
-    contactPoint: { '@type': 'ContactPoint', contactType: 'customer support', email: B.email, telephone: '+233531207256', areaServed: 'GH', availableLanguage: 'English' },
+    contactPoint: { '@type': 'ContactPoint', contactType: 'customer support', email: B.email, telephone: intlPhone(B.phone), areaServed: 'GH', availableLanguage: 'English' },
   };
 }
 
@@ -78,7 +78,7 @@ export function renderAboutPage(opts: { apiUrl: string; siteUrl: string }): stri
   <section id="contact" aria-labelledby="contact-h"><h2 class="sec" id="contact-h">Contact us</h2>
   <address>
     Phone: <a data-biz-tel href="tel:${B.phone}">${biz('phone', B.phone)}</a><br />
-    WhatsApp: <a href="${LINKS.whatsapp}" rel="noopener">Chat on WhatsApp</a><br />
+    WhatsApp: <a data-wa href="${LINKS.whatsapp}" rel="noopener">Chat on WhatsApp</a><br />
     Email: <a data-biz-mail href="mailto:${B.email}">${biz('email', B.email)}</a><span data-biz-reg="line"></span>
   </address>
   <h3>Find us online</h3>
