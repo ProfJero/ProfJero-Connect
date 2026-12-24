@@ -485,6 +485,35 @@ test.describe('customer app', () => {
     await expect(page.getByRole('heading', { name: /Data delivered|Order received — pending/ })).toBeVisible({ timeout: 15_000 });
   });
 
+  test('after the automatic checks stop, "Check payment again" confirms a slow payment with one check per tap', async ({ page }) => {
+    await stuckGateway(page);
+    await page.addInitScript(() => { (window as unknown as { __pjCheckoutTiming: object }).__pjCheckoutTiming = { firstMs: 300, everyMs: 600, limitSeconds: 2 }; });
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0245556683');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    const checks: string[] = [];
+    page.on('request', (r) => { if (/\/public\/data\/orders\/pjd_[a-f0-9]+\/refresh$/.test(r.url())) checks.push(r.url()); });
+    await page.getByRole('button', { name: 'Pay GH₵4.60' }).click();
+    await expect(page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' })).toBeVisible();
+    await fetch(`${API}/__test/gateway?status=ongoing`);
+    const note = page.getByTestId('still-confirming');
+    await expect(note).toBeVisible({ timeout: 15_000 });
+    const again = note.getByRole('button', { name: 'Check payment again' });
+    await expect(again).toBeVisible({ timeout: 15_000 }); // the automatic checks have stopped
+    await page.waitForLoadState('networkidle');
+    const before = checks.length;
+    await again.click();
+    await expect(note.getByText(/Not confirmed yet/)).toBeVisible();
+    expect(checks.length - before, 'one check per tap').toBe(1);
+    await expect(again).toBeDisabled(); // a short pause between taps
+    // The customer approves late; the next tap moves on.
+    await fetch(`${API}/__test/paid`);
+    await expect(again).toBeEnabled({ timeout: 8000 });
+    await again.click();
+    await page.waitForURL(/\/data\/orders\/pjd_/, { timeout: 15_000 });
+    expect(await axeViolations(page)).toEqual([]);
+  });
+
   test('checkout gives up waiting after the time limit: reference and "still confirming" shown, then moves on by itself once paid', async ({ page }) => {
     await stuckGateway(page);
     await page.addInitScript(() => { (window as unknown as { __pjCheckoutTiming: object }).__pjCheckoutTiming = { firstMs: 300, everyMs: 500, limitSeconds: 3 }; });

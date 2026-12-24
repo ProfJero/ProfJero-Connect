@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Copy, Hourglass, Loader2 } from 'lucide-react';
+import { Check, Copy, Hourglass, Loader2, RefreshCw } from 'lucide-react';
 import { AccountContext } from '../../lib/account';
 import type { PaymentCheck } from '../../lib/paystack';
 
@@ -30,6 +30,22 @@ export function StillConfirming({
   const supportEmail = account?.config.supportEmail || SUPPORT_EMAIL_FALLBACK;
   const [copied, setCopied] = useState(false);
   const [checking, setChecking] = useState(true);
+  // After the automatic checks stop: one check per tap, with a short pause between taps.
+  const [manual, setManual] = useState<'idle' | 'checking' | 'not_yet' | 'error'>('idle');
+  const [cooling, setCooling] = useState(false);
+  const checkAgain = async () => {
+    if (manual === 'checking' || cooling) return;
+    setManual('checking');
+    try {
+      const r = await check();
+      if (r === 'paid') return paidRef.current();
+      setManual('not_yet');
+    } catch {
+      setManual('error');
+    }
+    setCooling(true);
+    window.setTimeout(() => setCooling(false), 5000);
+  };
   const paidRef = useRef(onPaid);
   useEffect(() => {
     paidRef.current = onPaid;
@@ -90,10 +106,24 @@ export function StillConfirming({
               {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
-          {checking && (
+          {checking ? (
             <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-amber-900/80 dark:text-amber-100/70">
               <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" /> Still checking. This page moves on by itself once it's confirmed.
             </p>
+          ) : (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void checkAgain()}
+                disabled={manual === 'checking' || cooling}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-900 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-950 disabled:opacity-60 dark:bg-amber-200 dark:text-amber-950 dark:hover:bg-amber-100"
+              >
+                {manual === 'checking' ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />}
+                {manual === 'checking' ? 'Checking…' : 'Check payment again'}
+              </button>
+              {manual === 'not_yet' && <span className="text-[11px] text-amber-900 dark:text-amber-100/90">Not confirmed yet. If you approved it on your phone, try again in a moment.</span>}
+              {manual === 'error' && <span className="text-[11px] text-amber-900 dark:text-amber-100/90">Couldn't check just now. Try again in a moment.</span>}
+            </div>
           )}
         </div>
       </div>
