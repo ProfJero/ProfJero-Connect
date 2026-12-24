@@ -32,8 +32,11 @@ import type {
 
 export function DashboardPage() {
   const navigate = useNavigate();
-  const [range, setRange] = useState<OverviewRange>('7');
-  const overviewApi = useApi<BusinessOverviewData>(`/admin/dashboard/overview?range=${range}`);
+  // A fresh start each year: the dashboard opens on this year (from 1 January, Ghana time).
+  const [range, setRange] = useState<OverviewRange>('year');
+  const [year, setYear] = useState(() => new Date().getUTCFullYear());
+  const yearsApi = useApi<{ years: number[] }>('/admin/reports/years');
+  const overviewApi = useApi<BusinessOverviewData>(`/admin/dashboard/overview?range=${range}${range === 'year' ? `&year=${year}` : ''}`);
   const dashApi = useApi<DashboardResponse>('/admin/dashboard');
   const walletsApi = useApi<WalletListResponse>('/admin/wallets');
   const senderQueueApi = useApi<PendingQueue>('/admin/sender-ids/queue');
@@ -137,7 +140,7 @@ export function DashboardPage() {
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Dashboard</h1>
           <p className="text-xs text-slate-600 mt-0.5">Every service at a glance: sales, profit, what needs you, and the latest activity.</p>
         </div>
-        <RangePicker value={range} onChange={setRange} />
+        <RangePicker value={range} onChange={setRange} year={year} years={yearsApi.data?.years} onYear={setYear} />
       </div>
       {error && (
         <div className="flex items-start gap-2.5 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">

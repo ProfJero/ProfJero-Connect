@@ -3,7 +3,7 @@ import { firestoreQuery } from '../lib/firestore';
 import { listProviderRecords } from '../repositories/providers';
 import type { Env } from '../types/env';
 import { getProviderGuardState } from './dataProviderGuard';
-import { getProfitReport } from './profitReport';
+import { currentYear, getProfitReport, getYearProfitReport } from './profitReport';
 import { getSettings } from './settings';
 import { getSupplierState } from './vasSupplier';
 
@@ -18,8 +18,9 @@ import { getSupplierState } from './vasSupplier';
  * 50 outside requests per run.
  */
 
-export type OverviewRange = 'today' | '7' | '30' | '90';
-export const OVERVIEW_RANGES: OverviewRange[] = ['today', '7', '30', '90'];
+/** 'year': a calendar year (this year unless `year` is given), by month. */
+export type OverviewRange = 'today' | '7' | '30' | '90' | 'year';
+export const OVERVIEW_RANGES: OverviewRange[] = ['today', '7', '30', '90', 'year'];
 
 export interface ServiceSummary {
   id: 'sms' | 'data' | 'checkers' | 'airtime';
@@ -67,6 +68,10 @@ export interface ActivityItem {
 
 export interface BusinessOverview {
   range: OverviewRange;
+  /** The calendar year shown (range 'year'). */
+  year: number | null;
+  /** The chart's rows: days, or months for a year. */
+  granularity: 'day' | 'month';
   from: string;
   to: string;
   profitVisible: boolean;
@@ -83,10 +88,15 @@ export interface BusinessOverview {
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const rate = (ok: number, bad: number) => (ok + bad > 0 ? ok / (ok + bad) : null);
 
-export async function getBusinessOverview(env: Env, range: OverviewRange, opts: { profitVisible: boolean }): Promise<BusinessOverview> {
-  const days = range === 'today' ? 1 : Number(range);
+export async function getBusinessOverview(env: Env, range: OverviewRange, opts: { profitVisible: boolean; year?: number }): Promise<BusinessOverview> {
+  const days = range === 'today' ? 1 : range === 'year' ? 0 : Number(range);
   const since = range === 'today' ? `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z` : undefined;
-  const [report, wallets, recent] = await Promise.all([getProfitReport(env, days, { since }), getWallets(env), getRecent(env)]);
+  const year = opts.year ?? currentYear();
+  const [report, wallets, recent] = await Promise.all([
+    range === 'year' ? getYearProfitReport(env, year) : getProfitReport(env, days, { since }),
+    getWallets(env),
+    getRecent(env),
+  ]);
   const pv = opts.profitVisible;
 
   const services: ServiceSummary[] = [
@@ -133,6 +143,8 @@ export async function getBusinessOverview(env: Env, range: OverviewRange, opts: 
 
   return {
     range,
+    year: range === 'year' ? year : null,
+    granularity: report.granularity,
     from: report.from,
     to: report.to,
     profitVisible: pv,

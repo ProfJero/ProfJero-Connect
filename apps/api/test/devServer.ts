@@ -18,6 +18,7 @@
  *   GET  /__test/stale-payment       a 3-day-old unpaid top-up (returns its reference)
  *   GET  /__test/email?failures=n    set the outgoing-email health record
  *   GET  /__test/notify?email=       three unread notifications for that customer's account
+ *   GET  /__test/seed-year           sample sales over this year and last (yearly report screenshots)
  *   GET  /__test/mtn?number=&status=&policy=  MTN number approval (not_approved|approved) and checkout policy
  */
 import { createServer } from 'node:http';
@@ -204,6 +205,43 @@ createServer(async (req, res) => {
       cloud.gatewayStatus.set(ref, 'abandoned');
       resetAlertsCache();
       res.writeHead(200, { 'content-type': 'text/plain', ...cors }).end(ref);
+      return;
+    }
+    if (url.pathname === '/__test/seed-year') {
+      // Sample sales spread over this year and last (screenshots of the yearly reports).
+      const projects = cloud.list('projects');
+      const names = ['Cape Coast Methodist Church', 'Adisadel Old Students', 'Kotokuraba Traders'];
+      names.forEach((name, i) => { if (!projects.some((p) => p.id === `sample_${i}`)) cloud.put(`projects/sample_${i}`, { name, status: 'active', createdAt: '2025-02-01T00:00:00.000Z' }); });
+      const thisYear = new Date().getUTCFullYear();
+      let n = 0;
+      for (const y of [thisYear - 1, thisYear]) {
+        const lastMonth = y === thisYear ? new Date().getUTCMonth() : 11;
+        for (let m = y === thisYear - 1 ? 1 : 0; m <= lastMonth; m++) {
+          const busy = 3 + ((m * 7 + y) % 6);
+          for (let k = 0; k < busy; k++) {
+            const day = String(2 + ((k * 5) % 25)).padStart(2, '0');
+            const at = `${y}-${String(m + 1).padStart(2, '0')}-${day}T1${k % 9}:00:00.000Z`;
+            const pid = `sample_${k % 3}`;
+            const id = `pjd_5a${String(y).slice(2)}${String(m).padStart(2, '0')}${String(k).padStart(2, '0')}0000000000000000`.slice(0, 28);
+            const big = k % 4 === 0;
+            const refunded = k === 3 && m % 3 === 0;
+            const replaced = k === 4 && m % 4 === 1;
+            cloud.put(`dataOrders/${id}`, {
+              projectId: pid, bundleId: big ? 'mtn_10gb' : 'mtn_2gb', bundleLabel: big ? 'MTN 10GB' : 'MTN 2GB', network: 'MTN', size: big ? '10GB' : '2GB', recipientNumber: '0240000000',
+              amountPesewas: big ? 4760 : 960, chargePesewas: big ? 4855 : 979, sellPriceGhs: big ? 47.6 : 9.6, providerCostGhs: big ? 40 : 8, provider: 'ordermart',
+              paymentStatus: 'paid', orderStatus: refunded ? 'refunded' : 'delivered', ...(replaced ? { resolution: 'replaced_manually' } : {}),
+              createdAt: at, completedAt: at, updatedAt: at,
+            });
+            if (k % 3 === 0) cloud.put(`payments/pjc_5a${y}${m}${k}`, { projectId: pid, status: 'success', amountPesewas: 5000 + k * 1000, chargePesewas: 5100 + k * 1020, units: 1700 + k * 300, createdAt: at, paidAt: at });
+            if (k % 2 === 0) cloud.put(`smsBatches/sb_5a${y}${m}${k}`, { projectId: pid, status: 'completed', totalUnitsCharged: 600 + k * 50, submittedCount: 600 + k * 50, failedCount: k % 5, createdAt: at });
+            if (m >= 5 && k % 3 === 1) cloud.put(`checkerOrders/pjc_ck${y}${m}${k}`, { projectId: pid, exam: 'bece', examName: 'BECE', quantity: 1, amountPesewas: 1200, chargePesewas: 1224, costGhs: 10, paymentStatus: 'paid', orderStatus: 'delivered', createdAt: at, deliveredAt: at });
+            n++;
+          }
+        }
+      }
+      const { resetProfitReportCache } = await import('../src/services/profitReport');
+      resetProfitReportCache();
+      res.writeHead(200, cors).end(`seeded ${n}`);
       return;
     }
     if (url.pathname === '/__test/notify') {
