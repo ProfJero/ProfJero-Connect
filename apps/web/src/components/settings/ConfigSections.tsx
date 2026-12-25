@@ -125,6 +125,9 @@ export function GeneralSection(props: SectionProps<GeneralSettings>) {
         <Field label="WhatsApp number" htmlFor="g-wa" hint="For the “Chat on WhatsApp” links (home and About pages). Leave empty to use the support phone.">
           <input id="g-wa" type="tel" maxLength={30} disabled={ro} value={v.whatsappNumber ?? ''} onChange={(e) => draft.set('whatsappNumber', e.target.value.trim() || null)} className={inputCls} placeholder="Same as support phone" />
         </Field>
+        <Field label="WhatsApp Channel link" htmlFor="g-wach" hint="Shown as “Follow our WhatsApp Channel” on the customer dashboard, receipts once paid, the home page and the footer. Leave empty to hide it everywhere.">
+          <input id="g-wach" type="url" inputMode="url" maxLength={200} disabled={ro} value={v.whatsappChannelUrl ?? ''} onChange={(e) => draft.set('whatsappChannelUrl', e.target.value.trim() || null)} className={inputCls} placeholder="https://whatsapp.com/channel/…" />
+        </Field>
         <div>
           <Toggle
             id="g-stats"

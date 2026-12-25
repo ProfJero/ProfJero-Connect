@@ -1,4 +1,5 @@
 import { whenActive } from '../../lib/activity';
+import { WhatsAppChannelRow } from '../../components/WhatsAppChannel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { Check, CheckCircle2, Copy, ExternalLink, GraduationCap, Hourglass, Loader2, MessageSquare, RotateCcw, ShieldAlert, XCircle } from 'lucide-react';
@@ -216,6 +217,8 @@ export function CheckerOrderPage() {
           {resend.note && <p role="status" className="text-xs text-slate-600 dark:text-slate-300">{resend.note}</p>}
         </div>
       )}
+
+      {order.paymentStatus === 'paid' && <WhatsAppChannelRow />}
 
       <dl className="mt-6 grid grid-cols-2 gap-x-4 gap-y-2 text-xs border-t border-slate-100 dark:border-slate-800 pt-4">
         <dt className="text-slate-500 dark:text-slate-400">Order ID</dt><dd className="font-mono text-slate-800 dark:text-slate-200 break-all">{order.id}</dd>

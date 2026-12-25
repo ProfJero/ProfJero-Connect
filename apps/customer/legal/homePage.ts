@@ -507,6 +507,7 @@ export function renderHomePage(opts: { apiUrl: string; siteUrl: string; publicAp
         <a class="btn soft sm" data-wa href="https://wa.me/${waDefault}" rel="noopener">${I.chat}WhatsApp</a>
         <a class="btn outline sm" data-biz-tel href="tel:${tel}">${I.call}<span data-biz="phone">${B.phone}</span></a>
         <a class="btn outline sm" data-biz-mail href="mailto:${B.email}">${I.mail}Email us</a>
+        <a class="btn wach sm" data-wach-wrap data-wach href="${B.whatsappChannel}" target="_blank" rel="noopener noreferrer">${I.chat}Follow our Channel</a>
       </div>
     </div>
     <div data-live="home-quotes" data-check hidden></div>

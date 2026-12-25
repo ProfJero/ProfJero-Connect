@@ -1,4 +1,5 @@
 import { whenActive } from '../../lib/activity';
+import { WhatsAppChannelRow } from '../../components/WhatsAppChannel';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Check, CheckCircle2, CircleDashed, Clock, Copy, CreditCard, Hourglass, Loader2, RefreshCw, RotateCcw, Wifi, XCircle } from 'lucide-react';
@@ -253,6 +254,8 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
           </button>
         </dd>
       </dl>
+
+      {paid && <WhatsAppChannelRow />}
 
       {guest && (
         <p className="mt-4 text-[11px] text-center text-slate-500 dark:text-slate-400">

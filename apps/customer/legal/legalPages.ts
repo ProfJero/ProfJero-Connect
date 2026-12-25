@@ -308,6 +308,12 @@ function liveScript(apiUrl: string): string {
       document.querySelectorAll('[data-biz-mail]').forEach(function(el){if(b.email) el.setAttribute('href','mailto:'+b.email);});
       document.querySelectorAll('[data-biz-tel]').forEach(function(el){if(b.phone) el.setAttribute('href','tel:'+b.phone.replace(/\\s+/g,''));});
       if(b.whatsapp) document.querySelectorAll('a[data-wa]').forEach(function(el){el.setAttribute('href','https://wa.me/'+b.whatsapp);});
+      if('whatsappChannel' in b){
+        var c=typeof b.whatsappChannel==='string'?b.whatsappChannel:'';
+        var ch=c.indexOf('https://whatsapp.com/channel/')===0||c.indexOf('https://www.whatsapp.com/channel/')===0?c:null;
+        document.querySelectorAll('a[data-wach]').forEach(function(el){if(ch) el.setAttribute('href',ch);});
+        document.querySelectorAll('[data-wach-wrap]').forEach(function(el){el.hidden=!ch;el.style.display=ch?'':'none';});
+      }
       var reg=clean(b.registrationNumber);
       if(reg) document.querySelectorAll('[data-biz-reg]').forEach(function(el){
         var k=el.getAttribute('data-biz-reg');

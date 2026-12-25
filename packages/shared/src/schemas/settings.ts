@@ -2,7 +2,7 @@ import { DataRoutingSettingsSchema, DEFAULT_DATA_ROUTING, type DataRoutingSettin
 import { CheckerSettingsSchema, DEFAULT_CHECKER_SETTINGS, type CheckerSettings } from './checkers';
 import { DEFAULT_SERVICE_SETTINGS, ServiceSettingsSchema, type ServiceSettings } from './services';
 import { AnnouncementSettingsSchema, DEFAULT_ANNOUNCEMENT_SETTINGS, type AnnouncementSettings } from './announcements';
-import { tidyAddress } from '../lib/business';
+import { DEFAULT_WHATSAPP_CHANNEL, WHATSAPP_CHANNEL_RE, tidyAddress } from '../lib/business';
 import { z } from 'zod';
 import { AdminRoleSchema, AdminStatusSchema } from './admin';
 import { ContentRulesSchema, DEFAULT_CONTENT_RULES } from '../lib/contentRules';
@@ -31,6 +31,14 @@ export const GeneralSettingsSchema = z.object({
   timezone: z.string().trim().min(1).max(60),
   /** WhatsApp number for the public "Chat on WhatsApp" link. Empty = use the support phone. */
   whatsappNumber: z.string().trim().max(30).nullable().default(null),
+  /** "Follow our WhatsApp Channel" link (dashboard card, receipts, home page, footer). Empty = hidden everywhere. */
+  whatsappChannelUrl: z
+    .string()
+    .trim()
+    .max(200)
+    .regex(WHATSAPP_CHANNEL_RE, 'Use a WhatsApp Channel link, like https://whatsapp.com/channel/…')
+    .nullable()
+    .default(DEFAULT_WHATSAPP_CHANNEL),
   /** Show the live "messages delivered / bundles delivered" strip on the home page. Off until the numbers look credible. */
   homeShowStats: z.boolean().default(false),
   /** Real customer testimonials. The home page section stays hidden while this is empty. */
@@ -185,6 +193,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
     address: null,
     timezone: 'Africa/Accra',
     whatsappNumber: null,
+    whatsappChannelUrl: DEFAULT_WHATSAPP_CHANNEL,
     homeShowStats: false,
     homeTestimonials: [],
   },

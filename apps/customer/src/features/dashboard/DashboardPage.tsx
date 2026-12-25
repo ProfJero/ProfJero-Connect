@@ -7,6 +7,7 @@ import { AccountOverview, AttentionStrip } from '../../components/dashboard/Acco
 import { RecentNotifications } from '../../components/dashboard/RecentNotifications';
 import { ApiBanner } from '../../components/dashboard/ApiBanner';
 import { useApi } from '../../lib/useApi';
+import { WhatsAppChannelCard } from '../../components/WhatsAppChannel';
 import type { SmsStats } from '../../lib/types';
 
 /**
@@ -22,6 +23,7 @@ export function DashboardPage() {
       <WelcomeHeader />
       <AttentionStrip />
       <ServiceLauncher />
+      <WhatsAppChannelCard />
       <AccountOverview />
 
       <section aria-labelledby="sms-detail" className="space-y-4">
