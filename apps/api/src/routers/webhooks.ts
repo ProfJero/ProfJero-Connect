@@ -22,6 +22,7 @@ import { confirmCheckerPayment, handleCheckerWebhookEvent, isCheckerOrderReferen
 import { noteWebhookReceived, supplierWebhookSecret } from '../services/vasSupplier';
 import { constantTimeEqual, hmacSha256Hex } from '../providers/data/http';
 import { currentBudget, withDeferredNotices } from '../lib/subrequests';
+import { firestoreBatchWrite } from '../lib/firestore';
 import type { Env } from '../types/env';
 
 export const webhooksRouter = new Hono<{ Bindings: Env }>();
@@ -87,6 +88,16 @@ async function handleArkeselReceipt(c: Context<{ Bindings: Env }>) {
       console.warn(
         `[arkesel webhook] no record for providerMessageId=${messageId} status=${statusStr}`,
       );
+      // Kept 30 days so admin can see delivery reports no message matched
+      // (e.g. a send whose result couldn't be recorded). One write; rare.
+      const now = new Date();
+      await firestoreBatchWrite(c.env, [{ path: `smsOrphanReports/${encodeURIComponent(messageId.slice(0, 200))}`, fields: {
+        providerMessageId: messageId.slice(0, 200),
+        status: recordStatus,
+        rawStatus: String(statusStr).slice(0, 40),
+        receivedAt: now.toISOString(),
+        expireAt: new Date(now.getTime() + 30 * 86_400_000).toISOString(),
+      } }]).catch(() => undefined);
       return c.json({ ok: true, applied: 0 });
     }
 

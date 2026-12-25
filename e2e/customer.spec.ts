@@ -1200,4 +1200,29 @@ test.describe('customer app', () => {
     await page.reload();
     await expect(page.getByRole('button', { name: /^Notifications/ })).toHaveAccessibleName('Notifications (1 unread)');
   });
+  test('Message History: after settlement, the customer sees exactly which messages never went out and resends only those, once', async ({ page }) => {
+    const email = await customerSignup(page, 'Resend Pharmacy');
+    const batchId = await (await fetch(`${API}/__test/stuck-sms?email=${encodeURIComponent(email)}`)).text();
+    await adminApi('POST', `/admin/sms/batches/${batchId}/settle`, { rows: [{ phone: '0241110001', status: 'Delivered' }, { phone: '0241110002', status: 'Delivered' }] });
+    await page.goto(`${CUSTOMER_URL}/messaging/history/${batchId}`);
+    const card = page.getByRole('region', { name: '2 messages were never sent' });
+    await expect(card).toBeVisible();
+    await card.getByRole('button', { name: 'Review and resend' }).click();
+    const list = card.getByRole('list', { name: 'Messages to resend' });
+    await expect(list.getByRole('listitem')).toHaveCount(2);
+    await expect(list).toContainText('Esi');
+    await expect(list).toContainText('Yaw');
+    await expect(list).not.toContainText('Ama');
+    await card.getByRole('button', { name: 'Resend 2 messages' }).click();
+    await expect(card.getByText(/uses 2 units from your wallet/)).toBeVisible();
+    expect((await axeViolations(page, 'resend card')).join('\n')).toBe('');
+    await card.getByRole('button', { name: 'Send now' }).click();
+    await expect(card.getByText('Sent again.')).toBeVisible();
+    await card.getByRole('link', { name: 'See the new send' }).click();
+    await expect(page).toHaveURL(new RegExp(`${batchId}__resend`));
+    // Back on the original: nothing left to resend.
+    await page.goto(`${CUSTOMER_URL}/messaging/history/${batchId}`);
+    await page.getByRole('region', { name: '2 messages were never sent' }).getByRole('button', { name: 'Review and resend' }).click();
+    await expect(page.getByText('Already sent again.')).toBeVisible();
+  });
 });

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { X, Copy, ChevronDown, ChevronUp } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { SettleUnknownPanel } from './SettleUnknownPanel';
 import { splitDateTime } from '../../lib/datetime';
 import type {
   SmsBatchDetailResponse,
@@ -33,9 +34,11 @@ interface Props {
   loading: boolean;
   error: Error | null;
   onClose: () => void;
+  /** After settling or resending: reload the batch. */
+  onChanged?: () => void;
 }
 
-export function SmsDetailsInspector({ detail, loading, error, onClose }: Props) {
+export function SmsDetailsInspector({ detail, loading, error, onClose, onChanged }: Props) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   // Whole panel hides when nothing is selected.
@@ -78,6 +81,7 @@ export function SmsDetailsInspector({ detail, loading, error, onClose }: Props) 
             detail={detail}
             expandedId={expandedId}
             setExpandedId={setExpandedId}
+            onChanged={onChanged}
           />
         )}
       </div>
@@ -89,10 +93,12 @@ function BatchDetailContent({
   detail,
   expandedId,
   setExpandedId,
+  onChanged,
 }: {
   detail: SmsBatchDetailResponse;
   expandedId: string | null;
   setExpandedId: (id: string | null) => void;
+  onChanged?: () => void;
 }) {
   const { batch, projectName, records } = detail;
   const { date, time } = splitDateTime(batch.createdAt);
@@ -116,6 +122,8 @@ function BatchDetailContent({
           <CopyButton text={batch.id} label="Copy batch ID" />
         </div>
       </div>
+
+      <SettleUnknownPanel batch={batch} records={records} onDone={() => onChanged?.()} />
 
       <div>
         <span className="text-[11px] font-medium text-slate-500 block mb-1">

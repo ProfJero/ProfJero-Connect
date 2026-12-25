@@ -1529,4 +1529,132 @@ await step("a super admin can mark an owner's sign-in email verified; it is audi
   assert.equal((await call('POST', '/admin/projects/nope/owner/verify-email', { token: root, body: {} })).status, 404);
 });
 
+// =====================================================================
+section('Unknown messages: no more "unknown" at the request limit; settling from the provider report; resending');
+// =====================================================================
+
+const LIVE_ENV = { ...h.env, SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } as Env;
+
+await step('Workers Free plan: a personalised send at the request limit leaves nothing "unknown" and sends each message once', async () => {
+  const { runCounted } = await import('../src/lib/subrequests');
+  const { sendSmsBatch } = await import('../src/services/sms');
+  const { normalizePhone } = await import('../src/lib/phone');
+  const list = numbers(80, 7000).slice(0, 60).map(normalizePhone);
+  const personalized = new Map(list.map((p, i) => [p, `Merry Christmas, friend number ${i}!`]));
+  const batchId = `t_personal_${Date.now()}`;
+  const calls0 = cloud.provider.calls;
+  await runCounted('test send', 50, () => sendSmsBatch(LIVE_ENV, { projectId: ama.pid, apiKeyId: null, senderId: 'AMASHOP', message: 'Merry Christmas, friend number {n}!', recipients: list, personalized, idempotencyKey: batchId, actor: 'test' }));
+  let runs = 1;
+  for (let i = 0; i < 30 && cloud.get(`smsBatches/${batchId}`)!.status === 'submitting'; i++) {
+    await runCounted('cron test', 50, () => resumeStalledBatches(LIVE_ENV));
+    runs++;
+  }
+  const recs = cloud.list('smsRecords').filter((x) => x.data.batchId === batchId);
+  assert.equal(recs.filter((x) => x.data.status === 'unknown').length, 0, 'no message left unknown');
+  assert.equal(recs.filter((x) => x.data.status === 'submitted').length, 60);
+  assert.ok(recs.every((x) => x.data.providerMessageId), 'every message keeps its provider ID');
+  assert.equal(cloud.provider.calls - calls0, 60, 'one provider call per message, none repeated');
+  assert.equal(cloud.get(`smsBatches/${batchId}`)!.status, 'completed');
+  assert.ok(runs > 1, 'it took more than one run, as on the free plan');
+  assertIntegrity();
+});
+
+/** A finished batch rewound to the 25 Dec state: every message unknown, no provider ID, units still held. */
+async function stuckBatch(recipients: string[]) {
+  const r = await call('POST', '/customer/sms/send', { token: ama.token, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'AMASHOP', message: 'Season greetings from Ama Shop', recipients }, env: { SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  await drainBackground();
+  const batchId = r.body.batch.id as string;
+  for (const x of cloud.list('smsRecords').filter((x) => x.data.batchId === batchId)) {
+    cloud.put(`smsRecords/${x.id}`, { ...x.data, status: 'unknown', unitsCharged: 0, unitsReleased: 0, providerMessageId: null, providerError: 'Delivery was interrupted; outcome unknown.' });
+  }
+  for (const t of cloud.list('walletTransactions')) if (t.data.batchId === batchId && t.data.type !== 'reserve') cloud.docs.delete(`walletTransactions/${t.id}`);
+  const ledger = cloud.list('walletTransactions').filter((t) => t.data.projectId === ama.pid);
+  cloud.put(`wallets/${ama.pid}`, { ...walletOf(ama.pid), availableUnits: ledger.reduce((s, t) => s + Number(t.data.availableDelta), 0), reservedUnits: ledger.reduce((s, t) => s + Number(t.data.reservedDelta), 0) });
+  cloud.put(`smsBatches/${batchId}`, { ...cloud.get(`smsBatches/${batchId}`)!, status: 'partial', submittedCount: 0, unknownCount: recipients.length, totalUnitsCharged: 0 });
+  assertIntegrity();
+  return batchId;
+}
+
+await step("settling from the provider's report: delivered are charged, failed and never-sent are returned, once; then only the never-sent are resent", async () => {
+  const nums = numbers(8, 8100).slice(0, 6);
+  const batchId = await stuckBatch(nums);
+  const local = (p: string) => '0' + p.replace(/^\+233/, '');
+  const rows = [
+    { phone: local(nums[0]), status: 'Delivered' },
+    { phone: nums[1], status: 'DELIVERED' },
+    { phone: local(nums[2]), status: 'Sent' },
+    { phone: local(nums[3]), status: 'Failed' },
+    { phone: '0209999999', status: 'Delivered' }, // someone else's message
+    { phone: 'Recipient', status: 'Status' }, // a header row
+  ];
+  const before = walletOf(ama.pid);
+  const viewer = await h.token('viewer', 'viewer@ops.example');
+  assert.equal((await call('POST', `/admin/sms/batches/${batchId}/settle`, { token: viewer, body: { rows } })).status, 403, 'viewers cannot settle');
+
+  const pv = await call('POST', `/admin/sms/batches/${batchId}/settle-preview`, { token: rootTok, body: { rows } });
+  assert.equal(pv.status, 200, JSON.stringify(pv.body));
+  assert.deepEqual([pv.body.charged, pv.body.returned, pv.body.notSent, pv.body.unmatchedRows, pv.body.unreadableRows], [3, 1, 2, 1, 1]);
+  assert.deepEqual(walletOf(ama.pid), before, 'a preview moves nothing');
+
+  const ap = await call('POST', `/admin/sms/batches/${batchId}/settle`, { token: rootTok, body: { rows } });
+  assert.equal(ap.status, 200, JSON.stringify(ap.body));
+  const w = walletOf(ama.pid);
+  assert.equal(Number(w.reservedUnits), Number(before.reservedUnits) - 6, 'all six units leave "reserved"');
+  assert.equal(Number(w.availableUnits), Number(before.availableUnits) + 3, 'three come back: one failed, two never sent');
+  const recs = cloud.list('smsRecords').filter((x) => x.data.batchId === batchId);
+  assert.equal(recs.filter((x) => x.data.status === 'delivered').length, 2);
+  assert.equal(recs.filter((x) => x.data.status === 'submitted').length, 1);
+  assert.equal(recs.filter((x) => x.data.notSent === true).length, 2);
+  const b = cloud.get(`smsBatches/${batchId}`)!;
+  assert.deepEqual([b.unknownCount, b.submittedCount, b.failedCount, b.status], [0, 3, 3, 'partial']);
+  assert.ok(cloud.list('auditLogs').some((d) => d.data.action === "Settled unknown messages from the provider's report" && d.data.targetId === batchId));
+  assert.ok(cloud.list('notifications').some((d) => d.id.includes(`sms_settled__${batchId}`) || d.data.title === '2 messages were not sent'));
+  assert.equal((await call('POST', `/admin/sms/batches/${batchId}/settle`, { token: rootTok, body: { rows } })).status, 409, 'a batch is settled once');
+  assertIntegrity();
+
+  // The customer sees exactly which messages were never sent.
+  const list = await call('GET', `/customer/sms/batches/${batchId}/unsent`, { token: ama.token });
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.body.pending.map((x: { recipient: string }) => x.recipient).sort(), [nums[4], nums[5]].map((p) => p.replace(/^\+/, '')).sort());
+  const other = await ready('kofi_settle', 'KOFIPAY', 50);
+  assert.equal((await call('GET', `/customer/sms/batches/${batchId}/unsent`, { token: other.token })).status, 404, "another customer can't see it");
+  assert.equal((await call('POST', `/customer/sms/batches/${batchId}/resend-unsent`, { token: other.token, body: {} })).status, 404);
+
+  const sent0 = cloud.provider.sent;
+  const avail0 = Number(walletOf(ama.pid).availableUnits);
+  const rs = await call('POST', `/customer/sms/batches/${batchId}/resend-unsent`, { token: ama.token, body: {}, env: { SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } });
+  assert.equal(rs.status, 200, JSON.stringify(rs.body));
+  await drainBackground();
+  assert.equal(rs.body.count, 2);
+  assert.equal(rs.body.batch.id, `${batchId}__resend`);
+  assert.equal(cloud.provider.sent - sent0, 2, 'only the two never-sent messages go out');
+  assert.equal(Number(walletOf(ama.pid).availableUnits), avail0 - 2, 'charged normally');
+  assert.equal(cloud.get(`smsBatches/${batchId}__resend`)!.resendOf, batchId);
+  // A second tap (or the admin doing it too) sends nothing more.
+  const again = await call('POST', `/customer/sms/batches/${batchId}/resend-unsent`, { token: ama.token, body: {}, env: { SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.replayed, true);
+  const adminAgain = await call('POST', `/admin/sms/batches/${batchId}/resend-unsent`, { token: rootTok, body: {}, env: { SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } });
+  assert.equal(adminAgain.status, 200);
+  await drainBackground();
+  assert.equal(cloud.provider.sent - sent0, 2, 'no duplicates');
+  const after = await call('GET', `/customer/sms/batches/${batchId}/unsent`, { token: ama.token });
+  assert.deepEqual([after.body.pending.length, after.body.resent.length, after.body.resendBatchId], [0, 2, `${batchId}__resend`]);
+  const detail = await call('GET', `/customer/sms/batches/${batchId}`, { token: ama.token });
+  assert.equal(detail.body.records.filter((r: { notSent?: boolean; resentBatchId?: string }) => r.notSent && r.resentBatchId).length, 2);
+  assertIntegrity();
+});
+
+await step('a file with none of the batch numbers is refused; delivery reports nobody matched are kept for 30 days', async () => {
+  const batchId = await stuckBatch(numbers(4, 8300).slice(0, 2));
+  const r = await call('POST', `/admin/sms/batches/${batchId}/settle`, { token: rootTok, body: { rows: [{ phone: '0209999999', status: 'Delivered' }] } });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error?.message ?? r.body.message ?? JSON.stringify(r.body), /match/);
+  const dlr = await call('GET', '/webhooks/arkesel/r/orphsec?sms_id=lost-123&status=DELIVERED', { env: { ARKESEL_WEBHOOK_SECRET: 'orphsec' } });
+  assert.equal(dlr.status, 200, JSON.stringify(dlr.body));
+  assert.equal(cloud.get('smsOrphanReports/lost-123')?.status, 'delivered');
+});
+
+
 finish('Features suite');

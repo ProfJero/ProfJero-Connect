@@ -98,7 +98,11 @@ const RULES: ActionRule[] = [
   { method: 'POST', pattern: /^\/admin\/sms\/reconcile$/, action: 'Ran reconciliation', category: 'system' },
   { method: 'POST', pattern: /^\/admin\/sms\/cleanup-orphans$/, action: 'Cleaned up orphan batches', category: 'system' },
   { method: 'POST', pattern: /^\/admin\/sms\/poll-status$/, action: 'Polled delivery status', category: 'system' },
+  { method: 'POST', pattern: /^\/admin\/sms\/batches\/([^/]+)\/settle$/, action: "Settled unknown messages from the provider's report", category: 'sms' },
+  { method: 'POST', pattern: /^\/admin\/sms\/batches\/([^/]+)\/resend-unsent$/, action: 'Resent never-sent messages', category: 'sms' },
 ];
+/** Previews change nothing. */
+const PREVIEW = [/^\/admin\/sms\/batches\/[^/]+\/settle-preview$/];
 
 /** Requests that change nothing worth auditing. */
 const SKIP = [/^\/admin\/alerts\/seen$/];
@@ -132,7 +136,7 @@ export const auditMiddleware: MiddlewareHandler<{ Bindings: Env; Variables: Auth
   const method = c.req.method;
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return next();
   const path = c.req.path;
-  if (SKIP.some((re) => re.test(path))) return next();
+  if (SKIP.some((re) => re.test(path)) || PREVIEW.some((re) => re.test(path))) return next();
 
   // Read the body before the handler; Hono caches the parsed JSON so the
   // handler's own c.req.json() still works.

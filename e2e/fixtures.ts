@@ -87,7 +87,12 @@ async function fakeFirebaseAuth(page: Page) {
     }
     if (url.includes('sendOobCode')) {
       const b = JSON.parse(body);
-      if (b.requestType === 'VERIFY_EMAIL' && b.idToken) verified.add(decodeJwt(b.idToken).email);
+      // The test inbox "clicks" the link a few seconds later, like a person would: instantly, the
+      // confirm page could move on before a test reads it.
+      if (b.requestType === 'VERIFY_EMAIL' && b.idToken) {
+        const who = decodeJwt(b.idToken).email as string;
+        setTimeout(() => verified.add(who), 5000);
+      }
       return ok({ kind: 'x', email: b.email ?? (b.idToken ? decodeJwt(b.idToken).email : '') });
     }
     if (url.includes('recaptchaConfig')) return ok({ recaptchaEnforcementState: [] });

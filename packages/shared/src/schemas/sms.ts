@@ -35,6 +35,10 @@ export const SmsRecordSchema = z.object({
   unitsReleased: z.number().int().nonnegative(),
   providerMessageId: z.string().nullable(),
   providerError: z.string().nullable(),
+  /** Settled as never sent (stopped before reaching the network): may be resent once. */
+  notSent: z.boolean().optional(),
+  /** The batch that resent this message, once resent. */
+  resentBatchId: z.string().nullable().optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -67,6 +71,13 @@ export const SmsBatchSchema = z.object({
   personalized: z.boolean().optional(),
   /** Set when the batch was sent by a scheduled campaign. */
   campaignId: z.string().nullable().optional(),
+  /** Set when "unknown" messages were settled from the provider's export. */
+  settlement: z
+    .object({ at: z.string(), by: z.string(), charged: z.number().int(), returned: z.number().int(), notSent: z.number().int(), unitsCharged: z.number().int(), unitsReturned: z.number().int() })
+    .nullable()
+    .optional(),
+  /** Set on a resend of never-sent messages: the batch they came from. */
+  resendOf: z.string().nullable().optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   completedAt: z.string().datetime().nullable(),

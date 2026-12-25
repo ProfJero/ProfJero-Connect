@@ -1,4 +1,4 @@
-import { subrequestsLeft, withReserve } from '../lib/subrequests';
+import { SubrequestBudgetError, subrequestsLeft, withReserve } from '../lib/subrequests';
 import { noteSenderIdUse } from './senderIds';
 import { applyLedgerEntries, ensureWallet } from './wallet';
 import {
@@ -259,7 +259,8 @@ export async function deliverBatch(env: Env, batchId: string, actor: string): Pr
     // sent (one call per distinct text) and settled (up to 5); never start one
     // that can't finish, so messages are never left "submitting". When too
     // few requests are left, free the lease so the next minute's job resumes.
-    const room = Math.min(subrequestsLeft(), 10_000) - CHUNK_OVERHEAD_REQUESTS;
+    // Each provider call costs 2 requests: the send and its log entry.
+    const room = Math.floor((Math.min(subrequestsLeft(), 20_000) - CHUNK_OVERHEAD_REQUESTS) / REQUESTS_PER_PROVIDER_CALL);
     const chunk = takeChunk(pending, room);
     if (chunk.length === 0) {
       await withReserve(() => firestoreUpdateDoc(env, 'smsBatches', batchId, { leaseUntil: new Date().toISOString() })).catch(() => undefined);
@@ -286,6 +287,8 @@ export async function deliverBatch(env: Env, batchId: string, actor: string): Pr
 
     // One provider call per distinct text (personalised chunks have many).
     const outcomes = new Map<string, SendResult>();
+    /** Recipients our own request-limit guard stopped before the call: they never left, so they go back to the queue. */
+    const notSent = new Set<string>();
     let catastrophic: string | null = null;
     const byText = new Map<string, string[]>();
     for (const r of chunk) byText.set(r.message, [...(byText.get(r.message) ?? []), r.recipient]);
@@ -296,12 +299,24 @@ export async function deliverBatch(env: Env, batchId: string, actor: string): Pr
         for (const o of res.results) outcomes.set(o.recipient, o);
         count({ prov_calls: 1, prov_ms: Date.now() - t0 });
       } catch (err) {
+        if (err instanceof SubrequestBudgetError) {
+          // Refused by our own guard before anything was sent.
+          for (const r of recipients) notSent.add(r);
+          continue;
+        }
         // We don't know which of these went out: unknown, units held.
         catastrophic = err instanceof Error ? err.message : 'Provider error';
         count({ prov_calls: 1, prov_ms: Date.now() - t0, prov_err: 1 });
       }
     }
-    await settleChunk(env, batch, chunk, outcomes, actor, catastrophic ?? 'No provider response for recipient', chunkNo);
+    // Settling may use the reserved requests: a chunk handed to the provider
+    // must always be recorded, or its messages would be left "unknown".
+    await withReserve(() => settleChunk(env, batch, chunk, outcomes, actor, catastrophic ?? 'No provider response for recipient', chunkNo, notSent));
+    if (notSent.size > 0) {
+      await withReserve(() => firestoreUpdateDoc(env, 'smsBatches', batchId, { leaseUntil: new Date().toISOString() })).catch(() => undefined);
+      console.log(`[sms] ${batchId}: ${notSent.size} message(s) back in the queue for the next run (request limit)`);
+      return;
+    }
   }
 
   records = await listRecordsForBatch(env, batchId);
@@ -318,6 +333,8 @@ export async function deliverBatch(env: Env, batchId: string, actor: string): Pr
  */
 /** Requests a chunk needs besides its provider calls: mark in flight (1) and settle (up to 5). */
 const CHUNK_OVERHEAD_REQUESTS = 6;
+/** A provider call is the send plus its providerRequests log entry. */
+export const REQUESTS_PER_PROVIDER_CALL = 2;
 
 /** The next records to send: at most CHUNK, with no more distinct texts than provider calls allowed. */
 export function takeChunk<T extends { message: string }>(pending: T[], providerCalls: number): T[] {
@@ -343,6 +360,7 @@ async function settleChunk(
   actor: string,
   missingReason: string,
   chunkNo?: number,
+  notSent: Set<string> = new Set(),
 ): Promise<void> {
   const now = new Date().toISOString();
   let confirm = 0;
@@ -352,7 +370,10 @@ async function settleChunk(
   for (const r of chunk) {
     const o = outcomes.get(r.recipient);
     let fields: Record<string, unknown>;
-    if (o?.status === 'submitted') {
+    if (!o && notSent.has(r.recipient)) {
+      // Never handed to the provider: back to the queue, units stay reserved.
+      fields = { status: 'queued' };
+    } else if (o?.status === 'submitted') {
       confirm += r.unitsPerMessage;
       fields = { status: 'submitted', unitsCharged: r.unitsPerMessage, providerMessageId: o.providerMessageId, providerError: null };
       tally.sms_submitted += 1;
@@ -376,7 +397,10 @@ async function settleChunk(
   // Records already settled by a concurrent attempt must not be settled
   // again: the deterministic ledger IDs (first record id in the chunk)
   // make the second commit abort.
-  const tag = chunkNo !== undefined ? `c${chunk[0].id.split('__r').pop()}` : `x${chunk[0].id.split('__r').pop()}`;
+  // Keyed on the first record this chunk actually settles: a record is
+  // settled once, so a re-queued record starting a later chunk can't collide.
+  const firstSettled = chunk.find((r) => !(notSent.has(r.recipient) && !outcomes.get(r.recipient))) ?? chunk[0];
+  const tag = chunkNo !== undefined ? `c${firstSettled.id.split('__r').pop()}` : `x${firstSettled.id.split('__r').pop()}`;
   const entries = [];
   if (confirm > 0) {
     entries.push({

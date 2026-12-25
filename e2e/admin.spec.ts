@@ -313,6 +313,38 @@ test.describe('admin dashboard', () => {
     await expect(page.getByText(/coming soon/i)).toHaveCount(0);
   });
 
+  test("SMS logs: settle a send whose results were lost from Arkesel's CSV export, with a preview first", async ({ page }) => {
+    const batchId = await (await fetch(`${API}/__test/stuck-sms`)).text();
+    await adminLogin(page);
+    await page.goto(`${ADMIN_URL}/sms-logs`);
+    await page.getByPlaceholder('Search by batch ID or message content...').fill(batchId);
+    await page.locator('tbody tr', { hasText: 'prescription is ready' }).first().click();
+    const inspector = page.locator('[data-purpose="details-drawer"]');
+    await expect(inspector.getByRole('heading', { name: '4 messages with no result from Arkesel' })).toBeVisible();
+    const csv = ['Recipient,Sender,Message,Status,Date', '0241110001,BOATENGRX,"Hello Ama, your prescription is ready.",Delivered,2026-12-25 07:01', '233241110002,BOATENGRX,"Hello Kojo, your prescription is ready.",Failed,2026-12-25 07:01', '0209999999,OTHER,"Not ours",Delivered,2026-12-25 07:02'].join('\n');
+    await inspector.locator('input[type=file]').setInputFiles({ name: 'arkesel.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await expect(inspector.getByRole('status').first()).toContainText('1 charged');
+    await expect(inspector.getByRole('status').first()).toContainText('1 not delivered');
+    await expect(inspector.getByRole('status').first()).toContainText('2 never sent');
+    await expect(inspector.getByRole('status').first()).toContainText('1 row in the file belongs to other sends');
+    expect((await axeViolations(page, 'settle panel')).join('\n')).toBe('');
+    // Nothing moved yet.
+    const before = (await adminApi('GET', `/admin/sms/batches/${batchId}`)) as { batch: { unknownCount: number } };
+    expect(before.batch.unknownCount).toBe(4);
+    await inspector.getByRole('button', { name: 'Settle 4 messages' }).click();
+    await expect(inspector.getByText(/Settled: 1 charged, 3 returned/)).toBeVisible();
+    const after = (await adminApi('GET', `/admin/sms/batches/${batchId}`)) as { batch: { unknownCount: number; settlement: { notSent: number } } };
+    expect(after.batch.unknownCount).toBe(0);
+    expect(after.batch.settlement.notSent).toBe(2);
+    await expect(inspector.getByRole('heading', { name: '2 messages were never sent' })).toBeVisible();
+    await inspector.getByRole('button', { name: 'Show what would be resent' }).click();
+    const toResend = inspector.getByRole('listitem');
+    await expect(toResend).toHaveCount(2);
+    await expect(toResend.filter({ hasText: '233241110003' })).toHaveCount(1);
+    await expect(toResend.filter({ hasText: '233241110004' })).toHaveCount(1);
+    await expect(toResend.filter({ hasText: '233241110001' })).toHaveCount(0);
+  });
+
   test('payments: re-check and close a stuck top-up with a reason', async ({ page }) => {
     const ref = await (await fetch(`${API}/__test/stale-payment`)).text();
     await adminLogin(page);

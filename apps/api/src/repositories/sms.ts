@@ -43,6 +43,8 @@ function parseBatch(id: string, d: Record<string, unknown>): SmsBatch {
     idempotencyKey: (d.idempotencyKey as string | null) ?? null,
     personalized: d.personalized === true,
     campaignId: (d.campaignId as string | null) ?? null,
+    ...(d.settlement && typeof d.settlement === 'object' ? { settlement: d.settlement as SmsBatch['settlement'] } : {}),
+    ...(typeof d.resendOf === 'string' ? { resendOf: d.resendOf } : {}),
     createdAt: String(d.createdAt),
     updatedAt: String(d.updatedAt),
     completedAt: (d.completedAt as string | null) ?? null,
@@ -64,6 +66,8 @@ function parseRecord(id: string, d: Record<string, unknown>): SmsRecord {
     unitsReleased: Number(d.unitsReleased ?? 0),
     providerMessageId: (d.providerMessageId as string | null) ?? null,
     providerError: (d.providerError as string | null) ?? null,
+    ...(d.notSent === true ? { notSent: true } : {}),
+    ...(typeof d.resentBatchId === 'string' ? { resentBatchId: d.resentBatchId } : {}),
     createdAt: String(d.createdAt),
     updatedAt: String(d.updatedAt),
   };

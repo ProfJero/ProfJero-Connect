@@ -16,6 +16,7 @@ import {
   listBatchesSince,
 } from '../../repositories/sms';
 import { sendSmsBatch } from '../../services/sms';
+import { getResendList, resendUnsent } from '../../services/smsSettle';
 import { composeSend } from '../../services/compose';
 import {
   paginateByCreatedAt,
@@ -65,6 +66,8 @@ function toCustomerRecord(r: SmsRecord) {
     unitsReleased: r.unitsReleased,
     // Plain reason only: the provider's own wording stays in admin logs.
     error: scrubProviderNames(r.providerError)?.replace(/\s*\(provider: [^)]*\)\s*$/, '') ?? null,
+    ...(r.notSent ? { notSent: true } : {}),
+    ...(r.resentBatchId ? { resentBatchId: r.resentBatchId } : {}),
     updatedAt: r.updatedAt,
   };
 }
@@ -235,6 +238,24 @@ router.get('/sms/batches/:id', async (c) => {
     batch: toCustomerBatch(batch),
     records: records.map(toCustomerRecord),
   });
+});
+
+/** GET /customer/sms/batches/:id/unsent — messages never sent (after a settlement), and which were resent. */
+router.get('/sms/batches/:id/unsent', async (c) => {
+  const list = await getResendList(c.env, c.req.param('id'), c.get('projectId')!);
+  return c.json(list);
+});
+
+/** POST /customer/sms/batches/:id/resend-unsent — one new send of exactly those messages, charged normally. */
+router.post('/sms/batches/:id/resend-unsent', async (c) => {
+  const projectId = c.get('projectId')!;
+  await durableLimit(c.env, `resend:${projectId}`, 5, 60, 'resends');
+  const out = await resendUnsent(c.env, c.req.param('id'), {
+    projectId,
+    actor: `customer:${c.get('customer')!.uid}`,
+    background: (work) => c.executionCtx.waitUntil(work),
+  });
+  return c.json({ batch: toCustomerBatch(out.batch), count: out.count, replayed: out.replayed });
 });
 
 /**

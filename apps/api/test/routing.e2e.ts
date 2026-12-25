@@ -1000,6 +1000,38 @@ await step('the every-minute job stays well under 50 outside requests in every m
   assert.deepEqual([...synced].sort(), ['dataplug', 'elitedata', 'ordermart']);
 });
 
+await step('the 6-hourly and 04:00 jobs stay at 35 outside requests or fewer, with plenty to clean up and every bundle changed', async () => {
+  const scheduled = worker.scheduled as (c: unknown, e: Env, x: unknown) => Promise<void>;
+  const old = new Date(Date.now() - 9 * 86_400_000).toISOString();
+  for (let i = 0; i < 450; i++) cloud.put(`providerRequests/old${i}`, { createdAt: old, expiresAt: old });
+  for (let i = 0; i < 450; i++) cloud.put(`monitorEvents/old${i}`, { createdAt: old, kind: 'request' });
+  for (let i = 0; i < 40; i++) cloud.put(`smsOrphanReports/o${i}`, { status: 'delivered', expireAt: old });
+  // Every stored bundle "changed" since the last sync.
+  for (const b of cloud.list('dataBundles')) cloud.put(`dataBundles/${b.id}`, { ...b.data, label: 'stale label', displayOrder: 999 });
+  const wasOn = subrequestTrace.enabled;
+  subrequestTrace.enabled = true;
+  const used: Record<string, number> = {};
+  try {
+    for (const cron of ['0 */6 * * *', '0 4 * * *']) {
+      clearRoutingMemo();
+      const from = subrequestTrace.runs.length;
+      await scheduled({ cron, scheduledTime: Date.UTC(2026, 0, 3, cron === '0 4 * * *' ? 4 : 6, 0), noRetry() {} }, h.env, { waitUntil() {}, passThroughOnException() {} });
+      const runs = subrequestTrace.runs.slice(from).filter((b) => b.label.startsWith('cron'));
+      used[cron] = Math.max(0, ...runs.map((b) => b.count));
+      assert.ok(runs.every((b) => !b.hitLimit), `${cron} hit the request limit`);
+    }
+  } finally {
+    subrequestTrace.enabled = wasOn;
+  }
+  console.log('    requests:', JSON.stringify(used));
+  assert.ok(cloud.list('dataBundles').length > 0, 'the sync had bundles to save');
+  for (const [cron, n] of Object.entries(used)) assert.ok(n <= 35, `${cron} used ${n} outside requests`);
+  assert.equal(cloud.list('providerRequests').filter((d) => d.id.startsWith('old')).length, 0, 'old provider logs deleted');
+  assert.equal(cloud.list('monitorEvents').filter((d) => d.id.startsWith('old')).length, 0, 'old monitor events deleted');
+  assert.equal(cloud.list('smsOrphanReports').length, 0, 'expired orphan reports deleted');
+  assert.ok(cloud.list('dataBundles').every((b) => b.data.label !== 'stale label'), 'every changed bundle was saved');
+});
+
 await step('Firestore usage: a measured day of background jobs stays well inside the free quota', async () => {
   const { resetSettingsCache } = await import('../src/services/settings');
   const usage = await import('../src/lib/usage');
