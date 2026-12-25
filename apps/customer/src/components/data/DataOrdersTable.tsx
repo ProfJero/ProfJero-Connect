@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { promoText } from '../../lib/promoText';
 import { Wifi } from 'lucide-react';
 import { DataOrderBadge } from './DataOrderBadge';
 import { TableScroll } from '../ui/TableScroll';
@@ -57,7 +58,7 @@ export function DataOrdersTable({
                     </Link>
                   </td>
                   <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">{formatPhone(o.recipientNumber)}</td>
-                  <td className="px-4 py-3 font-semibold text-slate-800 dark:text-slate-100">{formatGhs(o.amountGhs)}</td>
+                  <td className="px-4 py-3 font-semibold text-slate-800 dark:text-slate-100">{formatGhs(o.amountGhs)}{o.promo && <span className="block text-[10px] font-medium text-emerald-800 dark:text-emerald-300">{promoText(o.promo)}</span>}</td>
                   <td className="px-4 py-3"><DataOrderBadge order={o} /></td>
                   <td className="px-4 py-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">{formatDateTime(o.createdAt)}</td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">

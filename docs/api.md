@@ -96,6 +96,12 @@ Optional: `email` (receipt; defaults to the project email), `callbackUrl`
 (https), `method` (`mobile_money` | `card`). Units are added only when the
 payment gateway confirms the payment — never by this call.
 
+`promoCode` (optional): a promo code that is marked for API orders. Sale
+prices and codes don't apply to API top-ups unless the operator allows it;
+a code that can't be used is refused with `400 promo_code` and a reason.
+The server always works out the price from the package or units; a price
+sent in the request is ignored.
+
 9. Changelog
 
 ---

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PromoCodeField, SalePrice, type AppliedPromo, type PromoItem } from '../../components/ui/PromoCodeField';
+import { smsSale, usePublicPromotions } from '../../lib/promotions';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Lock, ArrowRight, Info, Check, Package, ShieldCheck, Receipt } from 'lucide-react';
 import {
@@ -80,6 +82,22 @@ export function AddFundsPage() {
         ? { name: `Custom amount (${custom.tierLabel})`, units: custom.units, price: custom.price }
         : null;
 
+  // Offers: a live sale, or a code if it's better. The server works it out again at checkout.
+  const { sales, codesAvailable } = usePublicPromotions();
+  const sale = summary ? smsSale(sales, summary.price, summary.units) : null;
+  const [promo, setPromo] = useState<AppliedPromo | null>(null);
+  const promoItem: PromoItem | null = !summary || !active ? null : active.kind === 'package' ? { service: 'sms', packageId: active.pkg.id } : { service: 'sms', amountGhs: summary.price };
+  const promoFor = JSON.stringify(promoItem);
+  const [promoKey, setPromoKey] = useState(promoFor);
+  if (promoKey !== promoFor) {
+    setPromoKey(promoFor);
+    setPromo(null);
+  }
+  const salePriceGhs = sale ? sale.pricePesewas / 100 : summary?.price ?? 0;
+  const codeBetter = promo && (promo.priceGhs < salePriceGhs || (promo.priceGhs === salePriceGhs && promo.bonusUnits > (sale?.bonusUnits ?? 0)));
+  const payGhs = codeBetter ? promo.priceGhs : salePriceGhs;
+  const bonusUnits = codeBetter ? promo.bonusUnits : sale?.bonusUnits ?? 0;
+
   // Warm the payment script so the secure window opens instantly.
   useEffect(() => preloadCheckout(), []);
 
@@ -105,8 +123,8 @@ export function AddFundsPage() {
       const res = await api.post<{ payment: CustomerPayment; checkoutUrl: string; accessCode?: string | null }>(
         '/customer/payments',
         active.kind === 'package'
-          ? { packageId: active.pkg.id, method }
-          : { amountGhs: summary.price, method },
+          ? { packageId: active.pkg.id, method, ...(promo ? { promoCode: promo.code } : {}) }
+          : { amountGhs: summary.price, method, ...(promo ? { promoCode: promo.code } : {}) },
         { idempotencyKey: keyRef.current.key },
       );
       const reference = res.payment.reference;
@@ -303,7 +321,7 @@ export function AddFundsPage() {
               ) : (
                 <>
                   <Lock className="w-3.5 h-3.5" strokeWidth={2} />
-                  <span>{summary ? `Pay ${formatGhs(summary.price)}` : 'Continue to Payment'}</span>
+                  <span>{summary ? `Pay ${formatGhs(payGhs)}` : 'Continue to Payment'}</span>
                   <ArrowRight className="w-3.5 h-3.5 ml-0.5" strokeWidth={2} />
                 </>
               )}
@@ -319,18 +337,23 @@ export function AddFundsPage() {
               {summary ? (
                 <dl className="space-y-2.5 text-xs">
                   <Row label="Package" value={summary.name} />
-                  <Row label="Units" value={summary.units.toLocaleString()} />
+                  <Row label="Units" value={bonusUnits ? `${summary.units.toLocaleString()} + ${bonusUnits.toLocaleString()} bonus` : summary.units.toLocaleString()} />
                   <Row label="Payment method" value={method === 'card' ? 'Card' : 'Mobile Money'} />
                   {wallet && (
                     <Row
                       label="Balance after top-up"
-                      value={`${(wallet.availableUnits + summary.units).toLocaleString()} units`}
+                      value={`${(wallet.availableUnits + summary.units + bonusUnits).toLocaleString()} units`}
                     />
                   )}
                   <div className="pt-3 mt-1 border-t border-slate-100 dark:border-slate-800 flex justify-between items-baseline">
                     <dt className="text-xs font-semibold text-slate-700 dark:text-slate-300">Total</dt>
-                    <dd className="text-lg font-extrabold text-slate-900 dark:text-slate-100">{formatGhs(summary.price)}</dd>
+                    <dd className="text-lg font-extrabold text-slate-900 dark:text-slate-100" data-testid="topup-total"><SalePrice priceGhs={payGhs} wasGhs={payGhs < summary.price ? summary.price : null} /></dd>
                   </div>
+                  {sale && !codeBetter && (sale.discountPesewas > 0 || sale.bonusUnits > 0) && (
+                    <p className="text-right text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                      {sale.badge ?? 'Offer'}: {sale.discountPesewas > 0 ? `you save ${formatGhs(sale.discountPesewas / 100)}` : `${sale.bonusUnits.toLocaleString()} bonus units`}
+                    </p>
+                  )}
                 </dl>
               ) : (
                 <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
@@ -338,6 +361,7 @@ export function AddFundsPage() {
                   Choose a package or enter an amount.
                 </p>
               )}
+              {codesAvailable && summary && <PromoCodeField item={promoItem} applied={promo} onChange={setPromo} />}
               <div className="mt-4 flex items-start gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                 <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" strokeWidth={2} />
                 <span>Payments are processed by a PCI-DSS compliant payment partner. We never see your card or wallet PIN.</span>

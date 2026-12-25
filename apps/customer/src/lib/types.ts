@@ -44,6 +44,7 @@ export interface CustomerPayment {
   packageId: string | null;
   units: number;
   amountGhs: number;
+  promo?: OrderPromoInfo | null;
   currency: string;
   status: PaymentStatus;
   createdAt: string;
@@ -237,6 +238,26 @@ export interface DataBundle {
   label: string;
   sellPriceGhs: number;
   displayOrder: number;
+  /** On sale now; the checkout works the price out again. */
+  sale?: SaleInfo | null;
+}
+
+export interface SaleInfo {
+  promotionId: string;
+  badge: string | null;
+  priceGhs: number;
+  wasGhs: number;
+  bonusUnits: number;
+}
+
+/** A discount on a paid order or top-up, for receipts. */
+export interface OrderPromoInfo {
+  code: string | null;
+  name: string;
+  badge: string | null;
+  bonusUnits: number;
+  fullPriceGhs: number;
+  discountGhs: number;
 }
 
 export interface DataCatalog {
@@ -258,6 +279,7 @@ export interface DataOrder {
   size: string;
   recipientNumber: string;
   amountGhs: number;
+  promo?: OrderPromoInfo | null;
   paymentStatus: 'pending' | 'paid' | 'failed' | 'abandoned';
   orderStatus: DataOrderStatus;
   message: string | null;

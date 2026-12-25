@@ -60,6 +60,7 @@ router.post('/data/orders', async (c) => {
     channels: body.method ? [body.method] : undefined,
     serviceChargePercent: payments.serviceChargePercent,
     acceptDeliveryRisk: body.acceptDeliveryRisk,
+    promoCode: body.promoCode,
   });
   return c.json({ order: toCustomerOrder(order), checkoutUrl, accessCode }, 201);
 });

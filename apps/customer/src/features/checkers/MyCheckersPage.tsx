@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { promoText } from '../../lib/promoText';
 import { Link, useNavigate } from 'react-router-dom';
 import { ChevronRight, GraduationCap, Inbox, Loader2, Search } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -84,7 +85,7 @@ function OrderRow({ order: o }: { order: CustomerCheckerOrder }) {
             <span className="font-mono">{displayPhone(o.phone)}</span> · {formatDateTime(o.createdAt)}
           </span>
         </span>
-        <span className="hidden sm:block text-sm font-semibold text-slate-800 dark:text-slate-100 tabular-nums">{formatGhs(o.amountGhs)}</span>
+        <span className="hidden sm:block text-sm font-semibold text-slate-800 dark:text-slate-100 tabular-nums text-right">{formatGhs(o.amountGhs)}{o.promo && <span className="block text-[10px] font-medium text-emerald-800 dark:text-emerald-300">{promoText(o.promo)}</span>}</span>
         <Badge tone={st.tone} label={st.label} />
         <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
       </Link>

@@ -591,4 +591,37 @@ test.describe('admin dashboard', () => {
     await expect(page.getByRole('button', { name: 'Pause' })).toHaveCount(0);
     await expect(page.getByLabel('Mode')).toBeDisabled();
   });
+
+  test('promotions: the margin check shows each item, below-cost rows in red block saving; save, list, report and end', async ({ page }) => {
+    await adminLogin(page);
+    await page.goto(`${ADMIN_URL}/promotions`);
+    await expect(page.getByRole('heading', { name: 'Promotions', level: 1 })).toBeVisible();
+    const form = page.getByRole('form', { name: 'New promotion' });
+    await form.getByLabel('Name (admin only)').fill('E2E admin sale');
+    await form.getByLabel('Badge next to the price (optional)').fill('Weekend');
+    await expect(form.getByLabel('Uses per customer')).toHaveValue('5');
+    await expect(form.getByLabel(/Also apply to API orders/)).not.toBeChecked();
+    await form.getByLabel('Percent (1–90)').fill('40');
+    const margin = page.getByRole('region', { name: 'Margin check' });
+    await expect(margin.getByRole('alert')).toContainText('below cost');
+    await expect(margin.getByRole('row', { name: /1GB/ }).first()).toContainText('Loss');
+    await expect(form.getByRole('button', { name: 'Save promotion' })).toBeDisabled();
+    expect((await axeViolations(page, 'promotions with a loss warning')).join('\n')).toBe('');
+    await form.getByLabel('Percent (1–90)').fill('1');
+    await expect(margin.getByRole('alert')).toHaveCount(0);
+    await form.getByRole('button', { name: 'Save promotion' }).click();
+    await expect(page.getByRole('status')).toContainText('Saved');
+    const row = page.getByRole('listitem').filter({ hasText: 'E2E admin sale' });
+    await expect(row).toContainText('1% off · Data bundles · 5 per customer');
+    await expect(row.getByText('Live')).toBeVisible();
+    await row.getByRole('button', { name: 'Report' }).click();
+    await expect(row).toContainText('Paid orders 0');
+    page.once('dialog', (d) => void d.accept());
+    await row.getByRole('button', { name: 'End now' }).click();
+    await expect(row.getByText('Ended')).toBeVisible();
+    // Audited.
+    const audit = (await adminApi('GET', '/admin/audit-logs?limit=20')) as { logs?: Array<{ action: string }>; items?: Array<{ action: string }> };
+    const actions = (audit.logs ?? audit.items ?? []).map((l) => l.action);
+    expect(actions).toContain('Ended a promotion');
+  });
 });

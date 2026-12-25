@@ -1,4 +1,5 @@
 import { whenActive } from '../../lib/activity';
+import { PromoRows } from '../../components/ui/PromoLine';
 import { WhatsAppChannelRow } from '../../components/WhatsAppChannel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
@@ -223,6 +224,7 @@ export function CheckerOrderPage() {
       <dl className="mt-6 grid grid-cols-2 gap-x-4 gap-y-2 text-xs border-t border-slate-100 dark:border-slate-800 pt-4">
         <dt className="text-slate-500 dark:text-slate-400">Order ID</dt><dd className="font-mono text-slate-800 dark:text-slate-200 break-all">{order.id}</dd>
         <dt className="text-slate-500 dark:text-slate-400">Paid</dt><dd className="text-slate-800 dark:text-slate-200">{formatGhs(order.amountGhs)}</dd>
+        <PromoRows promo={order.promo} dt="text-slate-500 dark:text-slate-400" dd="text-emerald-800 dark:text-emerald-300 font-semibold" />
         <dt className="text-slate-500 dark:text-slate-400">Phone</dt><dd className="text-slate-800 dark:text-slate-200">{displayPhone(order.phone)}</dd>
         <dt className="text-slate-500 dark:text-slate-400">Ordered</dt><dd className="text-slate-800 dark:text-slate-200">{formatDateTime(order.createdAt)}</dd>
       </dl>

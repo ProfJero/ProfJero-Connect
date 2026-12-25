@@ -1,3 +1,4 @@
+import { parseOrderPromo, type OrderPromo } from '../services/promotions';
 import {
   firestoreCreateDoc,
   firestoreGetDoc,
@@ -18,6 +19,7 @@ function parsePayment(id: string, data: Record<string, unknown>): Payment {
     units: Number(data.units ?? 0),
     amountPesewas: Number(data.amountPesewas ?? 0),
     ...(data.chargePesewas !== undefined && data.chargePesewas !== null ? { chargePesewas: Number(data.chargePesewas) } : {}),
+    ...(data.promo ? { promo: parseOrderPromo(data.promo) } : {}),
     currency: String(data.currency ?? 'GHS'),
     status: data.status as PaymentStatus,
     customerEmail: (data.customerEmail as string | null) ?? null,
@@ -68,6 +70,7 @@ export interface CreatePaymentArgs {
   units: number;
   amountPesewas: number;
   chargePesewas?: number;
+  promo?: OrderPromo | null;
   currency: string;
   customerEmail: string;
   authorizationUrl: string;
@@ -90,6 +93,7 @@ export async function createPayment(
       units: args.units,
       amountPesewas: args.amountPesewas,
       ...(args.chargePesewas !== undefined ? { chargePesewas: args.chargePesewas } : {}),
+      ...(args.promo ? { promo: args.promo, promoId: args.promo.promotionId } : {}),
       currency: args.currency,
       status: 'pending',
       customerEmail: args.customerEmail,

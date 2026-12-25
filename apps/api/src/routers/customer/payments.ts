@@ -75,6 +75,7 @@ router.post('/payments', async (c) => {
     reference,
     channels: body.method ? [body.method] : undefined,
     serviceChargePercent: paySettings.serviceChargePercent,
+    promos: { code: body.promoCode, viaApi: false },
   });
 
   return c.json(

@@ -18,6 +18,7 @@ import {
   GraduationCap,
   Bell,
   Megaphone,
+  BadgePercent,
 } from 'lucide-react';
 
 export interface NavLeaf {
@@ -89,6 +90,7 @@ export const navEntries: NavEntry[] = [
       },
       { label: 'Results Checkers', icon: GraduationCap, path: '/checkers' },
       { label: 'Pricing', icon: Tag, path: '/pricing' },
+      { label: 'Promotions', icon: BadgePercent, path: '/promotions', roles: ['super_admin', 'admin', 'finance'] },
       // Future: Airtime, Voice
     ],
   },

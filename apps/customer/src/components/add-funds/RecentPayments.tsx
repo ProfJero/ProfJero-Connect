@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { promoText } from '../../lib/promoText';
 import { Link } from 'react-router-dom';
 import { History } from 'lucide-react';
 import { Badge } from '../ui/Badge';
@@ -54,7 +55,7 @@ export function RecentPayments() {
               <li key={p.reference} className="px-5 py-3 flex items-center justify-between gap-3 text-xs">
                 <div className="min-w-0">
                   <div className="font-semibold text-slate-800 dark:text-slate-100">
-                    {formatGhs(p.amountGhs)} · {p.units.toLocaleString()} units
+                    {formatGhs(p.amountGhs)} · {p.units.toLocaleString()} units{p.promo ? ` · ${promoText(p.promo)}` : ''}
                   </div>
                   <div className="text-[11px] text-slate-500 dark:text-slate-500">{formatDateTime(p.createdAt)}</div>
                 </div>

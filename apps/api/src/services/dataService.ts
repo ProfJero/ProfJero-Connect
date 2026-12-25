@@ -1,3 +1,4 @@
+import { livePromotions, saleFor } from './promotions';
 import { firestoreBatchWrite, type FirestoreWrite } from '../lib/firestore';
 import {
   DEFAULT_DATA_MARKUP_PERCENT,
@@ -153,6 +154,7 @@ export async function syncBundlesFromProvider(env: Env): Promise<{
  */
 export async function getCustomerCatalog(env: Env): Promise<CustomerDataBundle[]> {
   const bundles = await listCustomerVisibleBundles(env);
+  const promos = await livePromotions(env);
   return bundles.map((b) => ({
     id: b.id,
     network: b.network,
@@ -160,6 +162,7 @@ export async function getCustomerCatalog(env: Env): Promise<CustomerDataBundle[]
     label: b.label,
     sellPriceGhs: b.sellPriceGhs,
     displayOrder: b.displayOrder,
+    sale: saleFor(promos, { service: 'data', pricePesewas: Math.round(b.sellPriceGhs * 100), network: b.network, bundleId: b.id }),
   }));
 }
 

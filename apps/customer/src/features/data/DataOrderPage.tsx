@@ -1,4 +1,5 @@
 import { whenActive } from '../../lib/activity';
+import { PromoRows } from '../../components/ui/PromoLine';
 import { WhatsAppChannelRow } from '../../components/WhatsAppChannel';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -238,6 +239,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
         <dd className="text-right"><span className={cn('px-1.5 py-px rounded text-[10px] font-bold', networkStyle(order.network).chip)}>{order.network}</span></dd>
         <dt className="text-slate-500 dark:text-slate-400">Amount</dt>
         <dd className="text-right font-semibold text-slate-800 dark:text-slate-100">{formatGhs(order.amountGhs)}</dd>
+        <PromoRows promo={order.promo} dt="text-slate-500 dark:text-slate-400" dd="text-right text-emerald-800 dark:text-emerald-300 font-semibold" />
         <dt className="text-slate-500 dark:text-slate-400">Ordered</dt>
         <dd className="text-right text-slate-700 dark:text-slate-200">{formatDateTime(order.createdAt)}</dd>
         {order.completedAt && (

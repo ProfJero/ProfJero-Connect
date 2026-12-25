@@ -5,6 +5,8 @@ import { detectGhanaNetwork } from '@profjero/shared/networks';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PaymentMethodSelector } from '../../components/add-funds/PaymentMethodSelector';
 import { api, ApiError, errorMessage, newIdempotencyKey } from '../../lib/api';
+import { PromoCodeField, SalePrice, type AppliedPromo } from '../../components/ui/PromoCodeField';
+import { usePromoCodesAvailable } from '../../lib/promotions';
 import { classifyGateway, openCheckout, preloadCheckout, type PaymentCheck } from '../../lib/paystack';
 import { StillConfirming } from '../../components/checkout/StillConfirming';
 import { useApi } from '../../lib/useApi';
@@ -52,6 +54,7 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
   const apiBase = guest ? '/public/data' : '/customer/data';
   const orderPath = (id: string) => (guest ? `/data/orders/${id}` : `/services/data/orders/${id}`);
   const catalog = useApi<DataCatalog>(`${apiBase}/bundles`);
+  const codesAvailable = usePromoCodesAvailable();
   const nightMessage = useActiveNightNotice(catalog.data?.nightNotice);
   const [email, setEmail] = useState('');
   const [closedNote, setClosedNote] = useState<string | null>(null);
@@ -76,6 +79,9 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
   const validNumber = isGhanaMobile(number);
   const detected = validNumber ? detectGhanaNetwork(number) : null;
   const selectedBundle = bundles.find((b) => b.id === bundleId) ?? null;
+  const [promo, setPromo] = useState<AppliedPromo | null>(null);
+  const appliedPromo = promo && selectedBundle && promo.priceGhs < (selectedBundle.sale?.priceGhs ?? selectedBundle.sellPriceGhs) ? promo : null;
+  const totalGhs = selectedBundle ? (appliedPromo?.priceGhs ?? selectedBundle.sale?.priceGhs ?? selectedBundle.sellPriceGhs) : null;
   const activeNetwork = selectedBundle?.networkKey ?? pickedNetwork ?? detected ?? networks[0] ?? null;
   const shown = bundles
     .filter((b) => b.networkKey === activeNetwork)
@@ -146,6 +152,7 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
           bundleId: selectedBundle.id,
           recipientNumber: number,
           method,
+          ...(promo ? { promoCode: promo.code } : {}),
           ...(needsRisk && riskOk ? { acceptDeliveryRisk: true } : {}),
           ...(guest && email.trim() ? { email: email.trim() } : {}),
         },
@@ -289,7 +296,7 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
               ) : (
                 <div role="radiogroup" aria-label={`${activeNetwork} bundles`} className="mt-4 grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
                   {shown.map((b) => (
-                    <BundleCard key={b.id} bundle={b} selected={b.id === bundleId} onSelect={() => { setBundleId(b.id); setError(null); preloadCheckout(); }} />
+                    <BundleCard key={b.id} bundle={b} selected={b.id === bundleId} onSelect={() => { setBundleId(b.id); setPromo(null); setError(null); preloadCheckout(); }} />
                   ))}
                 </div>
               )}
@@ -333,8 +340,16 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
               </dl>
               <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-baseline justify-between">
                 <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Total</span>
-                <span className="text-2xl font-extrabold text-slate-900 dark:text-slate-100">{selectedBundle ? formatGhs(selectedBundle.sellPriceGhs) : '—'}</span>
+                <span className="text-2xl font-extrabold text-slate-900 dark:text-slate-100" data-testid="data-total">
+                  {selectedBundle && totalGhs !== null ? <SalePrice priceGhs={totalGhs} wasGhs={totalGhs < selectedBundle.sellPriceGhs ? selectedBundle.sellPriceGhs : null} /> : '—'}
+                </span>
               </div>
+              {selectedBundle?.sale && !appliedPromo && (
+                <p className="mt-1 text-right text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">{selectedBundle.sale.badge ?? 'Offer'}: you save {formatGhs(selectedBundle.sellPriceGhs - selectedBundle.sale.priceGhs)}</p>
+              )}
+              {codesAvailable && (
+                <PromoCodeField item={selectedBundle ? { service: 'data', bundleId: selectedBundle.id } : null} applied={promo} onChange={setPromo} phone={validNumber ? normalizePhone(number) : undefined} />
+              )}
 
               {mismatch && selectedBundle && (
                 <div className="mt-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30">
@@ -405,7 +420,7 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
                 className="mt-4 w-full inline-flex items-center justify-center gap-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold px-4 py-3 rounded-xl shadow-sm transition disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" strokeWidth={2.5} />}
-                {selectedBundle ? `Pay ${formatGhs(selectedBundle.sellPriceGhs)}` : 'Choose a bundle'}
+                {selectedBundle && totalGhs !== null ? `Pay ${formatGhs(totalGhs)}` : 'Choose a bundle'}
               </button>
               <p className="mt-2 text-[10px] text-center text-slate-500 dark:text-slate-400 inline-flex w-full items-center justify-center gap-1">
                 <ShieldCheck className="w-3 h-3" strokeWidth={2} /> Secure payment window opens right here.
@@ -474,13 +489,13 @@ function Row({ label, value, mono }: { label: string; value: string; mono?: bool
 
 function BundleCard({ bundle: b, selected, onSelect }: { bundle: DataBundle; selected: boolean; onSelect: () => void }) {
   const gb = sizeGb(b.size);
-  const perGb = gb && gb >= 1 ? b.sellPriceGhs / gb : null;
+  const perGb = gb && gb >= 1 ? (b.sale?.priceGhs ?? b.sellPriceGhs) / gb : null;
   return (
     <button
       type="button"
       role="radio"
       aria-checked={selected}
-      aria-label={`${b.size} for ${formatGhs(b.sellPriceGhs)}`}
+      aria-label={`${b.size} for ${formatGhs(b.sale?.priceGhs ?? b.sellPriceGhs)}${b.sale ? `, was ${formatGhs(b.sellPriceGhs)}` : ''}`}
       onClick={onSelect}
       className={cn(
         'relative text-left rounded-xl border p-3.5 transition-all',
@@ -496,7 +511,8 @@ function BundleCard({ bundle: b, selected, onSelect }: { bundle: DataBundle; sel
       )}
       <span className="block text-xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">{b.size}</span>
       <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">{b.label}</span>
-      <span className="mt-2 block text-sm font-bold text-emerald-700 dark:text-emerald-300">{formatGhs(b.sellPriceGhs)}</span>
+      {b.sale && <span className="inline-block mt-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-100">{b.sale.badge ?? 'Offer'}</span>}
+      <SalePrice className="mt-1.5 block text-sm font-bold text-emerald-700 dark:text-emerald-300" priceGhs={b.sale?.priceGhs ?? b.sellPriceGhs} wasGhs={b.sale ? b.sellPriceGhs : null} />
       {perGb !== null && <span className="block text-[10px] text-slate-500 dark:text-slate-400">{formatGhs(perGb)} per GB</span>}
     </button>
   );

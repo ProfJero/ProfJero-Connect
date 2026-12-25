@@ -1,3 +1,4 @@
+import { CustomerPromoSchema, OrderPromoSchema } from './promotions';
 import { z } from 'zod';
 
 // ─────────────────────────────────────────────────────────────────────
@@ -83,6 +84,10 @@ export const DataOrderSchema = z.object({
    */
   chargePesewas: z.number().int().nonnegative().optional(),
   serviceChargePesewas: z.number().int().nonnegative().optional(),
+  /** The promotion used, if any (amountPesewas is already the promo price). */
+  promo: OrderPromoSchema.nullable().optional(),
+  /** The promotion's ID on its own, for finding its orders. */
+  promoId: z.string().nullable().optional(),
   /** Gateway access code for the in-page payment window. */
   accessCode: z.string().nullable().optional(),
   /** Bought without an account (tracked by order ID or phone number). */
@@ -165,6 +170,8 @@ export const CustomerDataOrderSchema = z.object({
   size: z.string(),
   recipientNumber: z.string(),
   amountGhs: z.number().nonnegative(),
+  /** The offer applied (amountGhs is already the discounted price). */
+  promo: CustomerPromoSchema.nullable().optional(),
   paymentStatus: DataPaymentStatusSchema,
   orderStatus: DataOrderStatusSchema,
   /** Customer-safe explanation for failed / refunded / delayed orders. */
@@ -187,6 +194,8 @@ export const CreateDataOrderInputSchema = z.object({
    * to buy (only when admin allows that; delivery may fail and is refunded).
    */
   acceptDeliveryRisk: z.boolean().optional(),
+  /** A promo code the buyer typed (the server works out the price). */
+  promoCode: z.string().trim().max(24).optional(),
 });
 export type CreateDataOrderInput = z.infer<typeof CreateDataOrderInputSchema>;
 
@@ -330,6 +339,8 @@ export const CustomerDataBundleSchema = z.object({
   label: z.string(),
   sellPriceGhs: z.number().nonnegative(),
   displayOrder: z.number().int(),
+  /** On sale now: the sale price and badge (limits are checked at checkout). */
+  sale: z.object({ promotionId: z.string(), badge: z.string().nullable(), priceGhs: z.number(), wasGhs: z.number(), bonusUnits: z.number() }).nullable().optional(),
 });
 export type CustomerDataBundle = z.infer<typeof CustomerDataBundleSchema>;
 

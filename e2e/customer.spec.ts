@@ -1406,4 +1406,59 @@ test.describe('customer app', () => {
       await adminApi('PUT', '/admin/settings/general', { ...general, whatsappChannelUrl: def });
     }
   });
+
+  test('promotions: sale price crossed out with its badge, a code at checkout, the discount on the receipt; accessible in light and dark', async ({ page }) => {
+    const live = { startsAt: new Date(Date.now() - 60_000).toISOString(), endsAt: new Date(Date.now() + 3_600_000).toISOString() };
+    const sale = (await adminApi('POST', '/admin/promotions', { ...live, name: 'E2E sale', kind: 'sale', badge: 'Test offer', discountType: 'percent', value: 2, service: 'data', networks: ['MTN'] })) as { promotion: { id: string } };
+    const code = (await adminApi('POST', '/admin/promotions', { ...live, name: 'E2E code', kind: 'code', code: 'E2ESAVE', discountType: 'fixed', value: 0.15, service: 'data', networks: ['MTN'] })) as { promotion: { id: string } };
+    try {
+      await page.route('https://js.paystack.co/**', (route) =>
+        route.fulfill({
+          contentType: 'application/javascript',
+          body: `window.PaystackPop = function () {};
+            window.PaystackPop.prototype.resumeTransaction = function (code, cb) {
+              fetch('${API}/__test/paid').then(function () { setTimeout(function () { cb.onSuccess({ reference: code }); }, 50); });
+            };`,
+        }),
+      );
+      await page.goto(`${CUSTOMER_URL}/data`);
+      await page.getByLabel('Phone number').fill('0245556691');
+      const bundle = page.getByRole('radio', { name: '1GB for GH₵4.51, was GH₵4.60' });
+      await expect(bundle).toBeVisible();
+      await expect(bundle.getByText('Test offer')).toBeVisible();
+      await bundle.click();
+      await expect(page.getByTestId('data-total')).toContainText('GH₵4.51');
+      await expect(page.getByText('Test offer: you save GH₵0.09')).toBeVisible();
+      // A wrong code says why and changes nothing.
+      await page.getByRole('button', { name: 'Have a promo code?' }).click();
+      await page.getByLabel('Promo code').fill('nope123');
+      await page.getByRole('button', { name: 'Apply' }).click();
+      await expect(page.getByText("That code isn't valid.")).toBeVisible();
+      expect((await axeViolations(page, 'data checkout with promo code box')).join('\n')).toBe('');
+      await page.emulateMedia({ colorScheme: 'dark' });
+      expect((await axeViolations(page, 'data checkout with promo code box, dark')).join('\n')).toBe('');
+      await page.emulateMedia({ colorScheme: 'light' });
+      // The real code is better than the sale, so it wins.
+      await page.getByLabel('Promo code').fill('e2esave');
+      await page.getByRole('button', { name: 'Apply' }).click();
+      await expect(page.getByTestId('promo-applied')).toContainText('E2ESAVE saves you GH₵0.15');
+      await expect(page.getByTestId('data-total')).toContainText('GH₵4.45');
+      await page.getByRole('button', { name: 'Pay GH₵4.45' }).click();
+      await page.waitForURL(/\/data\/orders\/pjd_/);
+      await expect(page.getByRole('heading', { name: /Data delivered|Order received — pending/ })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId('receipt-discount')).toHaveText('E2E code (E2ESAVE): \u2212GH₵0.15');
+      await expect(page.getByText('GH₵4.45').first()).toBeVisible();
+      // Never a service charge in our pages.
+      await expect(page.getByText(/service charge/i)).toHaveCount(0);
+      // The server charged what the page showed (the 2% is added only at Paystack).
+      const orderId = page.url().split('/').pop()!;
+      const order = (await (await fetch(`${API}/public/data/orders/${orderId}`)).json()) as { order: { amountGhs: number; promo?: { code: string; fullPriceGhs: number } } };
+      expect([order.order.amountGhs, order.order.promo?.code, order.order.promo?.fullPriceGhs]).toEqual([4.45, 'E2ESAVE', 4.6]);
+    } finally {
+      await adminApi('POST', `/admin/promotions/${sale.promotion.id}/end`);
+      await adminApi('POST', `/admin/promotions/${code.promotion.id}/end`);
+    }
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await expect(page.getByRole('radio', { name: /^1GB for GH₵4\.60$/ })).toBeVisible();
+  });
 });

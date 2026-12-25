@@ -23,6 +23,8 @@ export const CustomerInitiatePaymentRequestSchema = z
     amountGhs: z.number().positive().max(10_000_000).optional(),
     /** Pre-selects the checkout channel. Omit to offer every channel. */
     method: z.enum(['mobile_money', 'card']).optional(),
+    /** A promo code the buyer typed (the server works out the price). */
+    promoCode: z.string().trim().max(24).optional(),
   })
   .refine((d) => (d.packageId ? 1 : 0) + (d.units !== undefined ? 1 : 0) + (d.amountGhs !== undefined ? 1 : 0) === 1, {
     message: 'Provide exactly one of packageId, amountGhs or units.',
