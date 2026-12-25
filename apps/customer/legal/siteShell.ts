@@ -44,7 +44,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .btn.soft:hover{background:var(--soft-2)}
 .btn.wach{background:#15803d;color:#fff;border-color:#15803d}
 .btn.wach:hover{background:#166534}
-footer.site a.wach{color:#86efac;font-weight:600}
+footer.site a.wach{font-weight:600}
 .btn.outline{background:var(--card);color:var(--text);border-color:var(--line-strong)}
 .btn.outline:hover{border-color:var(--brand)}
 .btn.sm{min-height:40px;padding:8px 14px;font-size:15px;border-radius:10px}
