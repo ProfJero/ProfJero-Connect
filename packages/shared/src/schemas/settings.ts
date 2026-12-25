@@ -1,6 +1,7 @@
 import { DataRoutingSettingsSchema, DEFAULT_DATA_ROUTING, type DataRoutingSettings } from './dataProviders';
 import { CheckerSettingsSchema, DEFAULT_CHECKER_SETTINGS, type CheckerSettings } from './checkers';
 import { DEFAULT_SERVICE_SETTINGS, ServiceSettingsSchema, type ServiceSettings } from './services';
+import { AnnouncementSettingsSchema, DEFAULT_ANNOUNCEMENT_SETTINGS, type AnnouncementSettings } from './announcements';
 import { tidyAddress } from '../lib/business';
 import { z } from 'zod';
 import { AdminRoleSchema, AdminStatusSchema } from './admin';
@@ -147,7 +148,7 @@ export const SecuritySettingsSchema = z.object({
 });
 export type SecuritySettings = z.infer<typeof SecuritySettingsSchema>;
 
-export const SETTINGS_SECTIONS = ['general', 'sms', 'payments', 'notifications', 'security', 'dataRouting', 'checkers', 'services'] as const;
+export const SETTINGS_SECTIONS = ['general', 'sms', 'payments', 'notifications', 'security', 'dataRouting', 'checkers', 'services', 'announcements'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export const SettingsSchemas = {
@@ -159,6 +160,7 @@ export const SettingsSchemas = {
   dataRouting: DataRoutingSettingsSchema,
   checkers: CheckerSettingsSchema,
   services: ServiceSettingsSchema,
+  announcements: AnnouncementSettingsSchema,
 } as const;
 
 export interface PlatformSettings {
@@ -170,6 +172,7 @@ export interface PlatformSettings {
   dataRouting: DataRoutingSettings;
   checkers: CheckerSettings;
   services: ServiceSettings;
+  announcements: AnnouncementSettings;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -233,6 +236,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   dataRouting: DEFAULT_DATA_ROUTING,
   checkers: DEFAULT_CHECKER_SETTINGS,
   services: DEFAULT_SERVICE_SETTINGS,
+  announcements: DEFAULT_ANNOUNCEMENT_SETTINGS,
 };
 
 // ─────────────────────────────────────────────────────────────────────

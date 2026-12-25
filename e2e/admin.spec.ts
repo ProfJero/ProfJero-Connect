@@ -313,6 +313,60 @@ test.describe('admin dashboard', () => {
     await expect(page.getByText(/coming soon/i)).toHaveCount(0);
   });
 
+  test('announcements: preview, publish, see it live in the admin site, edit, end; viewers can only look', async ({ page }) => {
+    await adminLogin(page);
+    await page.goto(`${ADMIN_URL}/announcements`);
+    await expect(page.getByRole('heading', { name: 'Announcements', level: 1 })).toBeVisible();
+    const form = page.getByRole('form', { name: 'New announcement' });
+    await form.getByRole('button', { name: 'Banner' }).click();
+    await form.getByLabel('Title').fill('Admin team: new reports');
+    await form.getByLabel(/^Message/).fill('The annual report is under Insights.');
+    await form.getByLabel('Button text (optional)').fill('Open reports');
+    await form.getByLabel('Button link').fill('/reports');
+    await form.getByRole('button', { name: 'Warning' }).click();
+    await form.getByLabel('Customer site').uncheck();
+    await form.getByLabel('Admin site').check();
+    const preview = page.getByRole('region', { name: 'Preview' });
+    await expect(preview).toContainText('Admin team: new reports');
+    await expect(preview).toContainText('Open reports');
+    expect((await axeViolations(page, 'announcements page')).join('\n')).toBe('');
+    await form.getByRole('button', { name: 'Publish' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Published' })).toBeVisible();
+    const row = page.getByRole('listitem').filter({ hasText: 'Admin team: new reports' });
+    await expect(row.getByText('Live', { exact: true })).toBeVisible();
+
+    // It shows in the admin site on the next load.
+    await page.goto(`${ADMIN_URL}/dashboard`);
+    const bar = page.getByRole('region', { name: 'Announcement: Admin team: new reports' });
+    await expect(bar).toBeVisible();
+    await expect(bar.getByRole('link', { name: 'Open reports' })).toHaveAttribute('href', '/reports');
+
+    // Edit, then end it.
+    await page.goto(`${ADMIN_URL}/announcements`);
+    await page.getByRole('listitem').filter({ hasText: 'Admin team: new reports' }).getByRole('button', { name: 'Edit' }).click();
+    const editForm = page.getByRole('form', { name: 'Edit announcement' });
+    await editForm.getByLabel('Title').fill('Admin team: reports moved');
+    await editForm.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+    page.once('dialog', (d) => void d.accept());
+    await page.getByRole('listitem').filter({ hasText: 'Admin team: reports moved' }).getByRole('button', { name: 'End now' }).click();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Admin team: reports moved' }).getByText('Ended', { exact: true })).toBeVisible();
+
+    // A bad link is explained, not saved.
+    await page.getByRole('form', { name: 'New announcement' }).getByLabel('Title').fill('Bad link');
+    await page.getByRole('form', { name: 'New announcement' }).getByLabel('Button text (optional)').fill('Go');
+    await page.getByRole('form', { name: 'New announcement' }).getByLabel('Button link').fill('javascript:alert(1)');
+    await page.getByRole('form', { name: 'New announcement' }).getByRole('button', { name: 'Publish' }).click();
+    await expect(page.getByRole('alert')).toContainText(/link on this site/);
+  });
+
+  test('announcements: a viewer sees the list but cannot publish', async ({ page }) => {
+    await adminLogin(page, VIEWER);
+    await page.goto(`${ADMIN_URL}/announcements`);
+    await expect(page.getByText('Only super admins and admins can create or change announcements.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Publish' })).toHaveCount(0);
+  });
+
   test("SMS logs: settle a send whose results were lost from Arkesel's CSV export, with a preview first", async ({ page }) => {
     const batchId = await (await fetch(`${API}/__test/stuck-sms`)).text();
     await adminLogin(page);

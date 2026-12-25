@@ -13,7 +13,7 @@ import { dispatchDueCampaigns, nextDailyRun, zonedParts } from '../src/services/
 import { parseDateOfBirth } from '../src/services/contacts';
 import { jobErrorSummary } from '../src/services/cron';
 import { MissingIndexError } from '../src/lib/firestore';
-import { renderTemplate, contactVariables, extractVariables, matchContentRules, DEFAULT_CONTENT_RULES } from '@profjero/shared';
+import { renderTemplate, contactVariables, extractVariables, matchContentRules, DEFAULT_CONTENT_RULES, pickAnnouncements, type PublicAnnouncement } from '@profjero/shared';
 import type { Env } from '../src/types/env';
 import {
   PAYSTACK_SECRET,
@@ -1656,5 +1656,83 @@ await step('a file with none of the batch numbers is refused; delivery reports n
   assert.equal(cloud.get('smsOrphanReports/lost-123')?.status, 'delivered');
 });
 
+
+section('Announcements');
+
+await step('admins schedule banners, pop-ups and "new version" prompts; only live ones for the right site are served, with no database read per view', async () => {
+  const viewer = await h.seedAdmin('ann_viewer', 'viewer');
+  const finance = await h.seedAdmin('ann_fin', 'finance');
+  assert.equal((await call('POST', '/admin/announcements', { token: finance, body: { kind: 'banner', title: 'Nope', message: '', level: 'info', audience: 'everyone', sites: ['customer'], startsAt: new Date().toISOString(), endsAt: null, frequency: 'once' } })).status, 403, 'finance cannot publish');
+  const soon = new Date(Date.now() - 60_000).toISOString();
+  const base = { message: 'Data purchases pause on Sunday 01:00-02:00.', level: 'warning', audience: 'everyone', sites: ['customer'], startsAt: soon, endsAt: null, frequency: 'once', minOpenMinutes: 15 };
+  // Viewers and finance can't publish; bad links and bad dates are refused.
+  assert.equal((await call('POST', '/admin/announcements', { token: viewer, body: { ...base, kind: 'banner', title: 'Nope' } })).status, 403);
+  const js = await call('POST', '/admin/announcements', { token: rootTok, body: { ...base, kind: 'banner', title: 'X', buttonText: 'Go', buttonUrl: 'javascript:alert(1)' } });
+  assert.equal(js.status, 400, 'javascript: links are refused');
+  const proto = await call('POST', '/admin/announcements', { token: rootTok, body: { ...base, kind: 'banner', title: 'X', buttonText: 'Go', buttonUrl: '//evil.example' } });
+  assert.equal(proto.status, 400, 'protocol-relative links are refused');
+  const backwards = await call('POST', '/admin/announcements', { token: rootTok, body: { ...base, kind: 'banner', title: 'X', endsAt: new Date(Date.now() - 3600_000).toISOString() } });
+  assert.equal(backwards.status, 400, 'an end before the start is refused');
+
+  const banner = await call('POST', '/admin/announcements', { token: rootTok, body: { ...base, kind: 'banner', title: 'Scheduled maintenance', buttonText: 'Details', buttonUrl: '/data' } });
+  assert.equal(banner.status, 201, JSON.stringify(banner.body));
+  const later = await call('POST', '/admin/announcements', { token: rootTok, body: { ...base, kind: 'popup', title: 'Checkers are here', level: 'info', startsAt: new Date(Date.now() + 86400_000).toISOString() } });
+  assert.equal(later.status, 201);
+  const adminOnly = await call('POST', '/admin/announcements', { token: rootTok, body: { ...base, kind: 'update', title: 'Refresh for the new reports', sites: ['admin'], minOpenMinutes: 30 } });
+  assert.equal(adminOnly.status, 201);
+  assert.ok(cloud.list('auditLogs').some((a) => a.data.action === 'Published an announcement'), 'audited');
+
+  // Customer site: only the live banner (the pop-up starts tomorrow; the prompt is for admins).
+  const pub = await call('GET', '/public/announcements');
+  assert.equal(pub.status, 200);
+  assert.deepEqual(pub.body.announcements.map((a: { title: string }) => a.title), ['Scheduled maintenance']);
+  assert.equal(pub.body.announcements[0].createdBy, undefined, 'who wrote it is not public');
+  const adm = await call('GET', '/admin/announcements/active', { token: viewer });
+  assert.deepEqual(adm.body.announcements.map((a: { title: string; minOpenMinutes: number }) => [a.title, a.minOpenMinutes]), [['Refresh for the new reports', 30]]);
+
+  // Page views come from the shared cache: no database reads.
+  await call('GET', '/public/announcements');
+  const before = cloud.firestoreCalls;
+  for (let i = 0; i < 5; i++) await call('GET', '/public/announcements');
+  assert.equal(cloud.firestoreCalls - before, 0, 'no database read per page view');
+
+  // Edit (show again bumps the revision), then end it: gone for everyone.
+  const id = banner.body.announcement.id as string;
+  const ed = await call('PUT', `/admin/announcements/${id}`, { token: rootTok, body: { ...base, kind: 'banner', title: 'Maintenance moved to 02:00', showAgain: true } });
+  assert.equal(ed.status, 200, JSON.stringify(ed.body));
+  assert.equal(ed.body.announcement.rev, 2);
+  assert.equal((await call('POST', `/admin/announcements/${id}/end`, { token: viewer, body: {} })).status, 403);
+  const end = await call('POST', `/admin/announcements/${id}/end`, { token: rootTok, body: {} });
+  assert.equal(end.status, 200);
+  assert.deepEqual((await call('GET', '/public/announcements')).body.announcements, []);
+  const list = await call('GET', '/admin/announcements', { token: viewer });
+  assert.deepEqual(list.body.announcements.map((a: { status: string }) => a.status).sort(), ['ended', 'live', 'scheduled']);
+  assert.equal((await call('PUT', `/admin/announcements/${id}`, { token: rootTok, body: { ...base, kind: 'banner', title: 'Again' } })).status, 409, 'an ended one cannot be edited');
+});
+
+await step('choosing what to show: urgent banners stay; one pop-up per visit, never at checkout; "new version" only for pages open long enough', async () => {
+  const at = Date.parse('2026-12-27T12:00:00Z');
+  const mk = (o: Partial<PublicAnnouncement>): PublicAnnouncement => ({ id: `ann_${o.title ?? 'x'}`.toLowerCase().replace(/[^a-z0-9_]/g, '') + 'aaaaaa', kind: 'banner', title: 'x', message: '', buttonText: null, buttonUrl: null, level: 'info', audience: 'everyone', startsAt: new Date(at - 3600_000).toISOString(), endsAt: null, frequency: 'once', minOpenMinutes: 15, rev: 1, ...o });
+  const live = [
+    mk({ title: 'info', level: 'info' }),
+    mk({ title: 'urgent', level: 'urgent' }),
+    mk({ title: 'members', audience: 'signed_in' }),
+    mk({ title: 'pop', kind: 'popup' }),
+    mk({ title: 'upd', kind: 'update', startsAt: new Date(at - 10 * 60_000).toISOString(), minOpenMinutes: 20 }),
+  ];
+  const ctx = { signedIn: false, path: '/', loadedAt: at - 40 * 60_000, now: at, dismissed: () => false, popupShownThisVisit: false };
+  let r = pickAnnouncements(live, ctx);
+  assert.deepEqual(r.banners.map((a) => a.title), ['urgent', 'info'], 'urgent first; signed-in-only hidden from visitors');
+  assert.equal(r.popup?.title, 'pop');
+  assert.equal(r.update?.title, 'upd', 'page opened 40 min ago, before the prompt started');
+  r = pickAnnouncements(live, { ...ctx, dismissed: () => true });
+  assert.deepEqual(r.banners.map((a) => a.title), ['urgent'], 'urgent banners cannot be dismissed');
+  assert.equal(pickAnnouncements(live, { ...ctx, path: '/data' }).popup, null, 'no pop-up at checkout');
+  assert.equal(pickAnnouncements(live, { ...ctx, path: '/services/checkers' }).popup, null);
+  assert.equal(pickAnnouncements(live, { ...ctx, popupShownThisVisit: true }).popup, null, 'one per visit');
+  assert.equal(pickAnnouncements(live, { ...ctx, loadedAt: at - 60_000 }).update, null, 'just loaded: already has the new version');
+  assert.equal(pickAnnouncements(live, { ...ctx, loadedAt: at - 15 * 60_000 }).update, null, 'opened before it started, but not open 20 minutes yet');
+  assert.ok(pickAnnouncements(live, { ...ctx, signedIn: true }).banners.some((a) => a.title === 'members'));
+});
 
 finish('Features suite');

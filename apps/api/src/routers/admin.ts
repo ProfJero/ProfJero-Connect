@@ -15,6 +15,7 @@ import { adminPricingRouter } from './adminPricing';
 import { adminPaymentsRouter } from './adminPayments';
 import { adminProvidersRouter } from './adminProviders';
 import { adminPlatformRouter } from './adminPlatform';
+import { adminAnnouncementsRouter } from './adminAnnouncements';
 import { adminCheckersRouter } from './adminCheckers';
 import { auditMiddleware } from '../services/audit';
 
@@ -85,4 +86,5 @@ function parseYear(raw: string | undefined): number | null {
   return Number.isInteger(y) && y >= 2020 && y <= currentYear() ? y : null;
 }
 
+adminRouter.route('/announcements', adminAnnouncementsRouter);
 adminRouter.route('/', adminPlatformRouter);

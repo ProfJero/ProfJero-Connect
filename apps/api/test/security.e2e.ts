@@ -222,7 +222,7 @@ await step(`role matrix: ${RBAC.length} endpoints × ${ALL.length} roles`, async
 
 await step('settings GET tells each role what it may edit', async () => {
   const fin = await call('GET', '/admin/settings', { token: FINANCE });
-  assert.deepEqual(fin.body.canEdit, { general: false, sms: false, payments: true, notifications: false, security: false, dataRouting: false, checkers: true, services: false });
+  assert.deepEqual(fin.body.canEdit, { general: false, sms: false, payments: true, notifications: false, security: false, dataRouting: false, checkers: true, services: false, announcements: false });
   const sup = await call('GET', '/admin/settings', { token: SUPER });
   assert.ok(Object.values(sup.body.canEdit).every(Boolean));
 });

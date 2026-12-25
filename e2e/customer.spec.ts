@@ -1225,4 +1225,97 @@ test.describe('customer app', () => {
     await page.getByRole('region', { name: '2 messages were never sent' }).getByRole('button', { name: 'Review and resend' }).click();
     await expect(page.getByText('Already sent again.')).toBeVisible();
   });
+  test('announcements: a banner shows on the home page and in the app, dismisses for good; urgent ones stay; one pop-up per visit, never at checkout', async ({ page }) => {
+    const now = Date.now();
+    const base = { message: '', level: 'info', audience: 'everyone', sites: ['customer'], startsAt: new Date(now - 60_000).toISOString(), endsAt: new Date(now + 3600_000).toISOString(), frequency: 'once', minOpenMinutes: 15 };
+    const made: string[] = [];
+    const add = async (o: Record<string, unknown>) => {
+      const r = (await adminApi('POST', '/admin/announcements', { ...base, ...o })) as { announcement: { id: string } };
+      made.push(r.announcement.id);
+    };
+    try {
+      await add({ kind: 'banner', title: 'Sunday maintenance', message: 'Data pauses 01:00 to 02:00.', buttonText: 'Details', buttonUrl: '/pricing' });
+      await add({ kind: 'banner', title: 'Service notice', level: 'urgent', message: 'MTN deliveries are slow right now.' });
+      await add({ kind: 'popup', title: 'Results checkers are here', message: 'BECE and WASSCE in seconds.', buttonText: 'Buy a checker', buttonUrl: '/checkers' });
+
+      // Public home page (visitor): banners and the pop-up.
+      await page.goto(`${CUSTOMER_URL}/`);
+      const info = page.getByRole('region', { name: 'Announcement: Sunday maintenance' });
+      await expect(info).toBeVisible();
+      await expect(page.getByRole('region', { name: 'Announcement: Service notice' })).toBeVisible();
+      await expect(page.getByRole('region', { name: 'Announcement: Service notice' }).getByRole('button')).toHaveCount(0);
+      const pop = page.getByRole('dialog', { name: 'Results checkers are here' });
+      await expect(pop).toBeVisible();
+      expect((await axeViolations(page, 'home announcements')).join('\n')).toBe('');
+      await pop.getByRole('button', { name: 'Not now' }).click();
+      await expect(pop).toBeHidden();
+      await info.getByRole('button', { name: 'Dismiss "Sunday maintenance"' }).click();
+      await expect(info).toBeHidden();
+      await page.reload();
+      await expect(page.getByRole('region', { name: 'Announcement: Service notice' })).toBeVisible();
+      await expect(page.getByRole('region', { name: 'Announcement: Sunday maintenance' })).toHaveCount(0);
+      await page.waitForTimeout(2000);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+
+      // At checkout: banners yes, pop-up never (a fresh visit).
+      await page.evaluate(() => { sessionStorage.clear(); localStorage.clear(); });
+      await page.goto(`${CUSTOMER_URL}/data`);
+      await expect(page.getByRole('region', { name: 'Announcement: Sunday maintenance' })).toBeVisible();
+      await page.waitForTimeout(2500);
+      await expect(page.getByRole('dialog', { name: 'Results checkers are here' })).toHaveCount(0);
+
+      // Signed in: the app shows them too, in light and dark.
+      await customerSignup(page, 'Announce Co');
+      await expect(page.getByRole('region', { name: 'Announcement: Service notice' })).toBeVisible();
+      await expect(page.getByRole('dialog', { name: 'Results checkers are here' })).toBeVisible();
+      expect((await axeViolations(page, 'app announcements')).join('\n')).toBe('');
+      await page.getByRole('dialog').getByRole('button', { name: 'Not now' }).click();
+      await page.emulateMedia({ colorScheme: 'dark' });
+      expect((await axeViolations(page, 'app announcements dark')).join('\n')).toBe('');
+    } finally {
+      for (const id of made) await adminApi('POST', `/admin/announcements/${id}/end`, {});
+    }
+  });
+
+  test('a "new version" prompt reaches only pages opened before it started and open long enough', async ({ page }) => {
+    const realNow = Date.now();
+    // This page was opened 2 hours ago (by its own clock).
+    await page.clock.install({ time: realNow - 2 * 3600_000 });
+    const email = await customerSignup(page, 'Long Tab Ltd');
+    void email;
+    const r = (await adminApi('POST', '/admin/announcements', {
+      kind: 'update', title: 'A new version is ready', message: 'Refresh to get the new checker pages.', level: 'info', audience: 'everyone', sites: ['customer'],
+      startsAt: new Date(realNow - 60_000).toISOString(), endsAt: null, frequency: 'once', minOpenMinutes: 20,
+    })) as { announcement: { id: string } };
+    try {
+      await page.clock.runFor(2000);
+      await expect(page.getByText('A new version is ready')).toHaveCount(0);
+      // 21 minutes later the tab has been open long enough (and it opened long before the prompt started).
+      await page.mouse.move(10, 10);
+      await page.clock.runFor(21 * 60_000);
+      await page.mouse.move(20, 20);
+      await page.clock.runFor(61_000);
+      const prompt = page.getByRole('status').filter({ hasText: 'A new version is ready' });
+      await expect(prompt).toBeVisible();
+      await expect(prompt.getByRole('button', { name: 'Refresh now' })).toBeVisible();
+      await prompt.getByRole('button', { name: 'Later' }).click();
+      await expect(prompt).toBeHidden();
+    } finally {
+      await adminApi('POST', `/admin/announcements/${r.announcement.id}/end`, {});
+    }
+  });
+
+  test('a "new version" prompt is not shown to someone who has just loaded the page', async ({ page }) => {
+    const r = (await adminApi('POST', '/admin/announcements', {
+      kind: 'update', title: 'Fresh page prompt', message: '', level: 'info', audience: 'everyone', sites: ['customer'],
+      startsAt: new Date(Date.now() - 60_000).toISOString(), endsAt: null, frequency: 'once', minOpenMinutes: 0,
+    })) as { announcement: { id: string } };
+    try {
+      await customerSignup(page, 'Fresh Tab Ltd');
+      await page.waitForTimeout(2500);
+      await expect(page.getByText('Fresh page prompt')).toHaveCount(0);
+    } finally {
+      await adminApi('POST', `/admin/announcements/${r.announcement.id}/end`, {});
+    }
+  });
 });
