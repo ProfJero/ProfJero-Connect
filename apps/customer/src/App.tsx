@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { RouteTitle } from './components/RouteTitle';
 import { UpdateBanner } from './components/UpdateBanner';
+import { SiteAnnouncements } from './components/SiteAnnouncements';
 import { UnavailableBanner } from './components/UnavailableBanner';
 import { DevelopersPage } from './features/developers/DevelopersPage';
 import { AuthProvider } from './lib/auth';
@@ -50,6 +51,7 @@ export default function App() {
       <AuthProvider>
         <BrowserRouter>
           <RouteTitle />
+          <SiteAnnouncements />
           <UpdateBanner />
           <UnavailableBanner />
           <Routes>

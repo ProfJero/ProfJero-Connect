@@ -13,6 +13,7 @@ import { GUEST_PROJECT_ID, refreshDataOrder, startDataCheckout, toCustomerOrder 
 import { dataNightNotice, dataSalesStatus } from '../services/dataProviderGuard';
 import { getOrder, listOrdersForRecipient } from '../repositories/dataOrders';
 import { getSettings } from '../services/settings';
+import { liveFor } from '../services/announcements';
 import { firestoreCount } from '../lib/firestore';
 import { parseBody, requireIdempotencyKey, scopedId } from './customer/helpers';
 import type { AuthVariables, Env } from '../types/env';
@@ -82,6 +83,16 @@ async function homeStats(env: Env) {
 async function serviceBadges(env: Env) {
   return resolveServiceBadges(await publicMemo('settings:services', 60_000, async () => (await getSettings(env)).services));
 }
+
+/**
+ * GET /public/announcements — banners, pop-ups and "new version" prompts live
+ * now on the customer site. From the shared settings cache: no database read
+ * per page view.
+ */
+router.get('/announcements', async (c) => {
+  c.header('Cache-Control', 'public, max-age=60');
+  return c.json({ announcements: await publicMemo('announcements:customer', 30_000, () => liveFor(c.env, 'customer')) });
+});
 
 /** GET /public/services — the badge to show next to each service (null: none). */
 router.get('/services', async (c) => {

@@ -17,6 +17,7 @@ import {
   type LucideIcon,
   GraduationCap,
   Bell,
+  Megaphone,
 } from 'lucide-react';
 
 export interface NavLeaf {
@@ -117,6 +118,7 @@ export const navEntries: NavEntry[] = [
     ],
   },
 
+  { label: 'Announcements', icon: Megaphone, path: '/announcements', roles: ['super_admin', 'admin', 'finance', 'support', 'viewer'] },
   { label: 'Settings', icon: Settings, path: '/settings' },
 ];
 

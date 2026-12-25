@@ -51,6 +51,7 @@ const SECTION_WRITERS: Record<SettingsSection, AdminRole[]> = {
   dataRouting: ['super_admin', 'admin'],
   checkers: ['super_admin', 'admin', 'finance'],
   services: ['super_admin', 'admin'],
+  announcements: ['super_admin', 'admin'],
 };
 
 // ─────────────────────────────────────────────────────────────────────
