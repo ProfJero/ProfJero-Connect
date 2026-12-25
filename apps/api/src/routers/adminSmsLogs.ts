@@ -170,11 +170,13 @@ adminSmsLogsRouter.get('/batches/:batchId/unsent', async (c) => {
 
 adminSmsLogsRouter.post('/batches/:batchId/resend-unsent', requireRole('super_admin', 'admin'), async (c) => {
   const admin = c.get('admin')!;
+  const body = z.object({ free: z.boolean().optional() }).parse(await c.req.json().catch(() => ({})));
   const out = await resendUnsent(c.env, c.req.param('batchId'), {
     actor: `admin:${admin.email ?? admin.uid}`,
     background: (work) => c.executionCtx.waitUntil(work),
+    free: body.free === true,
   });
-  return c.json({ batchId: out.batch.id, status: out.batch.status, count: out.count, replayed: out.replayed });
+  return c.json({ batchId: out.batch.id, status: out.batch.status, count: out.count, replayed: out.replayed, freeUnits: out.freeUnits });
 });
 
 // --- POST /admin/sms/reconcile ---

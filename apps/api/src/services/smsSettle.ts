@@ -20,7 +20,7 @@ import { getBatch, listRecordsForBatch, updateBatch } from '../repositories/sms'
 import { applyLedgerEntries, ensureWallet } from './wallet';
 import { notifyProject } from './notifications';
 import { sendSmsBatch } from './sms';
-import type { SmsBatch, SmsRecord } from '@profjero/shared';
+import { getSegmentInfo, type SmsBatch, type SmsRecord } from '@profjero/shared';
 import type { Env } from '../types/env';
 
 export type ExportStatus = 'delivered' | 'sent' | 'failed';
@@ -65,6 +65,14 @@ export interface SettlementPreview {
   unmatchedRows: number;
   unreadableRows: number;
   alreadySettled: boolean;
+  /** Units held for these messages vs. what their text needs (units per message from its length). */
+  unitCheck: {
+    reservedForTheseMessages: number;
+    expectedFromText: number;
+    mismatched: { recordId: string; recipient: string; reserved: number; expected: number }[];
+  };
+  /** The customer's wallet now and after settling (reserved covers all their sends in progress). */
+  wallet: { before: { available: number; reserved: number }; after: { available: number; reserved: number } } | null;
 }
 
 const MAX_RECORDS = 400; // one Firestore commit holds 500 writes
@@ -73,7 +81,15 @@ export async function previewSettlement(env: Env, batchId: string, rows: ExportR
   const batch = await getBatch(env, batchId);
   if (!batch) throw new DomainError('Batch not found.', 404);
   const records = await listRecordsForBatch(env, batchId);
-  return buildPreview(batch, records, rows);
+  const p = buildPreview(batch, records, rows);
+  const w = await ensureWallet(env, batch.projectId);
+  return { ...p, wallet: walletBeforeAfter(p, w) };
+}
+
+export function walletBeforeAfter(p: Pick<SettlementPreview, 'unitsCharged' | 'unitsReturned' | 'alreadySettled'>, w: { availableUnits: number; reservedUnits: number }): SettlementPreview['wallet'] {
+  const before = { available: w.availableUnits, reserved: w.reservedUnits };
+  if (p.alreadySettled) return { before, after: before };
+  return { before, after: { available: w.availableUnits + p.unitsReturned, reserved: w.reservedUnits - p.unitsCharged - p.unitsReturned } };
 }
 
 export function buildPreview(batch: SmsBatch, records: SmsRecord[], rows: ExportRow[]): SettlementPreview {
@@ -99,8 +115,12 @@ export function buildPreview(batch: SmsBatch, records: SmsRecord[], rows: Export
     const st = list?.shift();
     if (st) used.add(r.recipient);
     const outcome: SettlementLine['outcome'] = st === 'delivered' || st === 'sent' ? 'charge' : st === 'failed' ? 'return' : 'not_sent';
-    return { recordId: r.id, recipient: r.recipient, units: r.unitsPerMessage, outcome, exportStatus: st ?? null };
+    // Money follows what was actually held for the message.
+    return { recordId: r.id, recipient: r.recipient, units: r.unitsReserved, outcome, exportStatus: st ?? null };
   });
+  const mismatched = withoutId
+    .map((r) => ({ recordId: r.id, recipient: r.recipient, reserved: r.unitsReserved, expected: getSegmentInfo(r.message).segmentCount }))
+    .filter((m) => m.reserved !== m.expected);
   let unmatched = 0;
   for (const [, rest] of byPhone) unmatched += rest.length;
   const sum = (o: SettlementLine['outcome'][]) => lines.filter((l) => o.includes(l.outcome));
@@ -119,6 +139,12 @@ export function buildPreview(batch: SmsBatch, records: SmsRecord[], rows: Export
     unmatchedRows: unmatched,
     unreadableRows: unreadable,
     alreadySettled: !!batch.settlement,
+    unitCheck: {
+      reservedForTheseMessages: withoutId.reduce((s, r) => s + r.unitsReserved, 0),
+      expectedFromText: withoutId.reduce((s, r) => s + getSegmentInfo(r.message).segmentCount, 0),
+      mismatched,
+    },
+    wallet: null,
   };
 }
 
@@ -211,6 +237,8 @@ export interface ResendList {
   resent: { recipient: string; resentBatchId: string }[];
   /** The resend batch, once made. */
   resendBatchId: string | null;
+  /** Sent through the customer's API key: the customer resends from their own system (or asks us). */
+  viaApi: boolean;
 }
 
 export function resendBatchIdFor(batchId: string): string {
@@ -232,6 +260,7 @@ function toResendList(batch: SmsBatch, records: SmsRecord[]): ResendList {
     pending: never.filter((r) => !r.resentBatchId).map((r) => ({ recordId: r.id, recipient: r.recipient, message: r.message, units: r.unitsPerMessage })),
     resent: never.filter((r) => r.resentBatchId).map((r) => ({ recipient: r.recipient, resentBatchId: r.resentBatchId as string })),
     resendBatchId: never.find((r) => r.resentBatchId)?.resentBatchId ?? null,
+    viaApi: !!batch.apiKeyId,
   };
 }
 
@@ -244,16 +273,28 @@ function toResendList(batch: SmsBatch, records: SmsRecord[]): ResendList {
 export async function resendUnsent(
   env: Env,
   batchId: string,
-  opts: { projectId?: string; actor: string; background?: (p: Promise<unknown>) => void },
-): Promise<{ batch: SmsBatch; count: number; replayed: boolean }> {
+  opts: {
+    projectId?: string;
+    actor: string;
+    background?: (p: Promise<unknown>) => void;
+    /** The customer asked (one-tap resend). Not allowed for sends made through their API. */
+    byCustomer?: boolean;
+    /** Admin only: credit the units first, so the resend costs the customer nothing. */
+    free?: boolean;
+  },
+): Promise<{ batch: SmsBatch; count: number; replayed: boolean; freeUnits: number }> {
   const batch = await getBatch(env, batchId);
   if (!batch || (opts.projectId && batch.projectId !== opts.projectId)) throw new DomainError('Batch not found.', 404);
+  if (opts.byCustomer && batch.apiKeyId) {
+    throw new DomainError('This send came through your API. Resend from your own system, or contact support and we will resend for you.', 403);
+  }
+  if (opts.byCustomer && opts.free) throw new DomainError('Not allowed.', 403);
   const records = await listRecordsForBatch(env, batchId);
   const list = toResendList(batch, records);
   const newId = resendBatchIdFor(batchId);
   if (list.pending.length === 0) {
     const existing = await getBatch(env, newId);
-    if (existing) return { batch: existing, count: 0, replayed: true };
+    if (existing) return { batch: existing, count: 0, replayed: true, freeUnits: 0 };
     throw new DomainError('There are no unsent messages to resend in this batch.', 400);
   }
   // A number can't be resent twice inside one send: keep the first.
@@ -265,8 +306,23 @@ export async function resendUnsent(
   // an empty batch under this fixed ID and block the resend after a top-up.
   const { getSegmentInfo } = await import('@profjero/shared');
   const need = items.reduce((s, i) => s + getSegmentInfo(i.message).segmentCount, 0);
+  const already = await getBatch(env, newId);
+  let freeUnits = 0;
+  if (opts.free && !already) {
+    // Goodwill: credit exactly what the resend needs, once (fixed ledger ID), then send as usual.
+    try {
+      await applyLedgerEntries(env, {
+        projectId: batch.projectId,
+        entries: [{ txnId: `goodwill__${newId}`, type: 'manual_credit' as const, availableDelta: need, reservedDelta: 0, batchId, description: `Free of charge (goodwill): resend of ${items.length} never-sent message(s)`, createdBy: opts.actor }],
+      });
+      freeUnits = need;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!(msg.includes('ALREADY_EXISTS') || msg.includes('(409)'))) throw err; // credited on an earlier attempt
+    }
+  }
   const wallet = await ensureWallet(env, batch.projectId);
-  if (!(await getBatch(env, newId)) && wallet.availableUnits < need) {
+  if (!already && wallet.availableUnits < need) {
     throw new DomainError(`Resending needs ${need} unit${need === 1 ? '' : 's'}; the wallet has ${wallet.availableUnits}. Top up and try again.`, 402);
   }
   const res = await sendSmsBatch(
@@ -293,5 +349,5 @@ export async function resendUnsent(
     ...list.pending.map<FirestoreWrite>((i) => ({ path: `smsRecords/${i.recordId}`, fields: { resentBatchId: newId, updatedAt: now }, updateFieldPaths: ['resentBatchId', 'updatedAt'], precondition: { exists: true } })),
     { path: `smsBatches/${newId}`, fields: { resendOf: batchId }, updateFieldPaths: ['resendOf'], precondition: { exists: true } },
   ]);
-  return { batch: res.batch, count: items.length, replayed: res.replayed };
+  return { batch: res.batch, count: items.length, replayed: res.replayed, freeUnits };
 }

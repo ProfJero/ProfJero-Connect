@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Upload, RotateCcw, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Upload, RotateCcw, AlertTriangle, CheckCircle2, Download } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import type { SmsBatch, SmsRecord } from '@profjero/shared';
 import { parseProviderExport, type ExportRow as Row } from '../../lib/providerExport';
+import { downloadCsv } from '../../lib/csv';
 
 interface Line {
   recordId: string;
@@ -24,12 +25,15 @@ interface Preview {
   unreadableRows: number;
   unknownWithId: number;
   alreadySettled: boolean;
+  unitCheck?: { reservedForTheseMessages: number; expectedFromText: number; mismatched: { recordId: string; recipient: string; reserved: number; expected: number }[] };
+  wallet?: { before: { available: number; reserved: number }; after: { available: number; reserved: number } } | null;
 }
 
 interface ResendList {
   pending: { recordId: string; recipient: string; message: string; units: number }[];
   resent: { recipient: string; resentBatchId: string }[];
   resendBatchId: string | null;
+  viaApi?: boolean;
 }
 
 const OUTCOME_TEXT: Record<Line['outcome'], string> = {
@@ -50,6 +54,7 @@ export function SettleUnknownPanel({ batch, records, onDone }: { batch: SmsBatch
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [resend, setResend] = useState<ResendList | null>(null);
+  const [free, setFree] = useState(false);
 
   if (stuck === 0 && neverSent === 0) return null;
 
@@ -105,12 +110,15 @@ export function SettleUnknownPanel({ batch, records, onDone }: { batch: SmsBatch
   const doResend = async () => {
     if (!resend) return;
     const units = resend.pending.reduce((s, p) => s + p.units, 0);
-    if (!window.confirm(`Resend ${resend.pending.length} message(s) on the customer's behalf? This is a new send and uses about ${units} unit(s) from their wallet.`)) return;
+    const cost = free
+      ? `It's free of charge: ${units} unit(s) are added to their wallet first and recorded as goodwill.`
+      : `This is a new send and uses about ${units} unit(s) from their wallet.`;
+    if (!window.confirm(`Resend ${resend.pending.length} message(s) on the customer's behalf? ${cost}`)) return;
     setBusy(true);
     setError(null);
     try {
-      const r = await apiFetch<{ batchId: string; count: number; replayed: boolean }>(`/admin/sms/batches/${encodeURIComponent(batch.id)}/resend-unsent`, { method: 'POST', body: '{}' });
-      setDone(r.replayed ? `Already resent as ${r.batchId}.` : `Resent ${r.count} message(s) as ${r.batchId}.`);
+      const r = await apiFetch<{ batchId: string; count: number; replayed: boolean; freeUnits?: number }>(`/admin/sms/batches/${encodeURIComponent(batch.id)}/resend-unsent`, { method: 'POST', body: JSON.stringify({ free }) });
+      setDone(r.replayed ? `Already resent as ${r.batchId}.` : `Resent ${r.count} message(s) as ${r.batchId}${r.freeUnits ? `, free of charge (${r.freeUnits} units credited)` : ''}.`);
       setResend(null);
       onDone();
     } catch (e) {
@@ -118,6 +126,11 @@ export function SettleUnknownPanel({ batch, records, onDone }: { batch: SmsBatch
     } finally {
       setBusy(false);
     }
+  };
+
+  const exportNeverSent = () => {
+    const rowsOut = records.filter((r) => r.notSent).map((r) => [r.recipient, r.message, r.resentBatchId ? `Resent (${r.resentBatchId})` : 'Not resent']);
+    downloadCsv(`never-sent-${batch.id}.csv`, ['Phone number', 'Message', 'Resend'], rowsOut);
   };
 
   return (
@@ -154,6 +167,38 @@ export function SettleUnknownPanel({ batch, records, onDone }: { batch: SmsBatch
                 {preview.unmatchedRows > 0 && <> · {preview.unmatchedRows} row{preview.unmatchedRows === 1 ? '' : 's'} in the file belong{preview.unmatchedRows === 1 ? 's' : ''} to other sends</>}
                 {preview.unreadableRows > 0 && <> · {preview.unreadableRows} row{preview.unreadableRows === 1 ? '' : 's'} unreadable</>}
               </p>
+              {preview.unitCheck && (
+                <p className={preview.unitCheck.mismatched.length ? 'text-[11px] text-rose-800' : 'text-[11px] text-slate-700'}>
+                  Units held for these messages: <strong>{preview.unitCheck.reservedForTheseMessages}</strong>. Their text needs{' '}
+                  <strong>{preview.unitCheck.expectedFromText}</strong>.{' '}
+                  {preview.unitCheck.mismatched.length === 0
+                    ? 'They match.'
+                    : `${preview.unitCheck.mismatched.length} message(s) differ; settling uses the units actually held, so nothing is charged twice.`}
+                </p>
+              )}
+              {preview.wallet && (
+                <table className="text-[11px] bg-white border border-slate-200 rounded" aria-label="Customer wallet before and after settling">
+                  <thead className="bg-slate-50 text-slate-600">
+                    <tr>
+                      <th scope="col" className="text-left px-2 py-1 font-semibold">Customer wallet</th>
+                      <th scope="col" className="text-right px-2 py-1 font-semibold">Now</th>
+                      <th scope="col" className="text-right px-2 py-1 font-semibold">After settling</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-slate-800">
+                    <tr>
+                      <th scope="row" className="text-left px-2 py-1 font-normal">Available units</th>
+                      <td className="text-right px-2 py-1 tabular-nums">{preview.wallet.before.available.toLocaleString()}</td>
+                      <td className="text-right px-2 py-1 tabular-nums font-semibold">{preview.wallet.after.available.toLocaleString()}</td>
+                    </tr>
+                    <tr>
+                      <th scope="row" className="text-left px-2 py-1 font-normal">Reserved units</th>
+                      <td className="text-right px-2 py-1 tabular-nums">{preview.wallet.before.reserved.toLocaleString()}</td>
+                      <td className="text-right px-2 py-1 tabular-nums font-semibold">{preview.wallet.after.reserved.toLocaleString()}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              )}
               <div className="max-h-56 overflow-y-auto border border-slate-200 rounded bg-white">
                 <table className="w-full text-[11px]">
                   <thead className="bg-slate-50 text-slate-600 sticky top-0">
@@ -185,12 +230,22 @@ export function SettleUnknownPanel({ batch, records, onDone }: { batch: SmsBatch
       {neverSent > 0 && (
         <div className="space-y-2">
           <h4 className="text-xs font-bold text-slate-900">{neverSent} message{neverSent === 1 ? ' was' : 's were'} never sent</h4>
-          <p className="text-[11px] text-slate-700">The customer can resend them from Message History. You can also do it for them.</p>
-          {!resend ? (
-            <button type="button" onClick={() => void loadResend()} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-slate-300 text-[11px] font-semibold text-slate-800 hover:bg-slate-50">
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden /> Show what would be resent
+          <p className="text-[11px] text-slate-700">
+            {batch.apiKeyId
+              ? "This send came through the customer's API, so they resend from their own system. Only resend here if the customer asks you to."
+              : 'The customer can resend them from Message History. You can also do it for them.'}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={exportNeverSent} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-slate-300 text-[11px] font-semibold text-slate-800 hover:bg-slate-50">
+              <Download className="w-3.5 h-3.5" aria-hidden /> Export never-sent numbers (CSV)
             </button>
-          ) : (
+            {!resend && (
+              <button type="button" onClick={() => void loadResend()} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-slate-300 text-[11px] font-semibold text-slate-800 hover:bg-slate-50">
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden /> Show what would be resent
+              </button>
+            )}
+          </div>
+          {!resend ? null : (
             <div className="space-y-2">
               {resend.pending.length === 0 ? (
                 <p className="text-[11px] text-emerald-800 flex items-center gap-1">
@@ -206,6 +261,12 @@ export function SettleUnknownPanel({ batch, records, onDone }: { batch: SmsBatch
                     ))}
                   </ul>
                   {resend.resent.length > 0 && <p className="text-[11px] text-slate-600">{resend.resent.length} already resent; they won't be sent again.</p>}
+                  {canOperate && (
+                    <label className="flex items-center gap-2 text-[11px] text-slate-800">
+                      <input type="checkbox" checked={free} onChange={(e) => setFree(e.target.checked)} className="rounded border-slate-400" />
+                      Free of charge (goodwill): add the units to their wallet first
+                    </label>
+                  )}
                   {canOperate && (
                     <button type="button" onClick={() => void doResend()} disabled={busy} className="px-3 py-1.5 rounded-md bg-blue-700 text-white text-[11px] font-semibold hover:bg-blue-800 disabled:opacity-50">
                       {busy ? 'Sending…' : `Resend ${resend.pending.length} for the customer`}

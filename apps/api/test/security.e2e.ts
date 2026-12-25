@@ -667,15 +667,22 @@ await step('provider 5xx / network error: units stay held as "unknown", never re
   }
 });
 
-await step('reconciliation keeps fresh unknowns held and releases ones older than 7 days', async () => {
+await step('reconciliation keeps fresh unknowns held; releases them at 7 days (with a provider ID) or 30 days (without)', async () => {
   cloud.provider.mode = 'ok';
   const held = cloud.list('smsRecords').filter((r) => r.data.projectId === alice.pid && r.data.status === 'unknown');
   assert.ok(held.length >= 2);
   const before = walletOf(alice.pid);
   await runReconciliation({ ...h.env, ...LIVE } as Env);
   assert.equal(walletOf(alice.pid), before, 'fresh unknowns stay held');
-  const old = new Date(Date.now() - 8 * 86400_000).toISOString();
-  for (const r of held) cloud.put(`smsRecords/${r.id}`, { ...cloud.get(`smsRecords/${r.id}`)!, createdAt: old });
+  const age = (days: number) => {
+    const old = new Date(Date.now() - days * 86400_000).toISOString();
+    for (const r of held) cloud.put(`smsRecords/${r.id}`, { ...cloud.get(`smsRecords/${r.id}`)!, createdAt: old });
+  };
+  const withId = held.filter((r) => r.data.providerMessageId).length;
+  age(8);
+  await runReconciliation({ ...h.env, ...LIVE } as Env);
+  assert.equal(walletOf(alice.pid), before + withId, 'at 8 days only the ones with a provider ID are released');
+  age(31);
   await runReconciliation({ ...h.env, ...LIVE } as Env);
   assert.equal(walletOf(alice.pid), before + held.length);
   assertIntegrity();

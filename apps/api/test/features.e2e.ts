@@ -1560,8 +1560,8 @@ await step('Workers Free plan: a personalised send at the request limit leaves n
 });
 
 /** A finished batch rewound to the 25 Dec state: every message unknown, no provider ID, units still held. */
-async function stuckBatch(recipients: string[]) {
-  const r = await call('POST', '/customer/sms/send', { token: ama.token, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'AMASHOP', message: 'Season greetings from Ama Shop', recipients }, env: { SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } });
+async function stuckBatch(recipients: string[], message = 'Season greetings from Ama Shop') {
+  const r = await call('POST', '/customer/sms/send', { token: ama.token, headers: { 'Idempotency-Key': ikey() }, body: { senderId: 'AMASHOP', message, recipients }, env: { SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   await drainBackground();
   const batchId = r.body.batch.id as string;
@@ -1643,6 +1643,79 @@ await step("settling from the provider's report: delivered are charged, failed a
   assert.deepEqual([after.body.pending.length, after.body.resent.length, after.body.resendBatchId], [0, 2, `${batchId}__resend`]);
   const detail = await call('GET', `/customer/sms/batches/${batchId}`, { token: ama.token });
   assert.equal(detail.body.records.filter((r: { notSent?: boolean; resentBatchId?: string }) => r.notSent && r.resentBatchId).length, 2);
+  assertIntegrity();
+});
+
+await step('settle preview: units held match the message length, balance before/after; API shows final statuses; goodwill resend is free; API sends need an admin to resend', async () => {
+  const long = 'Our shop opens at 8am on Monday. ' .repeat(6).trim(); // > 160 characters: 2 units each
+  assert.ok(long.length > 160 && long.length <= 306);
+  const nums = numbers(8, 8402).slice(0, 4);
+  assert.equal(nums.length, 4);
+  const batchId = await stuckBatch(nums, long);
+  // Mark it as sent through the API, like a reseller's integration.
+  cloud.put(`smsBatches/${batchId}`, { ...cloud.get(`smsBatches/${batchId}`)!, apiKeyId: 'key_ama_server' });
+  const key = (await call('POST', '/customer/api-keys', { token: ama.token, body: { name: 'server' } })).body.apiKey.plaintext as string;
+  const viaApi = async () => (await call('GET', `/v1/sms/batches/${batchId}`, { token: key })).body.records as { recipient: string; status: string; notSent?: boolean }[];
+  assert.ok((await viaApi()).every((r) => r.status === 'unknown'), 'before settling the API says "unknown"');
+
+  const local = (p: string) => '0' + p.replace(/^\+233/, '');
+  const rows = [{ phone: local(nums[0]), status: 'Delivered' }, { phone: local(nums[1]), status: 'Delivered' }];
+  const w0 = walletOf(ama.pid);
+  const pv = await call('POST', `/admin/sms/batches/${batchId}/settle-preview`, { token: rootTok, body: { rows } });
+  assert.equal(pv.status, 200, JSON.stringify(pv.body));
+  assert.deepEqual(pv.body.unitCheck, { reservedForTheseMessages: 8, expectedFromText: 8, mismatched: [] }, '2 units × 4 messages held, as the text needs');
+  assert.deepEqual([pv.body.unitsCharged, pv.body.unitsReturned], [4, 4]);
+  assert.deepEqual(pv.body.wallet, {
+    before: { available: Number(w0.availableUnits), reserved: Number(w0.reservedUnits) },
+    after: { available: Number(w0.availableUnits) + 4, reserved: Number(w0.reservedUnits) - 8 },
+  });
+  assert.equal((await call('POST', `/admin/sms/batches/${batchId}/settle`, { token: rootTok, body: { rows } })).status, 200);
+  const w1 = walletOf(ama.pid);
+  assert.deepEqual([Number(w1.availableUnits), Number(w1.reservedUnits)], [pv.body.wallet.after.available, pv.body.wallet.after.reserved], 'the preview was exact');
+  const ledger = cloud.list('walletTransactions').filter((t) => t.data.batchId === batchId);
+  assert.equal(ledger.filter((t) => t.data.type === 'reserve').length, 1, 'reserved once');
+  assert.equal(ledger.filter((t) => t.data.type === 'confirm').reduce((s, t) => s + Number(t.data.reservedDelta), 0), -4, 'charged once: 2 delivered × 2 units');
+
+  // The API now reports the final status of each message.
+  const recs = await viaApi();
+  assert.deepEqual(recs.map((r) => (r.notSent ? 'not_sent' : r.status)).sort(), ['delivered', 'delivered', 'not_sent', 'not_sent']);
+
+  // Sent through the API: the customer can't one-tap resend; an admin can, free of charge.
+  const cust = await call('POST', `/customer/sms/batches/${batchId}/resend-unsent`, { token: ama.token, body: {}, env: { SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } });
+  assert.equal(cust.status, 403);
+  assert.equal((await call('GET', `/customer/sms/batches/${batchId}/unsent`, { token: ama.token })).body.viaApi, true);
+  const avail0 = Number(walletOf(ama.pid).availableUnits);
+  const sent0 = cloud.provider.sent;
+  const free = await call('POST', `/admin/sms/batches/${batchId}/resend-unsent`, { token: rootTok, body: { free: true }, env: { SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } });
+  assert.equal(free.status, 200, JSON.stringify(free.body));
+  await drainBackground();
+  assert.deepEqual([free.body.count, free.body.freeUnits], [2, 4]);
+  assert.equal(cloud.provider.sent - sent0, 2);
+  assert.equal(Number(walletOf(ama.pid).availableUnits), avail0, 'free of charge: credited, then used by the resend');
+  assert.ok(cloud.list('walletTransactions').some((t) => t.id === `goodwill__${batchId}__resend` && t.data.availableDelta === 4 && /goodwill/i.test(String(t.data.description))));
+  const audit = cloud.list('auditLogs').find((d) => d.data.action === 'Resent never-sent messages' && d.data.targetId === batchId);
+  assert.equal((audit?.data.details as { free?: boolean } | undefined)?.free, true, 'the audit entry says it was free');
+  // A repeat credits nothing more.
+  assert.equal((await call('POST', `/admin/sms/batches/${batchId}/resend-unsent`, { token: rootTok, body: { free: true }, env: { SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } })).body.replayed, true);
+  assert.equal(Number(walletOf(ama.pid).availableUnits), avail0);
+  assertIntegrity();
+});
+
+await step('messages with no provider ID are not auto-released at 7 days (only the export can settle them); released at 30', async () => {
+  const nums = numbers(6, 8502).slice(0, 2);
+  assert.equal(nums.length, 2);
+  const batchId = await stuckBatch(nums);
+  const { runReconciliation } = await import('../src/services/cron');
+  const w0 = walletOf(ama.pid);
+  const age = (days: number) => {
+    for (const r of cloud.list('smsRecords').filter((x) => x.data.batchId === batchId)) cloud.put(`smsRecords/${r.id}`, { ...r.data, createdAt: new Date(Date.now() - days * 86400_000).toISOString() });
+  };
+  age(8);
+  await runReconciliation({ ...h.env, SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } as Env);
+  assert.deepEqual(walletOf(ama.pid), w0, 'still held at 8 days');
+  age(31);
+  await runReconciliation({ ...h.env, SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } as Env);
+  assert.equal(Number(walletOf(ama.pid).availableUnits), Number(w0.availableUnits) + 2, 'released at 30 days');
   assertIntegrity();
 });
 

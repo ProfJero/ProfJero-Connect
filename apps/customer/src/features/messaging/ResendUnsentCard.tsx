@@ -17,7 +17,7 @@ interface ResendList {
  * Messages of this send that never left (a fault on our side, settled and
  * refunded): the exact list, and one button to send just those, once.
  */
-export function ResendUnsentCard({ batchId, neverSent, onDone }: { batchId: string; neverSent: number; onDone: () => void }) {
+export function ResendUnsentCard({ batchId, neverSent, viaApi = false, onDone }: { batchId: string; neverSent: number; viaApi?: boolean; onDone: () => void }) {
   const [list, setList] = useState<ResendList | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +63,12 @@ export function ResendUnsentCard({ batchId, neverSent, onDone }: { batchId: stri
         these again; numbers that already got your message are not included.
       </p>
 
-      {done ? (
+      {viaApi ? (
+        <p className="mt-3 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+          This send came through your API, so resend these from your own system: your API shows each one as failed (not sent). If you&apos;d like us to
+          resend them for you, contact support.
+        </p>
+      ) : done ? (
         <p className="mt-3 text-xs text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5" role="status">
           <CheckCircle2 className="w-4 h-4" aria-hidden /> Sent again.{' '}
           <Link className="font-semibold underline" to={`/messaging/history/${encodeURIComponent(done)}`}>

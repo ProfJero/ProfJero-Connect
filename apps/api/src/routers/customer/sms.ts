@@ -254,6 +254,7 @@ router.post('/sms/batches/:id/resend-unsent', async (c) => {
     projectId,
     actor: `customer:${c.get('customer')!.uid}`,
     background: (work) => c.executionCtx.waitUntil(work),
+    byCustomer: true,
   });
   return c.json({ batch: toCustomerBatch(out.batch), count: out.count, replayed: out.replayed });
 });
