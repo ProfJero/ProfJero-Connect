@@ -25,7 +25,7 @@ function newId(): string {
 /** Live now on a site (from the shared cache). */
 export async function liveFor(env: Env, site: AnnouncementSite): Promise<PublicAnnouncement[]> {
   const s = await getSettings(env);
-  return liveAnnouncements(s.announcements.items, site);
+  return liveAnnouncements(s.announcements?.items ?? [], site);
 }
 
 /** Every announcement, newest first, with its status (admins; read fresh). */
