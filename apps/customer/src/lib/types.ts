@@ -91,6 +91,9 @@ export interface SmsRecord {
   unitsCharged: number;
   unitsReleased: number;
   error: string | null;
+  /** Never sent (a fault on our side); can be resent once. */
+  notSent?: boolean;
+  resentBatchId?: string;
   updatedAt: string;
 }
 

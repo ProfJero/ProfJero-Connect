@@ -20,6 +20,7 @@
  *   GET  /__test/notify?email=       three unread notifications for that customer's account
  *   GET  /__test/seed-year           sample sales over this year and last (yearly report screenshots)
  *   GET  /__test/mtn?number=&status=&policy=  MTN number approval (not_approved|approved) and checkout policy
+ *   GET  /__test/stuck-sms?email=    a customer's (default Kofi's) send whose 4 results were lost ("unknown", no provider ID); returns its batch ID
  */
 import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
@@ -196,6 +197,31 @@ createServer(async (req, res) => {
     if (url.pathname === '/__test/paid') {
       for (const ref of cloud.gatewayStatus.keys()) cloud.gatewayStatus.set(ref, 'success');
       res.writeHead(200, cors).end('ok');
+      return;
+    }
+    if (url.pathname === '/__test/stuck-sms') {
+      const email = url.searchParams.get('email') ?? 'kofi@example.com';
+      const cust = cloud.list('customers').find((d) => d.data.email === email);
+      if (!cust) throw new Error(`no customer ${email}`);
+      const tok = await mint(cust.id, email, true);
+      const pid = String(cust.data.projectId);
+      // A Sender ID of this customer's own (approval is by name).
+      const sender = cust.id === 'seedcust' ? 'BOATENGRX' : ('RX' + pid.replace(/[^A-Za-z0-9]/g, '').slice(-8)).toUpperCase();
+      if (!cloud.list('senderIds').some((d) => d.data.value === sender && d.data.projectId === pid)) {
+        await call('POST', '/customer/sender-ids', tok, { value: sender, purpose: 'Transactional & Alerts', description: 'We text patients when their prescriptions are ready for pickup at our pharmacy branches.' });
+      }
+      await approveSenderIdValue(env, sender, 'root');
+      const w = cloud.get(`wallets/${pid}`) ?? { projectId: pid, availableUnits: 0, reservedUnits: 0 };
+      if (Number(w.availableUnits) < 50) cloud.put(`wallets/${pid}`, { ...w, availableUnits: 200 });
+      const batchId = `sb_stuck${Date.now()}`;
+      const at = new Date(Date.now() - 3 * 3600_000).toISOString();
+      const nums = ['233241110001', '233241110002', '233241110003', '233241110004'];
+      cloud.put(`smsBatches/${batchId}`, { projectId: pid, apiKeyId: null, senderId: sender, message: 'Hello {first_name}, your prescription is ready.', messageEncoding: 'GSM-7', messageSegments: 1, status: 'partial', totalRecipients: 4, totalUnitsReserved: 4, totalUnitsCharged: 0, totalUnitsReleased: 0, submittedCount: 0, failedCount: 0, unknownCount: 4, deliveredCount: 0, idempotencyKey: batchId, personalized: true, createdAt: at, updatedAt: at, completedAt: null });
+      nums.forEach((n, i) => cloud.put(`smsRecords/${batchId}__r${i}`, { batchId, projectId: pid, recipient: n, message: `Hello ${['Ama', 'Kojo', 'Esi', 'Yaw'][i]}, your prescription is ready.`, senderId: sender, unitsPerMessage: 1, status: 'unknown', unitsReserved: 1, unitsCharged: 0, unitsReleased: 0, providerMessageId: null, providerError: 'Delivery was interrupted; outcome unknown.', createdAt: at, updatedAt: at }));
+      const w2 = cloud.get(`wallets/${pid}`)!;
+      cloud.put(`wallets/${pid}`, { ...w2, availableUnits: Number(w2.availableUnits) - 4, reservedUnits: Number(w2.reservedUnits ?? 0) + 4 });
+      cloud.put(`walletTransactions/reserve__${batchId}`, { projectId: pid, type: 'reserve', availableDelta: -4, reservedDelta: 4, batchId, description: 'SMS batch', createdBy: 'seed', createdAt: at });
+      res.writeHead(200, { 'content-type': 'text/plain', ...cors }).end(batchId);
       return;
     }
     if (url.pathname === '/__test/stale-payment') {

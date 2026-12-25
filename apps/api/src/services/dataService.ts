@@ -1,3 +1,4 @@
+import { firestoreBatchWrite, type FirestoreWrite } from '../lib/firestore';
 import {
   DEFAULT_DATA_MARKUP_PERCENT,
   applyDataMarkup,
@@ -11,7 +12,6 @@ import {
   getDataMarkupPercent,
   listAllBundles,
   listCustomerVisibleBundles,
-  upsertBundle,
 } from '../repositories/dataBundles';
 import {
   createOrder as createOrderDoc,
@@ -87,6 +87,10 @@ export async function syncBundlesFromProvider(env: Env): Promise<{
   const markup = await getDataMarkupPercent(env, DEFAULT_DATA_MARKUP_PERCENT);
   let created = 0;
   let updated = 0;
+  // Free plan: 50 outside requests per run. Every changed bundle goes into
+  // one batched write, and unchanged bundles aren't rewritten at all.
+  const writes: FirestoreWrite[] = [];
+  const same = (a: unknown, b: unknown) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < 0.0005 : (a ?? null) === (b ?? null));
 
   for (const pb of providerBundles) {
     // What we really pay: the published API price when we know it (the
@@ -105,36 +109,40 @@ export async function syncBundlesFromProvider(env: Env): Promise<{
       markupPercent = stored ? stored.markupPercent : markup;
       sellPriceGhs = applyMarkup(cost, markupPercent);
     }
-    await upsertBundle(
-      env,
-      {
-        id: pb.bundleId,
-        network: pb.network,
-        size: pb.size,
-        label: bundleLabel(pb.network, pb.size, pb.label),
-        providerCostGhs: cost,
-        sellPriceGhs,
-        markupPercent,
-        providerListedPriceGhs: pb.price,
-        guestPriceGhs: ref?.guest ?? null,
-        availableToCustomers: false, // ignored for existing rows
-        active: true,
-        displayOrder: displayOrderFor(pb.network, pb.size),
-        syncedAt: now,
-      },
-      stored,
-    );
-    if (stored) updated++;
-    else created++;
+    const fields: Record<string, unknown> = {
+      network: pb.network,
+      size: pb.size,
+      label: bundleLabel(pb.network, pb.size, pb.label),
+      providerCostGhs: cost,
+      sellPriceGhs,
+      markupPercent,
+      providerListedPriceGhs: pb.price,
+      guestPriceGhs: ref?.guest ?? null,
+      active: true,
+      displayOrder: displayOrderFor(pb.network, pb.size),
+    };
+    if (stored) {
+      const changed = Object.keys(fields).some((k) => !same((stored as unknown as Record<string, unknown>)[k], fields[k]));
+      if (!changed) continue;
+      Object.assign(fields, { syncedAt: now, updatedAt: now });
+      writes.push({ path: `dataBundles/${pb.bundleId}`, fields, updateFieldPaths: Object.keys(fields), precondition: { exists: true } });
+      updated++;
+    } else {
+      // New bundle: hidden until admin curates it.
+      Object.assign(fields, { syncedAt: now, availableToCustomers: false, createdAt: now, updatedAt: now });
+      writes.push({ path: `dataBundles/${pb.bundleId}`, fields, precondition: { exists: false } });
+      created++;
+    }
   }
 
   let deactivated = 0;
   for (const b of existing) {
     if (!providerIds.has(b.id) && b.active) {
-      await upsertBundle(env, { ...b, active: false, syncedAt: now }, b);
+      writes.push({ path: `dataBundles/${b.id}`, fields: { active: false, syncedAt: now, updatedAt: now }, updateFieldPaths: ['active', 'syncedAt', 'updatedAt'], precondition: { exists: true } });
       deactivated++;
     }
   }
+  for (let i = 0; i < writes.length; i += 400) await firestoreBatchWrite(env, writes.slice(i, i + 400));
 
   return { total: providerBundles.length, created, updated, deactivated };
 }

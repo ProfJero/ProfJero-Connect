@@ -10,6 +10,7 @@ import { BATCH_STATUS, RECORD_STATUS } from '../../lib/statusLabels';
 import { formatDateTime, formatPhone } from '../../lib/format';
 import { cn } from '../../lib/utils';
 import type { BatchWithRecords, RecordStatus } from '../../lib/types';
+import { ResendUnsentCard } from './ResendUnsentCard';
 
 /** One send: message, totals, and every recipient's status. */
 export function BatchDetailPage() {
@@ -85,6 +86,7 @@ export function BatchDetailPage() {
         <ErrorState error={error} onRetry={refresh} className="m-0" />
       ) : data ? (
         <>
+          <ResendUnsentCard batchId={data.batch.id} neverSent={data.records.filter((r) => r.notSent).length} onDone={refresh} />
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <section className={cn(cardClass, 'lg:col-span-7 p-5')}>
               <div className="flex items-center justify-between gap-3 mb-3">

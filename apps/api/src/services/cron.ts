@@ -6,7 +6,7 @@ import { resumeStalledBatches } from './sms';
 import { flushMetrics } from '../lib/monitor';
 import { checkIncidents } from './monitoring';
 import { dispatchDueCampaigns } from './campaigns';
-import { firestoreQuery, firestoreDeleteDoc, MissingIndexError } from '../lib/firestore';
+import { firestoreQuery, MissingIndexError } from '../lib/firestore';
 
 /** Short, readable job error for Settings → System and Monitoring. */
 export function jobErrorSummary(err: unknown): string {
@@ -75,8 +75,9 @@ export async function handleScheduled(
   }
 
   if (cron === '0 */6 * * *') {
-    await runDataBundleSync(env);
+    // Payment expiry first: it matters more, and the sync can't starve it.
     await runPaymentExpiry(env);
+    await runDataBundleSync(env);
     return;
   }
 
@@ -276,9 +277,11 @@ async function runReconciliation(env: Env): Promise<void> {
 
 async function runProviderRequestCleanup(env: Env): Promise<void> {
   try {
-    const { firestoreListDocs, firestoreDeleteDoc } = await import(
+    const { firestoreListDocs, firestoreBatchWrite } = await import(
       '../lib/firestore'
     );
+    // Deleted in one batched write: one delete each used up the run's 50 requests.
+    const toDelete: string[] = [];
 
     const { docs } = await firestoreListDocs(env, 'providerRequests', {
       pageSize: 500,
@@ -292,7 +295,7 @@ async function runProviderRequestCleanup(env: Env): Promise<void> {
       const expiresAt = doc.data.expiresAt;
       if (typeof expiresAt === 'string') {
         if (new Date(expiresAt).getTime() < Date.now()) {
-          await firestoreDeleteDoc(env, 'providerRequests', doc.id);
+          toDelete.push(doc.id);
           deleted += 1;
         } else {
           skipped += 1;
@@ -306,13 +309,14 @@ async function runProviderRequestCleanup(env: Env): Promise<void> {
         typeof createdAt === 'string' &&
         new Date(createdAt).getTime() < cutoff
       ) {
-        await firestoreDeleteDoc(env, 'providerRequests', doc.id);
+        toDelete.push(doc.id);
         deleted += 1;
       } else {
         skipped += 1;
       }
     }
 
+    await firestoreBatchWrite(env, toDelete.map((id) => ({ deletePath: `providerRequests/${id}` })));
     console.log(
       `[cron] provider cleanup: deleted=${deleted} skipped=${skipped}`,
     );
@@ -353,15 +357,12 @@ async function runMonitorEventCleanup(env: Env): Promise<void> {
       },
     );
 
-    let deleted = 0;
-    for (const doc of docs) {
-      try {
-        await firestoreDeleteDoc(env, 'monitorEvents', doc.id);
-        deleted += 1;
-      } catch (err) {
-        console.error(`Failed to delete monitorEvent ${doc.id}:`, err);
-      }
-    }
+    const { firestoreBatchWrite } = await import('../lib/firestore');
+    await firestoreBatchWrite(env, docs.map((d) => ({ deletePath: `monitorEvents/${d.id}` })));
+    const deleted = docs.length;
+    // Unmatched SMS delivery reports are kept 30 days.
+    const orphans = await firestoreQuery(env, 'smsOrphanReports', [{ field: 'expireAt', op: 'LESS_THAN', value: new Date().toISOString() }], { limit: 300 });
+    await firestoreBatchWrite(env, orphans.map((d) => ({ deletePath: `smsOrphanReports/${d.id}` })));
 
     console.log(`[cron] monitor event cleanup: deleted=${deleted}`);
   } catch (err) {

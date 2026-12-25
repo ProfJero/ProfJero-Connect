@@ -203,6 +203,10 @@ export function SmsLogsPage() {
           loading={detailApi.loading}
           error={detailApi.error}
           onClose={() => setSelectedBatchId(null)}
+          onChanged={() => {
+            detailApi.reload();
+            batchesApi.reload();
+          }}
         />
       </div>
     </main>

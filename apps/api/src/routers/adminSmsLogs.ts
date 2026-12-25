@@ -29,6 +29,8 @@ import {
 } from '../repositories/sms';
 import { listProjects } from '../repositories/projects';
 import { reconcileUnknownRecords } from '../services/reconciliation';
+import { applySettlement, getResendList, previewSettlement, resendUnsent } from '../services/smsSettle';
+import { z } from 'zod';
 import type { AuthVariables, Env } from '../types/env';
 
 export const adminSmsLogsRouter = new Hono<{
@@ -144,6 +146,35 @@ adminSmsLogsRouter.get('/batches/:batchId', async (c) => {
       records,
     }),
   );
+});
+
+// --- Settling "unknown" messages from the provider's export ---
+const ExportRowsSchema = z.object({
+  rows: z.array(z.object({ phone: z.string().max(40), status: z.string().max(60) })).max(5000),
+});
+
+adminSmsLogsRouter.post('/batches/:batchId/settle-preview', requireRole('super_admin', 'admin'), async (c) => {
+  const { rows } = ExportRowsSchema.parse(await c.req.json().catch(() => ({})));
+  return c.json(await previewSettlement(c.env, c.req.param('batchId'), rows));
+});
+
+adminSmsLogsRouter.post('/batches/:batchId/settle', requireRole('super_admin', 'admin'), async (c) => {
+  const { rows } = ExportRowsSchema.parse(await c.req.json().catch(() => ({})));
+  const admin = c.get('admin')!;
+  return c.json(await applySettlement(c.env, c.req.param('batchId'), rows, `admin:${admin.email ?? admin.uid}`));
+});
+
+adminSmsLogsRouter.get('/batches/:batchId/unsent', async (c) => {
+  return c.json(await getResendList(c.env, c.req.param('batchId')));
+});
+
+adminSmsLogsRouter.post('/batches/:batchId/resend-unsent', requireRole('super_admin', 'admin'), async (c) => {
+  const admin = c.get('admin')!;
+  const out = await resendUnsent(c.env, c.req.param('batchId'), {
+    actor: `admin:${admin.email ?? admin.uid}`,
+    background: (work) => c.executionCtx.waitUntil(work),
+  });
+  return c.json({ batchId: out.batch.id, status: out.batch.status, count: out.count, replayed: out.replayed });
 });
 
 // --- POST /admin/sms/reconcile ---
