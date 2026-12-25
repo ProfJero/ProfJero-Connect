@@ -57,6 +57,7 @@ router.get('/business', async (c) => {
     registrationNumber: t(g.registrationNumber),
   };
   b.whatsapp = waDigits(t(g.whatsappNumber) || b.phone) || null;
+  b.whatsappChannel = g.whatsappChannelUrl ?? null;
   c.header('Cache-Control', 'public, max-age=300');
   return c.json({ business: b });
 });
@@ -114,6 +115,7 @@ router.get('/home', async (c) => {
   c.header('Cache-Control', 'public, max-age=300');
   return c.json({
     whatsapp: wa || null,
+    whatsappChannel: g.whatsappChannelUrl ?? null,
     stats,
     testimonials: g.homeTestimonials ?? [],
     badges: await serviceBadges(c.env),

@@ -42,6 +42,9 @@ button,input,select,textarea{font:inherit;color:inherit}
 .btn.light:hover{background:rgba(255,255,255,.16)}
 .btn.soft{background:var(--soft);color:var(--brand-ink);border-color:var(--soft-2)}
 .btn.soft:hover{background:var(--soft-2)}
+.btn.wach{background:#15803d;color:#fff;border-color:#15803d}
+.btn.wach:hover{background:#166534}
+footer.site a.wach{font-weight:600}
 .btn.outline{background:var(--card);color:var(--text);border-color:var(--line-strong)}
 .btn.outline:hover{border-color:var(--brand)}
 .btn.sm{min-height:40px;padding:8px 14px;font-size:15px;border-radius:10px}
@@ -247,6 +250,7 @@ export function siteFooter(): string {
       <div><h2>Contact</h2><ul>
         <li><a data-biz-mail href="mailto:${B.email}">${biz('email', B.email)}</a></li>
         <li><a data-biz-tel href="tel:${B.phone.replace(/\s+/g, '')}">${biz('phone', B.phone)}</a></li>
+        <li data-wach-wrap><a class="wach" data-wach href="${B.whatsappChannel}" target="_blank" rel="noopener noreferrer">WhatsApp Channel</a></li>
       </ul></div>
     </div>
     <div class="legal">© ${year} ${biz('legalName', B.legalName)} (trading as ${biz('tradingName', B.tradingName)})<span data-biz-reg="short"></span></div>

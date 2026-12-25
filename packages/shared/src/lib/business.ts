@@ -14,7 +14,15 @@ export interface BusinessDetails {
   registrationNumber: string | null;
   /** WhatsApp number in international digits (233…): Settings → General → WhatsApp, else the support phone. */
   whatsapp?: string | null;
+  /** WhatsApp Channel link (Settings → General). null = hidden everywhere. */
+  whatsappChannel?: string | null;
 }
+
+/** The ProfJero Connect WhatsApp Channel. */
+export const DEFAULT_WHATSAPP_CHANNEL = 'https://whatsapp.com/channel/0029VbEdz7jD38CaoRZJRl1x';
+
+/** Only real WhatsApp Channel links: https://whatsapp.com/channel/<id>. */
+export const WHATSAPP_CHANNEL_RE = /^https:\/\/(www\.)?whatsapp\.com\/channel\/[A-Za-z0-9_-]{10,60}\/?$/;
 
 export const BUSINESS_DEFAULTS: BusinessDetails = {
   legalName: 'ProfJero Digital Studio',
@@ -23,6 +31,7 @@ export const BUSINESS_DEFAULTS: BusinessDetails = {
   phone: '0551365207',
   email: 'profjero.org@gmail.com',
   registrationNumber: null,
+  whatsappChannel: DEFAULT_WHATSAPP_CHANNEL,
 };
 
 /** A Ghana number in international form: "0551365207" → "+233551365207". */

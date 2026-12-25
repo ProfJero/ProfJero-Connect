@@ -1318,4 +1318,92 @@ test.describe('customer app', () => {
       await adminApi('POST', `/admin/announcements/${r.announcement.id}/end`, {});
     }
   });
+
+  test('WhatsApp Channel: the receipt button shows only once the payment is confirmed', async ({ page }) => {
+    await stuckGateway(page);
+    await page.addInitScript(() => { (window as unknown as { __pjCheckoutTiming: object }).__pjCheckoutTiming = { firstMs: 300, everyMs: 400, limitSeconds: 30 }; });
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0245556684');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    let orderId = '';
+    page.on('request', (r) => { const m = /\/public\/data\/orders\/(pjd_[a-f0-9]+)/.exec(r.url()); if (m) orderId = m[1]; });
+    await page.getByRole('button', { name: 'Pay GH₵4.60' }).click();
+    await expect(page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' })).toBeVisible();
+    await expect.poll(() => orderId).not.toBe('');
+    await fetch(`${API}/__test/gateway?status=ongoing`);
+    await page.goto(`${CUSTOMER_URL}/data/orders/${orderId}`);
+    await expect(page.getByRole('heading', { name: 'Confirming your payment…' })).toBeVisible();
+    const follow = page.getByRole('link', { name: 'Follow our WhatsApp Channel' });
+    await expect(follow).toHaveCount(0); // not while the payment is pending
+    await fetch(`${API}/__test/paid`);
+    await expect(page.getByRole('heading', { name: /Data delivered|Order received — pending/ })).toBeVisible({ timeout: 30_000 });
+    await expect(follow).toBeVisible();
+    await expect(follow).toHaveAttribute('href', 'https://whatsapp.com/channel/0029VbEdz7jD38CaoRZJRl1x');
+    await expect(follow).toHaveAttribute('target', '_blank');
+    expect((await axeViolations(page, 'order page with channel button')).join('\n')).toBe('');
+  });
+
+  test('WhatsApp Channel: the dashboard card closes for 30 days, comes back after, and stays away once followed', async ({ page, context }) => {
+    await customerSignup(page, 'Channel Card Co');
+    const card = page.getByRole('region', { name: 'Follow our WhatsApp Channel' });
+    await expect(card).toBeVisible();
+    await expect(card.getByRole('link', { name: 'Follow on WhatsApp' })).toHaveAttribute('href', 'https://whatsapp.com/channel/0029VbEdz7jD38CaoRZJRl1x');
+    expect((await axeViolations(page, 'dashboard channel card')).join('\n')).toBe('');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    expect((await axeViolations(page, 'dashboard channel card dark')).join('\n')).toBe('');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await card.getByRole('button', { name: 'Hide for now' }).click();
+    await expect(card).toHaveCount(0);
+    const until = Number(await page.evaluate(() => localStorage.getItem('pjc.waChannel.hiddenUntil')));
+    const days = (until - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(29.9);
+    expect(days).toBeLessThan(30.1);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening)/ })).toBeVisible();
+    await expect(card).toHaveCount(0);
+    // 30 days later it comes back.
+    await page.evaluate(() => localStorage.setItem('pjc.waChannel.hiddenUntil', String(Date.now() - 1000)));
+    await page.reload();
+    await expect(card).toBeVisible();
+    // Following hides it for good, without a pop-up of our own.
+    const popup = context.waitForEvent('page');
+    await page.route('https://whatsapp.com/**', (r) => r.fulfill({ body: 'ok' }));
+    await context.route('https://whatsapp.com/**', (r) => r.fulfill({ body: 'ok' }));
+    await card.getByRole('link', { name: 'Follow on WhatsApp' }).click();
+    await (await popup).close();
+    await expect(card).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening)/ })).toBeVisible();
+    await expect(card).toHaveCount(0);
+  });
+
+  test('WhatsApp Channel: home page and footers link to the setting, and clearing it hides every link', async ({ browser }) => {
+    const def = 'https://whatsapp.com/channel/0029VbEdz7jD38CaoRZJRl1x';
+    const visit = async () => {
+      const ctx = await browser.newContext();
+      const p = await ctx.newPage();
+      return { ctx, p };
+    };
+    let { ctx, p } = await visit();
+    await p.goto(`${CUSTOMER_URL}/`);
+    await expect(p.getByRole('link', { name: 'Follow our Channel' })).toHaveAttribute('href', def);
+    await expect(p.locator('footer').getByRole('link', { name: 'WhatsApp Channel' })).toHaveAttribute('href', def);
+    await p.goto(`${CUSTOMER_URL}/data`);
+    await expect(p.locator('footer').getByRole('link', { name: 'WhatsApp Channel' })).toHaveAttribute('href', def);
+    await ctx.close();
+    const general = ((await adminApi('GET', '/admin/settings')) as { settings: { general: Record<string, unknown> } }).settings.general;
+    try {
+      await adminApi('PUT', '/admin/settings/general', { ...general, whatsappChannelUrl: null });
+      ({ ctx, p } = await visit());
+      await p.goto(`${CUSTOMER_URL}/`);
+      await expect(p.getByRole('link', { name: 'Follow our Channel' })).toBeHidden({ timeout: 10_000 });
+      await expect(p.locator('footer').getByRole('link', { name: 'WhatsApp Channel' })).toBeHidden();
+      await p.goto(`${CUSTOMER_URL}/data`);
+      await expect(p.getByRole('heading', { level: 1 })).toBeVisible();
+      await expect(p.locator('footer').getByRole('link', { name: 'WhatsApp Channel' })).toHaveCount(0);
+      await ctx.close();
+    } finally {
+      await adminApi('PUT', '/admin/settings/general', { ...general, whatsappChannelUrl: def });
+    }
+  });
 });

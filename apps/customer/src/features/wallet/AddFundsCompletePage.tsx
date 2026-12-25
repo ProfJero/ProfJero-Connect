@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { WhatsAppChannelRow } from '../../components/WhatsAppChannel';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Clock, XCircle } from 'lucide-react';
 import { Spinner } from '../../components/ui/States';
@@ -85,6 +86,7 @@ export function AddFundsCompletePage() {
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
               {formatGhs(view.payment.amountGhs)} · Ref {view.payment.reference}
             </p>
+            <WhatsAppChannelRow className="text-left" />
           </>
         )}
 

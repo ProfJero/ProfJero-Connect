@@ -1657,6 +1657,28 @@ await step('a file with none of the batch numbers is refused; delivery reports n
 });
 
 
+section('WhatsApp Channel');
+
+await step('WhatsApp Channel link: on by default, only real channel links accepted, empty hides it everywhere', async () => {
+  const root = await h.token('root', 'root@ops.example');
+  const def = 'https://whatsapp.com/channel/0029VbEdz7jD38CaoRZJRl1x';
+  assert.equal((await call('GET', '/public/business')).body.business.whatsappChannel, def, 'default channel');
+  assert.equal((await call('GET', '/public/home')).body.whatsappChannel, def);
+  const cur = (await call('GET', '/admin/settings', { token: root })).body.settings.general;
+  for (const bad of ['https://example.com/channel/0029VbEdz7jD38CaoRZJRl1x', 'http://whatsapp.com/channel/0029VbEdz7jD38CaoRZJRl1x', 'https://wa.me/233551365207', 'javascript:alert(1)', 'https://whatsapp.com/channel/x" onmouseover="1']) {
+    const r = await call('PUT', '/admin/settings/general', { token: root, body: { ...cur, whatsappChannelUrl: bad } });
+    assert.equal(r.status, 400, `rejected: ${bad}`);
+  }
+  assert.equal((await call('GET', '/public/business')).body.business.whatsappChannel, def, 'a rejected link changes nothing');
+  const other = 'https://www.whatsapp.com/channel/0029VaAbCdEfGhIjKlMnOp12';
+  assert.equal((await call('PUT', '/admin/settings/general', { token: root, body: { ...cur, whatsappChannelUrl: other } })).status, 200);
+  assert.equal((await call('GET', '/public/business')).body.business.whatsappChannel, other);
+  assert.equal((await call('PUT', '/admin/settings/general', { token: root, body: { ...cur, whatsappChannelUrl: null } })).status, 200);
+  assert.equal((await call('GET', '/public/business')).body.business.whatsappChannel, null, 'cleared: hidden everywhere');
+  assert.equal((await call('GET', '/public/home')).body.whatsappChannel, null);
+  await call('PUT', '/admin/settings/general', { token: root, body: { ...cur, whatsappChannelUrl: def } });
+});
+
 section('Announcements');
 
 await step('admins schedule banners, pop-ups and "new version" prompts; only live ones for the right site are served, with no database read per view', async () => {

@@ -22,6 +22,9 @@ export function SiteFooter({ className }: { className?: string }) {
           <a href="/privacy" className="hover:text-[#1764e0] dark:hover:text-blue-400">Privacy</a>
           <a href={`mailto:${b.email}`} className="hover:text-[#1764e0] dark:hover:text-blue-400">{b.email}</a>
           <a href={`tel:${b.phone.replace(/\s+/g, '')}`} className="hover:text-[#1764e0] dark:hover:text-blue-400">{b.phone}</a>
+          {b.whatsappChannel && (
+            <a href={b.whatsappChannel} target="_blank" rel="noopener noreferrer" className="text-emerald-700 dark:text-emerald-400 hover:underline">WhatsApp Channel</a>
+          )}
         </nav>
       </div>
     </footer>
