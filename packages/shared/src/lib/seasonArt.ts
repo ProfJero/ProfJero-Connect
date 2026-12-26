@@ -50,8 +50,8 @@ export function logoBadge(id: ThemeId): string {
 
 /** Pieces for the hero; positions are fixed so the page looks the same every load. */
 const SPOTS: Array<[number, number, number]> = [
-  [6, 10, 0], [14, 62, 7], [22, 30, 13], [31, 78, 3], [39, 16, 18], [47, 52, 9],
-  [56, 8, 15], [63, 70, 5], [71, 36, 20], [79, 84, 11], [86, 22, 2], [93, 58, 16],
+  [6, 10, 0], [14, 60, 7], [23, 30, 13], [31, 78, 3], [39, 16, 18], [47, 50, 9],
+  [56, 8, 15], [63, 70, 5], [71, 36, 20], [79, 84, 11], [86, 20, 2], [94, 58, 16],
 ];
 
 function pieces(cls: string, html: (i: number) => string, count = SPOTS.length): string {
@@ -84,7 +84,7 @@ export function heroLayer(id: ThemeId): string {
     }
     case 'eid_fitr':
     case 'eid_adha':
-      return `<div class="pjs-lanterns">${['#ffb703', '#7cb0ff', '#ffb703', '#34d399', '#ffb703'].map((c, i) => `<i style="left:${8 + i * 21}%;animation-delay:-${i * 1.3}s">${lantern(c)}</i>`).join('')}</div>`;
+      return `<div class="pjs-lanterns">${['#ffb703', '#7cb0ff', '#ffb703', '#34d399', '#ffb703'].map((c, i) => `<i style="left:${8 + i * 20}%;animation-delay:-${i * 1.3}s">${lantern(c)}</i>`).join('')}</div>`;
     default:
       return '';
   }
@@ -128,7 +128,7 @@ export const SEASON_CSS = `
 .pjs-lanterns i{position:absolute;top:0;width:20px;height:40px;transform-origin:top center;animation:pjs-sway 7s ease-in-out infinite alternate}
 .pjs-lanterns svg{display:block;width:100%;height:100%}
 @keyframes pjs-sway{from{transform:rotate(-4deg)}to{transform:rotate(4deg)}}
-@media (prefers-reduced-motion:reduce){.pjs-p,.pjs-lanterns i{animation:none!important}.pjs-p{top:auto}.pjs-p:nth-child(odd){top:18%}.pjs-p:nth-child(even){top:62%}}
+@media (prefers-reduced-motion:reduce){.pjs-p,.pjs-lanterns i{animation:none!important}.pjs-p{top:auto}.pjs-p:nth-child(odd){top:18%}.pjs-p:nth-child(even){top:60%}}
 `;
 
 /** Remembered per theme and season, so hiding lasts until the next theme. */
