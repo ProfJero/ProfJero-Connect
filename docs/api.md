@@ -68,9 +68,14 @@ charged — no "Hi ," messages.
 
 `POST /v1/sms/send` now returns as soon as the units are reserved. The
 batch comes back with `status: "submitting"`; poll
-`GET /v1/sms/batches/:id` (or use delivery webhooks) for the final
-`submitted` / `partial` / `failed`. Units for messages the network rejects
-are returned automatically.
+`GET /v1/sms/batches/:id` for the final `submitted` / `partial` /
+`failed`. Units for messages the network rejects are returned
+automatically. (There are no delivery callbacks to your server yet:
+poll this endpoint.)
+
+A message that never reached the network (a fault on our side) ends as
+`status: "failed"` with `notSent: true`, and its units are returned.
+Resend it as a new send; nothing is resent automatically.
 
 ### Scheduled sends
 
@@ -90,6 +95,12 @@ POST /v1/payments         (Idempotency-Key: <uuid>)
 Optional: `email` (receipt; defaults to the project email), `callbackUrl`
 (https), `method` (`mobile_money` | `card`). Units are added only when the
 payment gateway confirms the payment — never by this call.
+
+`promoCode` (optional): a promo code that is marked for API orders. Sale
+prices and codes don't apply to API top-ups unless the operator allows it;
+a code that can't be used is refused with `400 promo_code` and a reason.
+The server always works out the price from the package or units; a price
+sent in the request is ignored.
 
 9. Changelog
 

@@ -441,6 +441,8 @@ const V1TopupSchema = z
     /** Where to send the payer after checkout (https only). */
     callbackUrl: z.string().url().max(500).refine((u) => u.startsWith('https://'), 'callbackUrl must use https.').optional(),
     method: z.enum(['mobile_money', 'card']).optional(),
+    /** A promo code. Only promotions marked "Also apply to API orders" work here. */
+    promoCode: z.string().trim().max(24).optional(),
   })
   .refine((d) => (d.packageId ? 1 : 0) + (d.units !== undefined ? 1 : 0) + (d.amountGhs !== undefined ? 1 : 0) === 1, {
     message: 'Provide exactly one of packageId, amountGhs or units.',
@@ -491,6 +493,7 @@ v1Router.post('/payments', async (c) => {
     reference,
     channels: parsed.data.method ? [parsed.data.method] : undefined,
     serviceChargePercent: paySettings.serviceChargePercent,
+    promos: { code: parsed.data.promoCode, viaApi: true },
   });
   return c.json({ payment: toPublicPayment(result.payment), checkoutUrl: result.authorizationUrl }, 201);
 });

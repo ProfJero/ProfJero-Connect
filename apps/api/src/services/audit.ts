@@ -50,6 +50,9 @@ const RULES: ActionRule[] = [
   { method: 'POST', pattern: /^\/admin\/announcements$/, action: 'Published an announcement', category: 'settings' },
   { method: 'PUT', pattern: /^\/admin\/announcements\/(ann_\w+)$/, action: 'Edited an announcement', category: 'settings' },
   { method: 'POST', pattern: /^\/admin\/announcements\/(ann_\w+)\/end$/, action: 'Ended an announcement', category: 'settings' },
+  { method: 'POST', pattern: /^\/admin\/promotions$/, action: 'Created a promotion', category: 'settings' },
+  { method: 'PUT', pattern: /^\/admin\/promotions\/(promo_\w+)$/, action: 'Edited a promotion', category: 'settings' },
+  { method: 'POST', pattern: /^\/admin\/promotions\/(promo_\w+)\/end$/, action: 'Ended a promotion', category: 'settings' },
   { method: 'POST', pattern: /^\/admin\/admins\/([^/]+)\/reset-link$/, action: 'Issued password reset link', category: 'team' },
   { method: 'POST', pattern: /^\/admin\/admins$/, action: 'Invited admin user', category: 'team' },
   { method: 'PATCH', pattern: /^\/admin\/admins\/([^/]+)$/, action: 'Updated admin user', category: 'team' },
@@ -105,7 +108,7 @@ const RULES: ActionRule[] = [
   { method: 'POST', pattern: /^\/admin\/sms\/batches\/([^/]+)\/resend-unsent$/, action: 'Resent never-sent messages', category: 'sms' },
 ];
 /** Previews change nothing. */
-const PREVIEW = [/^\/admin\/sms\/batches\/[^/]+\/settle-preview$/];
+const PREVIEW = [/^\/admin\/promotions\/margins$/, /^\/admin\/sms\/batches\/[^/]+\/settle-preview$/];
 
 /** Requests that change nothing worth auditing. */
 const SKIP = [/^\/admin\/alerts\/seen$/];

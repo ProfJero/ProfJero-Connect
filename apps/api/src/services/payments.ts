@@ -1,3 +1,4 @@
+import { promoUseWrites, quoteCheckout, rejectBadCode, toOrderPromo, type OrderPromo } from './promotions';
 import {
   createPayment,
   getPaymentByReference,
@@ -41,6 +42,8 @@ export interface InitiateArgs {
   channels?: string[];
   /** Customer checkouts: added to the gateway amount only. */
   serviceChargePercent?: number;
+  /** Customer checkouts only: apply sale prices and this code (never on admin-started payments). */
+  promos?: { code?: string | null; viaApi: boolean };
 }
 
 export interface InitiateResult {
@@ -65,7 +68,7 @@ export async function initiatePayment(
       }
       const samePurchase = args.packageId
         ? existing.packageId === args.packageId
-        : existing.packageId === null && existing.units === args.units;
+        : existing.packageId === null && existing.units - (existing.promo?.bonusUnits ?? 0) === args.units;
       if (!samePurchase) {
         throw new DomainError('This Idempotency-Key was already used for a different purchase.', 409);
       }
@@ -110,6 +113,23 @@ export async function initiatePayment(
     );
   }
 
+  // Sale price, promo code or bonus units: worked out here, never taken from the caller.
+  let promo: OrderPromo | null = null;
+  if (args.promos) {
+    const quote = await quoteCheckout(
+      env,
+      { service: 'sms', pricePesewas: amountPesewas, units, viaApi: args.promos.viaApi },
+      { projectId: args.projectId },
+      { code: args.promos.code },
+    );
+    rejectBadCode(args.promos.code, quote);
+    if (quote.effect) {
+      promo = toOrderPromo(quote.effect, amountPesewas, quote.customerKey);
+      amountPesewas = quote.effect.pricePesewas;
+      units += quote.effect.bonusUnits;
+    }
+  }
+
   const reference = args.reference ?? newReference();
   const chargePesewas = gatewayAmountPesewas(amountPesewas, args.serviceChargePercent ?? 0);
 
@@ -134,6 +154,7 @@ export async function initiatePayment(
     units,
     amountPesewas,
     ...(chargePesewas !== amountPesewas ? { chargePesewas } : {}),
+    promo,
     currency: 'GHS',
     customerEmail: args.customerEmail,
     authorizationUrl: init.authorizationUrl,
@@ -180,6 +201,8 @@ export async function markPaymentSuccessful(
       amountPesewas: payment.amountPesewas,
       currency: payment.currency,
       description: `Paystack payment ${payment.reference}`,
+      // The promo use is counted in the same commit as the credit: once, no extra request.
+      extraWrites: promoUseWrites(payment.promo),
     });
     txnId = result.transaction.id;
   } catch (err) {

@@ -1,3 +1,5 @@
+import { toCustomerPromo } from '@profjero/shared';
+import { promoUseWrites, quoteCheckout, rejectBadCode, toOrderPromo } from './promotions';
 import { invalidateReportMonth } from './profitReport';
 import { subrequestsLeft, withReserve } from '../lib/subrequests';
 import { gatewayAmountPesewas, type CustomerDataOrder, type DataOrder, type DataOrderStatus, type EliteDataOrder, type EliteDataWebhook } from '@profjero/shared';
@@ -108,6 +110,7 @@ export function toCustomerOrder(o: DataOrder): CustomerDataOrder {
     size: o.size,
     recipientNumber: o.recipientNumber,
     amountGhs: (o.amountPesewas ?? Math.round(o.sellPriceGhs * 100)) / 100,
+    promo: toCustomerPromo(o.promo),
     paymentStatus: o.paymentStatus,
     orderStatus: o.orderStatus,
     message: customerMessage(o),
@@ -170,6 +173,8 @@ export async function startDataCheckout(
     serviceChargePercent?: number;
     /** Buyer accepted that MTN hasn't approved the number (only when admin allows it). */
     acceptDeliveryRisk?: boolean;
+    /** A promo code the buyer typed. The price is always worked out here. */
+    promoCode?: string | null;
   },
 ): Promise<{ order: DataOrder; checkoutUrl: string; accessCode: string | null }> {
   if (!env.PAYSTACK_SECRET_KEY) throw new DomainError('Payments are not configured.', 500);
@@ -197,8 +202,18 @@ export async function startDataCheckout(
   if (!bundle.active || !bundle.availableToCustomers) {
     throw new DomainError('That bundle is not available right now. Please pick another.', 409);
   }
-  const amountPesewas = Math.round(bundle.sellPriceGhs * 100);
-  if (amountPesewas < 100) throw new DomainError('This bundle cannot be bought online right now.', 409);
+  const fullPricePesewas = Math.round(bundle.sellPriceGhs * 100);
+  if (fullPricePesewas < 100) throw new DomainError('This bundle cannot be bought online right now.', 409);
+  // Sale price or promo code, worked out on the server (never from the browser).
+  const quote = await quoteCheckout(
+    env,
+    { service: 'data', pricePesewas: fullPricePesewas, network: bundle.network, bundleId: bundle.id },
+    { customerUid: args.customerUid, guest: args.guest, phone: recipient, projectId: args.projectId },
+    { code: args.promoCode, costGhs: bundle.providerCostGhs },
+  );
+  rejectBadCode(args.promoCode, quote);
+  const promo = quote.effect ? toOrderPromo(quote.effect, fullPricePesewas, quote.customerKey) : null;
+  const amountPesewas = quote.effect ? quote.effect.pricePesewas : fullPricePesewas;
   const chargePesewas = gatewayAmountPesewas(amountPesewas, args.serviceChargePercent ?? 0);
   // MTN only delivers to numbers it has approved: check before taking money.
   const numberCheck = await requireNumberCanReceive(env, recipient, bundle.network, args.acceptDeliveryRisk);
@@ -236,6 +251,8 @@ export async function startDataCheckout(
     sellPriceGhs: bundle.sellPriceGhs,
     amountPesewas,
     chargePesewas,
+    promo,
+    promoId: promo?.promotionId ?? null,
     serviceChargePesewas: chargePesewas - amountPesewas,
     accessCode: init.accessCode || null,
     guest: args.guest === true,
@@ -304,6 +321,8 @@ export async function confirmDataPayment(
       updateFieldPaths: ['paymentStatus', 'paymentConfirmedAt', 'orderStatus', 'providerSubmittedAt', 'needsReview', 'updatedAt'],
       precondition: doc.updateTime ? { updateTime: doc.updateTime } : { exists: true },
     });
+    // The promo use is counted in this same commit: no extra request.
+    for (const w of promoUseWrites(order.promo)) txn.write(w);
     return { kind: 'claimed', order };
   });
   if (!claim) throw new DomainError('Order not found.', 404);

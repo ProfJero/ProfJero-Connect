@@ -86,7 +86,7 @@ export function BatchDetailPage() {
         <ErrorState error={error} onRetry={refresh} className="m-0" />
       ) : data ? (
         <>
-          <ResendUnsentCard batchId={data.batch.id} neverSent={data.records.filter((r) => r.notSent).length} onDone={refresh} />
+          <ResendUnsentCard batchId={data.batch.id} neverSent={data.records.filter((r) => r.notSent).length} viaApi={data.batch.source === 'api'} onDone={refresh} />
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <section className={cn(cardClass, 'lg:col-span-7 p-5')}>
               <div className="flex items-center justify-between gap-3 mb-3">

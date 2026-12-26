@@ -13,6 +13,8 @@ import type {
 const RECORDS_COLLECTION = 'smsRecords';
 const DEFAULT_OLDER_THAN_MINUTES = 30;
 const HARD_RELEASE_AGE_MINUTES = 7 * 24 * 60; // 7 days
+/** No provider ID: only the provider's export can settle these (admin → SMS Logs → batch), so wait longer. */
+export const NO_ID_RELEASE_AGE_MINUTES = 30 * 24 * 60; // 30 days
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
 const MAX_DETAILS_IN_RESPONSE = 50;
@@ -51,6 +53,7 @@ export async function reconcileUnknownRecords(
   const dryRun = options.dryRun ?? false;
   const cutoffMs = Date.now() - olderThanMinutes * 60 * 1000;
   const hardReleaseMs = Date.now() - HARD_RELEASE_AGE_MINUTES * 60 * 1000;
+  const noIdReleaseMs = Date.now() - NO_ID_RELEASE_AGE_MINUTES * 60 * 1000;
 
   // Fetch candidate unknown records (over-fetch, filter by age in memory).
   const docs = await firestoreQuery(
@@ -123,7 +126,7 @@ export async function reconcileUnknownRecords(
   for (const record of slice) {
     const ageMinutes = (Date.now() - new Date(record.createdAt).getTime()) / 60000;
     const hadProviderId = !!record.providerMessageId;
-    const isStale = new Date(record.createdAt).getTime() < hardReleaseMs;
+    const isStale = new Date(record.createdAt).getTime() < (hadProviderId ? hardReleaseMs : noIdReleaseMs);
 
     if (!record.batchId || !record.projectId) {
       errors += 1;
@@ -170,7 +173,7 @@ export async function reconcileUnknownRecords(
     if (decided === null) {
       if (isStale) {
         decided = 'release';
-        reason = `No resolution within ${Math.floor(HARD_RELEASE_AGE_MINUTES / 60 / 24)} days.`;
+        reason = `No resolution within ${Math.floor((hadProviderId ? HARD_RELEASE_AGE_MINUTES : NO_ID_RELEASE_AGE_MINUTES) / 60 / 24)} days.`;
       }
       // else: keep unknown, retry next sweep
     }

@@ -382,6 +382,8 @@ export interface PaymentCreditArgs {
   amountPesewas: number;
   currency: string;
   description: string;
+  /** Written in the same commit as the credit (e.g. promo use counts). */
+  extraWrites?: FirestoreWrite[];
 }
 
 /**
@@ -395,18 +397,24 @@ export async function creditFromPayment(
   args: PaymentCreditArgs,
 ): Promise<{ wallet: WalletData; transaction: WalletTransaction }> {
   await ensureWallet(env, args.projectId);
-  return applyLedgerEntry(env, {
+  const { wallet, transactions } = await applyLedgerEntries(env, {
     projectId: args.projectId,
-    txnId: `purchase__${args.reference}`,
-    type: 'purchase',
-    availableDelta: +args.units,
-    reservedDelta: 0,
-    description: args.description,
-    createdBy: 'system:paystack',
-    metadata: {
-      reference: args.reference,
-      amountPesewas: args.amountPesewas,
-      currency: args.currency,
-    },
+    entries: [
+      {
+        txnId: `purchase__${args.reference}`,
+        type: 'purchase',
+        availableDelta: +args.units,
+        reservedDelta: 0,
+        description: args.description,
+        createdBy: 'system:paystack',
+        metadata: {
+          reference: args.reference,
+          amountPesewas: args.amountPesewas,
+          currency: args.currency,
+        },
+      },
+    ],
+    extraWrites: args.extraWrites,
   });
+  return { wallet, transaction: transactions[0] };
 }

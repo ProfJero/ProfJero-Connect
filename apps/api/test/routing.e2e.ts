@@ -1070,19 +1070,22 @@ await step('Firestore usage: a measured day of background jobs stays well inside
   assert(perDay.writes <= 0.25 * usage.FREE_QUOTA.writes, `background writes ${perDay.writes}/day exceed 25% of the free quota`);
 });
 
-await step('settings: a shared cached copy saved before a section existed still works (defaults filled in)', async () => {
+await step('settings: a shared cached copy saved before a section or field existed still works (defaults filled in)', async () => {
   const settingsMod = await import('../src/services/settings');
   const { DEFAULT_SETTINGS } = await import('@profjero/shared');
   const fresh = await settingsMod.getSettingsWithMeta(h.env, { fresh: true });
   const oldSettings = structuredClone(fresh.settings) as unknown as Record<string, unknown>;
   const oldMeta = structuredClone(fresh.meta) as unknown as Record<string, unknown>;
   delete oldSettings.announcements; delete oldMeta.announcements;
+  delete (oldSettings.general as Record<string, unknown>).whatsappChannelUrl;
   const kv = new Map<string, string>([['settings:v1', JSON.stringify({ settings: oldSettings, meta: oldMeta })]]);
   const env = { ...h.env, CACHE: { get: async (k: string, t?: string) => { const v = kv.get(k); return v === undefined ? null : t === 'json' ? JSON.parse(v) : v; }, put: async (k: string, v: string) => { kv.set(k, v); }, delete: async (k: string) => { kv.delete(k); } } } as unknown as Env;
   settingsMod.resetSettingsCache();
   const got = await settingsMod.getSettingsWithMeta(env);
   assert.deepEqual(got.settings.announcements, DEFAULT_SETTINGS.announcements, 'missing section filled with defaults');
   assert.ok(got.meta.announcements, 'meta filled');
+  assert.equal(got.settings.general.whatsappChannelUrl, DEFAULT_SETTINGS.general.whatsappChannelUrl, 'a field missing from a section is filled too');
+  assert.equal(got.settings.general.platformName, fresh.settings.general.platformName, 'saved fields kept');
   const ann = await import('../src/services/announcements');
   assert.deepEqual(await ann.liveFor(env, 'customer'), [], 'announcements read without crashing');
   settingsMod.resetSettingsCache();

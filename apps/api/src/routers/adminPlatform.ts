@@ -52,6 +52,7 @@ const SECTION_WRITERS: Record<SettingsSection, AdminRole[]> = {
   checkers: ['super_admin', 'admin', 'finance'],
   services: ['super_admin', 'admin'],
   announcements: ['super_admin', 'admin'],
+  promotions: ['super_admin', 'admin'],
 };
 
 // ─────────────────────────────────────────────────────────────────────

@@ -1,10 +1,11 @@
+import { parseOrderPromo } from './promotions';
 import type { Payment } from '@profjero/shared';
 import { firestoreQuery } from '../lib/firestore';
 import { scrubProviderNames } from '../lib/scrub';
 import { DomainError } from '../lib/domainError';
 import { getPaymentByReference } from '../repositories/payments';
 import { getPricingSettings, listPackagesForService } from '../repositories/pricing';
-import { buildSmsTiers, quoteSmsByAmount, quoteSmsByUnits } from '@profjero/shared';
+import { buildSmsTiers, quoteSmsByAmount, quoteSmsByUnits, toCustomerPromo } from '@profjero/shared';
 import { verifyAndSettlePayment } from './payments';
 import type { Env } from '../types/env';
 
@@ -23,6 +24,7 @@ export function toPublicPayment(p: Payment) {
     packageId: p.packageId,
     units: p.units,
     amountGhs: p.amountPesewas / 100,
+    promo: toCustomerPromo(p.promo),
     currency: p.currency,
     status: p.status,
     createdAt: p.createdAt,
@@ -69,6 +71,7 @@ export async function listProjectPayments(env: Env, projectId: string) {
       packageId: (d.data.packageId as string | null) ?? null,
       units: Number(d.data.units ?? 0),
       amountGhs: Number(d.data.amountPesewas ?? 0) / 100,
+      promo: toCustomerPromo(d.data.promo ? parseOrderPromo(d.data.promo) : null),
       currency: String(d.data.currency ?? 'GHS'),
       status: String(d.data.status) as Payment['status'],
       createdAt: String(d.data.createdAt),

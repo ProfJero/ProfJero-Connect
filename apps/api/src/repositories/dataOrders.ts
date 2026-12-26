@@ -1,3 +1,4 @@
+import { parseOrderPromo } from '../services/promotions';
 import {
   firestoreCreateDoc,
   firestoreGetDoc,
@@ -21,6 +22,7 @@ function parse(id: string, d: Record<string, unknown>): DataOrder {
     customerUid: String(d.customerUid ?? ''),
     bundleId: String(d.bundleId ?? ''),
     bundleLabel: String(d.bundleLabel ?? ''),
+    promo: parseOrderPromo(d.promo),
     network: String(d.network ?? ''),
     size: String(d.size ?? ''),
     recipientNumber: String(d.recipientNumber ?? ''),

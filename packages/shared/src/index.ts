@@ -21,6 +21,7 @@ export * from './schemas/dataProviders';
 export * from './schemas/checkers';
 export * from './schemas/services';
 export * from './schemas/announcements';
+export * from './schemas/promotions';
 export * from './lib/networks';
 export * from './lib/senderIdCheck';
 export * from './lib/senderIdStatus';

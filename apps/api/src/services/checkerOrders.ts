@@ -1,3 +1,5 @@
+import { toCustomerPromo } from '@profjero/shared';
+import { livePromotions, parseOrderPromo, promoUseWrites, quoteCheckout, rejectBadCode, saleFor, toOrderPromo } from './promotions';
 import { invalidateReportMonth } from './profitReport';
 /**
  * Results checkers (BECE, WASSCE): checkout, purchase from iDataGH, PIN
@@ -119,6 +121,7 @@ function fromDoc(id: string, d: Record<string, unknown>): CheckerOrder {
     amountPesewas: Number(d.amountPesewas ?? 0),
     chargePesewas: Number(d.chargePesewas ?? d.amountPesewas ?? 0),
     serviceChargePesewas: Number(d.serviceChargePesewas ?? 0),
+    promo: parseOrderPromo(d.promo),
     phone: String(d.phone ?? ''),
     customerEmail: (d.customerEmail as string) ?? null,
     accessFailures: Number(d.accessFailures ?? 0),
@@ -219,6 +222,7 @@ export function toCustomerCheckerOrder(o: CheckerOrder): CustomerCheckerOrder {
     examName: o.examName,
     quantity: o.quantity,
     amountGhs: o.amountPesewas / 100,
+    promo: toCustomerPromo(o.promo),
     phone: o.phone,
     orderStatus: o.orderStatus,
     paymentStatus: o.paymentStatus,
@@ -239,6 +243,7 @@ export async function getCheckerCatalog(env: Env): Promise<CheckerCatalog> {
   const { checkers } = await getSettings(env);
   const anyOn = Object.values(checkers.products).some((p) => p.enabled && p.priceGhs !== null);
   const info = anyOn ? await supplierCheckerInfo(env) : null;
+  const promos = await livePromotions(env);
   const items = (['bece', 'wassce'] as const).map((exam) => {
     const p = checkers.products[exam];
     const supplier = info?.items.find((i) => i.exam === exam) ?? null;
@@ -250,6 +255,7 @@ export async function getCheckerCatalog(env: Env): Promise<CheckerCatalog> {
       inStock,
       available: p.enabled && p.priceGhs !== null && inStock === true && pinKeyConfigured(env) && idataghConfigured(env),
       website: supplier?.website ?? CHECKER_DEFAULT_WEBSITES[exam],
+      sale: p.priceGhs !== null ? saleFor(promos, { service: 'checkers', pricePesewas: Math.round(p.priceGhs * 100) }) : null,
     };
   });
   return { items, banner: checkers.resultsBannerEnabled && checkers.resultsBannerMessage ? checkers.resultsBannerMessage : null };
@@ -314,6 +320,8 @@ export async function startCheckerCheckout(
     callbackUrl?: string;
     channels?: string[];
     serviceChargePercent: number;
+    /** A promo code the buyer typed. The price is always worked out here. */
+    promoCode?: string | null;
   },
 ): Promise<{ order: CheckerOrder; checkoutUrl: string; accessCode: string | null; accessKey: string }> {
   if (!env.PAYSTACK_SECRET_KEY) throw new DomainError('Payments are not configured.', 500);
@@ -344,7 +352,17 @@ export async function startCheckerCheckout(
   if (!stock) throw new DomainError('We couldn\'t confirm stock just now. Please try again in a minute.', 503);
   if (!stock.inStock) throw new DomainError(`${CHECKER_EXAM_NAMES[args.exam]} checkers are temporarily unavailable. Please check back soon.`, 409);
 
-  const amountPesewas = Math.round(product.priceGhs * 100);
+  const fullPricePesewas = Math.round(product.priceGhs * 100);
+  // Sale price or promo code, worked out on the server (never from the browser).
+  const quote = await quoteCheckout(
+    env,
+    { service: 'checkers', pricePesewas: fullPricePesewas },
+    { customerUid: args.customerUid, guest: args.guest, phone, projectId: args.projectId },
+    { code: args.promoCode, costGhs: stock.costGhs },
+  );
+  rejectBadCode(args.promoCode, quote);
+  const promo = quote.effect ? toOrderPromo(quote.effect, fullPricePesewas, quote.customerKey) : null;
+  const amountPesewas = quote.effect ? quote.effect.pricePesewas : fullPricePesewas;
   const chargePesewas = gatewayAmountPesewas(amountPesewas, args.serviceChargePercent);
   const examName = CHECKER_EXAM_NAMES[args.exam];
   const init = await initializeTransaction(env, {
@@ -377,6 +395,8 @@ export async function startCheckerCheckout(
     amountPesewas,
     chargePesewas,
     serviceChargePesewas: chargePesewas - amountPesewas,
+    promo,
+    promoId: promo?.promotionId ?? null,
     phone,
     customerEmail: args.customerEmail,
     accessFailures: 0,
@@ -459,6 +479,8 @@ export async function confirmCheckerPayment(
         : ['paymentStatus', 'orderStatus', 'paymentConfirmedAt', 'nextRetryAt', 'history', 'updatedAt'],
       precondition: { updateTime: doc.updateTime! },
     });
+    // The promo use is counted in this same commit: no extra request.
+    if (!mismatch) for (const w of promoUseWrites(o.promo)) txn.write(w);
     return true;
   });
   if (!claimed) return (await getCheckerOrder(env, orderId))!;

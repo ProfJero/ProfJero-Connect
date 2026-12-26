@@ -441,6 +441,11 @@ export interface FirestoreWrite {
   updateFieldPaths?: string[];
   /** Precondition to fail the write atomically if not met. */
   precondition?: FirestorePrecondition;
+  /**
+   * Server-side increments in the same commit (document created if missing).
+   * With increments, only `updateFieldPaths` (or the keys of `fields`) are set.
+   */
+  increments?: Record<string, number>;
 }
 
 export interface TransactionHandle {
@@ -508,6 +513,13 @@ async function commitTransaction(
     };
     if (w.updateFieldPaths && w.updateFieldPaths.length > 0) {
       entry.updateMask = { fieldPaths: w.updateFieldPaths };
+    }
+    if (w.increments && Object.keys(w.increments).length > 0) {
+      entry.updateMask = { fieldPaths: w.updateFieldPaths ?? Object.keys(w.fields) };
+      entry.updateTransforms = Object.entries(w.increments).map(([fieldPath, n]) => ({
+        fieldPath,
+        increment: Number.isInteger(n) ? { integerValue: String(n) } : { doubleValue: n },
+      }));
     }
     if (w.precondition) {
       // Firestore's Precondition is a oneof: exists OR updateTime, never both.

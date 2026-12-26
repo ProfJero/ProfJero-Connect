@@ -15,6 +15,9 @@ import { getOrder, listOrdersForRecipient } from '../repositories/dataOrders';
 import { getSettings } from '../services/settings';
 import { liveFor } from '../services/announcements';
 import { firestoreCount } from '../lib/firestore';
+import { z } from 'zod';
+import { checkerPrices, livePromotions, quoteCheckout } from '../services/promotions';
+import { priceCustomTopup } from '../services/topups';
 import { parseBody, requireIdempotencyKey, scopedId } from './customer/helpers';
 import type { AuthVariables, Env } from '../types/env';
 
@@ -90,6 +93,86 @@ async function serviceBadges(env: Env) {
  * now on the customer site. From the shared settings cache: no database read
  * per page view.
  */
+const PromoCheckSchema = z.object({
+  code: z.string().trim().min(1).max(24),
+  service: z.enum(['data', 'checkers', 'sms']),
+  bundleId: z.string().max(100).optional(),
+  exam: z.enum(['bece', 'wassce']).optional(),
+  packageId: z.string().max(100).optional(),
+  units: z.number().int().positive().max(10_000_000).optional(),
+  amountGhs: z.number().positive().max(10_000_000).optional(),
+  phone: z.string().max(20).optional(),
+});
+
+/**
+ * GET /public/promotions — live sale offers (no codes, no limits), for showing
+ * crossed-out prices. Shared settings cache: no database read.
+ */
+router.get('/promotions', async (c) => {
+  const live = await livePromotions(c.env);
+  c.header('Cache-Control', 'public, max-age=60');
+  return c.json({
+    sales: live
+      .filter((p) => p.kind === 'sale')
+      .map((p) => ({ id: p.id, name: p.name, badge: p.badge, discountType: p.discountType, value: p.value, service: p.service, networks: p.networks, bundleIds: p.bundleIds, minPurchaseGhs: p.minPurchaseGhs, endsAt: p.endsAt })),
+    codesAvailable: live.some((p) => p.kind === 'code'),
+  });
+});
+
+/**
+ * POST /public/promotions/check — what a code does to one item, before paying.
+ * Rate-limited per visitor so codes can't be guessed. Limits per customer are
+ * checked again at checkout.
+ */
+router.post('/promotions/check', async (c) => {
+  await durableLimit(c.env, `promocheck:${clientIp(c)}`, 20, 600, 'code checks');
+  const body = PromoCheckSchema.parse(await c.req.json().catch(() => ({})));
+  let pricePesewas: number;
+  let units: number | undefined;
+  let network: string | undefined;
+  let costGhs: number | null = null;
+  if (body.service === 'data') {
+    const b = body.bundleId ? await getBundle(c.env, body.bundleId) : null;
+    if (!b || !b.active || !b.availableToCustomers) throw new HTTPException(404, { message: 'That bundle is not available right now.' });
+    pricePesewas = Math.round(b.sellPriceGhs * 100);
+    network = b.network;
+    costGhs = b.providerCostGhs;
+  } else if (body.service === 'checkers') {
+    const item = (await checkerPrices(c.env)).find((x) => x.exam === body.exam);
+    if (!item) throw new HTTPException(404, { message: 'That checker is not on sale right now.' });
+    pricePesewas = Math.round(item.priceGhs * 100);
+    costGhs = item.costGhs;
+  } else if (body.packageId) {
+    const { getPackageById } = await import('../repositories/pricing');
+    const pkg = await getPackageById(c.env, body.packageId);
+    if (!pkg || !pkg.active || pkg.service !== 'sms') throw new HTTPException(404, { message: 'That package is not available.' });
+    pricePesewas = Math.round(pkg.priceGhs * 100);
+    units = pkg.units;
+  } else {
+    const q = await priceCustomTopup(c.env, { units: body.units, amountGhs: body.amountGhs });
+    pricePesewas = q.amountPesewas;
+    units = q.units;
+  }
+  const phone = body.phone ? normalizePhone(body.phone) : null;
+  const quote = await quoteCheckout(
+    c.env,
+    { service: body.service, pricePesewas, units, network, bundleId: body.bundleId },
+    { guest: true, phone, projectId: GUEST_PROJECT_ID },
+    { code: body.code, costGhs },
+  );
+  c.header('Cache-Control', 'no-store');
+  const applied = quote.effect && quote.effect.code === body.code.toUpperCase() ? quote.effect : null;
+  return c.json({
+    valid: !!applied,
+    message: applied ? null : quote.codeError ?? "That code isn't valid.",
+    fullPriceGhs: pricePesewas / 100,
+    priceGhs: (applied ?? quote.effect)?.pricePesewas !== undefined ? (applied ?? quote.effect)!.pricePesewas / 100 : pricePesewas / 100,
+    discountGhs: applied ? applied.discountPesewas / 100 : 0,
+    bonusUnits: applied ? applied.bonusUnits : 0,
+    name: applied?.name ?? null,
+  });
+});
+
 router.get('/announcements', async (c) => {
   c.header('Cache-Control', 'public, max-age=60');
   return c.json({ announcements: await publicMemo('announcements:customer', 30_000, () => liveFor(c.env, 'customer')) });
@@ -186,6 +269,7 @@ router.post('/data/orders', async (c) => {
     channels: body.method ? [body.method] : undefined,
     serviceChargePercent: payments.serviceChargePercent,
     acceptDeliveryRisk: body.acceptDeliveryRisk,
+    promoCode: body.promoCode,
   });
   return c.json({ order: toCustomerOrder(order), checkoutUrl, accessCode }, 201);
 });

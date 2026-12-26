@@ -16,6 +16,7 @@ import { adminPaymentsRouter } from './adminPayments';
 import { adminProvidersRouter } from './adminProviders';
 import { adminPlatformRouter } from './adminPlatform';
 import { adminAnnouncementsRouter } from './adminAnnouncements';
+import { adminPromotionsRouter } from './adminPromotions';
 import { adminCheckersRouter } from './adminCheckers';
 import { auditMiddleware } from '../services/audit';
 
@@ -87,4 +88,5 @@ function parseYear(raw: string | undefined): number | null {
 }
 
 adminRouter.route('/announcements', adminAnnouncementsRouter);
+adminRouter.route('/promotions', adminPromotionsRouter);
 adminRouter.route('/', adminPlatformRouter);

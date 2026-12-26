@@ -1,4 +1,5 @@
 import { getSubrequestStatus } from './subrequestAlerts';
+import { getPromoLossStatus } from './promotions';
 import { DATA_PROVIDER_NAMES } from '@profjero/shared';
 import { listProviderRefundsDue } from './dataRouting';
 import { listRefundsNeedingAction } from '../repositories/dataOrders';
@@ -332,6 +333,21 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       link: '/settings?tab=system',
       count: 1,
       latestAt: sub.lastHitAt,
+    });
+  }
+
+  // A promotion that would sell below cost was skipped at checkout (prices or costs changed).
+  const loss = await getPromoLossStatus(env).catch(() => null);
+  if (loss?.lastAt && Date.now() - Date.parse(loss.lastAt) < 24 * 3600_000) {
+    alerts.push({
+      id: 'promo_loss',
+      type: 'promo_loss',
+      severity: 'warning',
+      title: `Promotion "${loss.name}" was not applied: it would lose money`,
+      body: `On a ${loss.service} sale of GH₵${(loss.priceGhs ?? 0).toFixed(2)} it would make GH₵${(loss.profitGhs ?? 0).toFixed(2)}, so the customer paid the normal price. Prices or costs changed: edit the promotion, or tick "Allow loss-leader". Clears 24 hours after the last time.`,
+      link: '/promotions',
+      count: 1,
+      latestAt: loss.lastAt,
     });
   }
 

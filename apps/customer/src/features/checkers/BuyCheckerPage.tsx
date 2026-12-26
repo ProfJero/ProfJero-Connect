@@ -9,6 +9,8 @@ import { StillConfirming } from '../../components/checkout/StillConfirming';
 import { useApi } from '../../lib/useApi';
 import { useAuth } from '../../lib/auth';
 import { formatGhs } from '../../lib/format';
+import { PromoCodeField, SalePrice, type AppliedPromo } from '../../components/ui/PromoCodeField';
+import { usePromoCodesAvailable } from '../../lib/promotions';
 import { inputClass, labelClass } from '../../components/ui/buttons';
 import { EXAM_BLURB, saveCheckerKey, type CheckerCatalog, type CustomerCheckerOrder } from '../../lib/checkers';
 import { cn } from '../../lib/utils';
@@ -61,6 +63,11 @@ export function BuyCheckerPage() {
 
   const items = catalog.data?.items ?? [];
   const selected = items.find((i) => i.exam === exam) ?? null;
+  const codesAvailable = usePromoCodesAvailable();
+  const [promo, setPromo] = useState<AppliedPromo | null>(null);
+  const salePrice = selected?.sale?.priceGhs ?? selected?.priceGhs ?? null;
+  const appliedPromo = promo && salePrice !== null && promo.priceGhs < salePrice ? promo : null;
+  const totalGhs = appliedPromo?.priceGhs ?? salePrice;
   const anyAvailable = items.some((i) => i.available);
   const normalized = localPhone(phone);
   const validPhone = /^0\d{9}$/.test(normalized);
@@ -80,7 +87,7 @@ export function BuyCheckerPage() {
     try {
       const res = await api.post<{ order: CustomerCheckerOrder; checkoutUrl: string; accessCode?: string | null; accessKey: string }>(
         isAuthenticated ? '/customer/checkers/orders' : '/public/checkers/orders',
-        { exam: selected.exam, phone: normalized, method, ...(email.trim() ? { email: email.trim() } : {}) },
+        { exam: selected.exam, phone: normalized, method, ...(promo ? { promoCode: promo.code } : {}), ...(email.trim() ? { email: email.trim() } : {}) },
         { idempotencyKey: key },
       );
       saveCheckerKey(res.order.id, res.accessKey);
@@ -149,7 +156,7 @@ export function BuyCheckerPage() {
                       role="radio"
                       aria-checked={on}
                       disabled={!i.available}
-                      onClick={() => { setExam(i.exam); preloadCheckout(); }}
+                      onClick={() => { setExam(i.exam); setPromo(null); preloadCheckout(); }}
                       className={cn(
                         'relative text-left p-4 rounded-xl border-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1764e0] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900',
                         on ? 'border-[#1764e0] bg-blue-50/60 dark:bg-blue-500/10' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600',
@@ -157,10 +164,10 @@ export function BuyCheckerPage() {
                       )}
                     >
                       {on && <Check className="absolute top-3 right-3 w-4 h-4 text-[#1764e0] dark:text-blue-400" strokeWidth={3} aria-hidden="true" />}
-                      <div className="text-lg font-extrabold text-slate-900 dark:text-slate-100">{i.name}</div>
+                      <div className="text-lg font-extrabold text-slate-900 dark:text-slate-100">{i.name}{i.sale && <span className="ml-2 align-middle text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-100">{i.sale.badge ?? 'Offer'}</span>}</div>
                       <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{EXAM_BLURB[i.exam]}</div>
                       <div className="mt-3 text-xl font-extrabold text-slate-900 dark:text-white">
-                        {i.available && i.priceGhs !== null ? formatGhs(i.priceGhs) : <span className="text-sm font-semibold text-slate-500 dark:text-slate-400">Temporarily unavailable</span>}
+                        {i.available && i.priceGhs !== null ? <SalePrice priceGhs={i.sale?.priceGhs ?? i.priceGhs} wasGhs={i.sale ? i.priceGhs : null} /> : <span className="text-sm font-semibold text-slate-500 dark:text-slate-400">Temporarily unavailable</span>}
                       </div>
                     </button>
                   );
@@ -199,8 +206,9 @@ export function BuyCheckerPage() {
               <dl className="text-sm space-y-1.5 border-t border-slate-100 dark:border-slate-800 pt-3">
                 <div className="flex justify-between gap-3"><dt className="text-slate-500 dark:text-slate-400">Checker</dt><dd className="font-semibold text-slate-900 dark:text-slate-100">{selected ? selected.name : '—'}</dd></div>
                 <div className="flex justify-between gap-3"><dt className="text-slate-500 dark:text-slate-400">Send to</dt><dd className="font-semibold text-slate-900 dark:text-slate-100">{validPhone ? displayPhone(normalized) : "—"}</dd></div>
-                <div className="flex justify-between gap-3 text-base"><dt className="font-semibold text-slate-700 dark:text-slate-200">Price</dt><dd className="font-extrabold text-slate-900 dark:text-white">{selected?.priceGhs != null ? formatGhs(selected.priceGhs) : '—'}</dd></div>
+                <div className="flex justify-between gap-3 text-base"><dt className="font-semibold text-slate-700 dark:text-slate-200">Price</dt><dd className="font-extrabold text-slate-900 dark:text-white" data-testid="checker-total">{totalGhs !== null && selected?.priceGhs != null ? <SalePrice priceGhs={totalGhs} wasGhs={totalGhs < selected.priceGhs ? selected.priceGhs : null} /> : '—'}</dd></div>
               </dl>
+              {codesAvailable && <PromoCodeField item={selected ? { service: 'checkers', exam: selected.exam } : null} applied={promo} onChange={setPromo} phone={validPhone ? normalized : undefined} />}
               {error && <p role="alert" className="flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300"><AlertTriangle className="w-4 h-4 shrink-0" />{error}</p>}
               {unconfirmed && (
                 <StillConfirming
@@ -215,7 +223,7 @@ export function BuyCheckerPage() {
               <button type="button" onClick={pay} disabled={!canPay}
                 className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#1764e0] hover:bg-[#1257c7] text-white text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1764e0] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900">
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" strokeWidth={2.2} />}
-                {selected?.priceGhs != null ? `Pay ${formatGhs(selected.priceGhs)}` : 'Choose an exam'}
+                {totalGhs !== null ? `Pay ${formatGhs(totalGhs)}` : 'Choose an exam'}
               </button>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
                 By paying you agree to our <Link to="/terms" className="underline">Terms</Link>.

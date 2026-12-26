@@ -1,3 +1,4 @@
+import { OrderPromoSchema } from './promotions';
 import { z } from 'zod';
 
 export const PaymentStatusSchema = z.enum([
@@ -29,6 +30,8 @@ export const PaymentSchema = z.object({
    * Absent on older payments and admin-initiated ones (= amountPesewas).
    */
   chargePesewas: z.number().int().positive().optional(),
+  /** The promotion used, if any (amountPesewas is the promo price; units include bonus units). */
+  promo: OrderPromoSchema.nullable().optional(),
   currency: z.string(),
   status: PaymentStatusSchema,
   customerEmail: z.string().nullable(),

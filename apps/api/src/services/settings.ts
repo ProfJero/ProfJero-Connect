@@ -40,9 +40,10 @@ export async function getSettingsWithMeta(
     try {
       const shared = (await env.CACHE.get(SETTINGS_KV_KEY, 'json')) as { settings: PlatformSettings; meta: SettingsMeta } | null;
       if (shared?.settings && shared.meta) {
-        // A copy saved before a section existed: fill the missing ones with defaults.
+        // A copy saved before a section or field existed: fill the missing ones with defaults.
+        const all = shared.settings as unknown as Record<string, Record<string, unknown> | undefined>;
         for (const section of SETTINGS_SECTIONS) {
-          if (!(section in shared.settings)) (shared.settings as unknown as Record<string, unknown>)[section] = structuredClone(DEFAULT_SETTINGS[section]);
+          all[section] = { ...(structuredClone(DEFAULT_SETTINGS[section]) as unknown as Record<string, unknown>), ...(all[section] ?? {}) };
           if (!shared.meta[section]) shared.meta[section] = { updatedAt: null, updatedBy: null };
         }
         cache = { value: shared.settings, meta: shared.meta, expiresAt: Date.now() + CACHE_TTL_MS };

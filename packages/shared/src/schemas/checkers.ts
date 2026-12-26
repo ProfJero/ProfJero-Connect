@@ -1,3 +1,4 @@
+import type { CustomerPromo, OrderPromo } from './promotions';
 import { z } from 'zod';
 
 /**
@@ -104,6 +105,9 @@ export interface CheckerOrder {
   amountPesewas: number;
   chargePesewas: number;
   serviceChargePesewas: number;
+  /** The promotion used, if any (amountPesewas is already the promo price). */
+  promo?: OrderPromo | null;
+  promoId?: string | null;
   /** Buyer's phone (233…), for the PIN text and "Resend". Never sent to the supplier unless the setting is on. */
   phone: string;
   customerEmail: string | null;
@@ -155,6 +159,7 @@ export interface CustomerCheckerOrder {
   examName: string;
   quantity: number;
   amountGhs: number;
+  promo?: CustomerPromo | null;
   phone: string;
   orderStatus: CheckerOrderStatus;
   paymentStatus: CheckerOrder['paymentStatus'];
@@ -179,6 +184,8 @@ export interface CheckerCatalogItem {
   available: boolean;
   inStock: boolean | null;
   website: string;
+  /** On sale now (limits are checked at checkout). */
+  sale?: { promotionId: string; badge: string | null; priceGhs: number; wasGhs: number; bonusUnits: number } | null;
 }
 export interface CheckerCatalog {
   items: CheckerCatalogItem[];
@@ -187,6 +194,8 @@ export interface CheckerCatalog {
 
 export const CreateCheckerOrderInputSchema = z.object({
   exam: CheckerExamSchema,
+  /** A promo code the buyer typed (the server works out the price). */
+  promoCode: z.string().trim().max(24).optional(),
   phone: z.string().min(9).max(20),
   method: z.enum(['mobile_money', 'card']).optional(),
   email: z
