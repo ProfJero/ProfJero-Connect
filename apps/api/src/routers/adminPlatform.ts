@@ -53,6 +53,7 @@ const SECTION_WRITERS: Record<SettingsSection, AdminRole[]> = {
   services: ['super_admin', 'admin'],
   announcements: ['super_admin', 'admin'],
   promotions: ['super_admin', 'admin'],
+  appearance: ['super_admin', 'admin'],
 };
 
 // ─────────────────────────────────────────────────────────────────────

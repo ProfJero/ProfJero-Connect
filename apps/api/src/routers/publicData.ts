@@ -4,7 +4,7 @@ import { checkNumberForNetwork } from '../services/numberCheck';
 import { getBundle } from '../repositories/dataBundles';
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { BUSINESS_DEFAULTS, tidyAddress, waDigits, GuestDataOrderInputSchema, canonicalNetwork, resolveServiceBadges, type BusinessDetails, type DataOrder, type TrackedDataOrder } from '@profjero/shared';
+import { BUSINESS_DEFAULTS, tidyAddress, waDigits, GuestDataOrderInputSchema, canonicalNetwork, resolveServiceBadges, publicTheme, ThemeIdSchema, type BusinessDetails, type DataOrder, type TrackedDataOrder } from '@profjero/shared';
 import { customerAppBaseUrl } from '../lib/origins';
 import { durableLimit, memoryLimit } from '../lib/rateLimit';
 import { isValidNormalizedPhone, normalizePhone } from '../lib/phone';
@@ -176,6 +176,19 @@ router.post('/promotions/check', async (c) => {
 router.get('/announcements', async (c) => {
   c.header('Cache-Control', 'public, max-age=60');
   return c.json({ announcements: await publicMemo('announcements:customer', 30_000, () => liveFor(c.env, 'customer')) });
+});
+
+/**
+ * GET /public/theme — the seasonal theme showing now (null: none). From the
+ * shared settings cache: no database read. ?preview=<theme> returns that theme
+ * whatever the schedule, for the admin preview; it only affects whoever opens it.
+ */
+router.get('/theme', async (c) => {
+  const preview = ThemeIdSchema.safeParse(c.req.query('preview'));
+  const appearance = await publicMemo('settings:appearance', 30_000, async () => (await getSettings(c.env)).appearance);
+  const theme = publicTheme(appearance, new Date(), preview.success ? preview.data : null);
+  c.header('Cache-Control', preview.success ? 'no-store' : 'public, max-age=300');
+  return c.json({ theme });
 });
 
 /** GET /public/services — the badge to show next to each service (null: none). */

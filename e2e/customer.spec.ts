@@ -1461,4 +1461,57 @@ test.describe('customer app', () => {
     await page.goto(`${CUSTOMER_URL}/data`);
     await expect(page.getByRole('radio', { name: /^1GB for GH₵4\.60$/ })).toBeVisible();
   });
+
+  test('seasonal theme: logo, header and hero only, never at checkout; hide is remembered; no motion with reduce motion; accessible in light and dark', async ({ browser }) => {
+    const appearance = ((await adminApi('GET', '/admin/settings')) as { settings: { appearance: Record<string, unknown> } }).settings.appearance;
+    try {
+      await adminApi('PUT', '/admin/settings/appearance', { ...appearance, mode: 'always', alwaysTheme: 'christmas' });
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const p = await ctx.newPage();
+      // Public home page: greeting, hat on the logo, snow and lights behind the hero text.
+      await p.goto(`${CUSTOMER_URL}/`);
+      const ribbon = p.getByRole('region', { name: 'Christmas greeting' });
+      await expect(ribbon).toBeVisible({ timeout: 15_000 });
+      await expect(p.locator('header.site .pjs-logo .pjs-hat')).toHaveCount(1);
+      await expect(p.locator('section.hero .pjs-layer .pjs-snow').first()).toBeAttached();
+      expect(await p.locator('section.hero .pjs-layer').evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none');
+      expect(await p.locator('.pjs-p').first().evaluate((el) => getComputedStyle(el).animationName)).toBe('pjs-fall');
+      expect(await axeViolations(p, 'home with theme (light)')).toEqual([]);
+      // App pages: greeting and logo on sign-in; nothing on checkout.
+      await p.goto(`${CUSTOMER_URL}/login`);
+      await expect(p.getByRole('region', { name: 'Christmas greeting' })).toBeVisible();
+      await expect(p.locator('.pjs-logo .pjs-hat').first()).toBeAttached();
+      await p.goto(`${CUSTOMER_URL}/data`);
+      await expect(p.getByRole('heading', { level: 1 })).toBeVisible();
+      await expect(p.locator('.pjs-ribbon, .pjs-logo')).toHaveCount(0);
+      // Hide decorations: gone at once, and still gone after a reload.
+      await p.goto(`${CUSTOMER_URL}/`);
+      await p.getByRole('button', { name: 'Hide decorations' }).click();
+      await expect(p.locator('.pjs-ribbon, .pjs-logo, .pjs-layer')).toHaveCount(0);
+      await p.reload();
+      await expect(p.getByRole('heading', { level: 1 })).toBeVisible();
+      await p.waitForTimeout(1500);
+      await expect(p.locator('.pjs-ribbon, .pjs-logo, .pjs-layer')).toHaveCount(0);
+      await p.goto(`${CUSTOMER_URL}/login`);
+      await expect(p.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
+      await expect(p.locator('.pjs-ribbon')).toHaveCount(0);
+      await ctx.close();
+
+      // Reduce motion: nothing moves. Dark mode: still readable. Phones: no sideways scrolling.
+      const still = await browser.newContext({ reducedMotion: 'reduce', colorScheme: 'dark', viewport: { width: 320, height: 720 } });
+      const q = await still.newPage();
+      await q.goto(`${CUSTOMER_URL}/`);
+      await expect(q.getByRole('region', { name: 'Christmas greeting' })).toBeVisible({ timeout: 15_000 });
+      expect(await q.locator('.pjs-p').first().evaluate((el) => getComputedStyle(el).animationName)).toBe('none');
+      expect(await q.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      expect(await axeViolations(q, 'home with theme (dark, 320px)')).toEqual([]);
+      // A national day: the Ghana strip under the header, via the admin preview link.
+      await q.goto(`${CUSTOMER_URL}/?theme_preview=independence`);
+      await expect(q.getByRole('region', { name: 'Independence Day greeting' })).toBeVisible({ timeout: 15_000 });
+      await expect(q.locator('header.site .pjs-strip')).toHaveCount(1);
+      await still.close();
+    } finally {
+      await adminApi('PUT', '/admin/settings/appearance', appearance);
+    }
+  });
 });

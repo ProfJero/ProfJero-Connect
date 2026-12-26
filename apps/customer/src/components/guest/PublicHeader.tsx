@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { SeasonLogo } from '../Season';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { LayoutDashboard, Menu, Moon, Sun, X } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
@@ -42,7 +43,9 @@ export function PublicHeader({ extra }: { extra?: Array<{ to: string; label: str
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-[68px] flex items-center gap-5">
         {/* The home page is a static page, so a plain link. */}
         <a href="/" className="flex items-center gap-2.5 font-extrabold text-[17px] tracking-tight whitespace-nowrap">
-          <img src="/logo-tile.webp" alt="" width={34} height={34} className="w-[34px] h-[34px] rounded-[9px] bg-white" />
+          <SeasonLogo>
+            <img src="/logo-tile.webp" alt="" width={34} height={34} className="w-[34px] h-[34px] rounded-[9px] bg-white" />
+          </SeasonLogo>
           ProfJero Connect
         </a>
         <nav aria-label="Main" className="hidden lg:flex items-center gap-1 ml-3">

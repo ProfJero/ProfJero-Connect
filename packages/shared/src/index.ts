@@ -22,6 +22,7 @@ export * from './schemas/checkers';
 export * from './schemas/services';
 export * from './schemas/announcements';
 export * from './schemas/promotions';
+export * from './schemas/themes';
 export * from './lib/networks';
 export * from './lib/senderIdCheck';
 export * from './lib/senderIdStatus';
@@ -33,3 +34,4 @@ export * from './lib/smsTiers';
 
 export * from './lib/business';
 export * from './lib/nightNotice';
+export * from './lib/seasonArt';

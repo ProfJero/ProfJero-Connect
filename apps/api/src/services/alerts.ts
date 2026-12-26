@@ -1,6 +1,6 @@
 import { getSubrequestStatus } from './subrequestAlerts';
 import { getPromoLossStatus } from './promotions';
-import { DATA_PROVIDER_NAMES } from '@profjero/shared';
+import { DATA_PROVIDER_NAMES, eidsToConfirm } from '@profjero/shared';
 import { listProviderRefundsDue } from './dataRouting';
 import { listRefundsNeedingAction } from '../repositories/dataOrders';
 import { detectIncidents } from './monitoring';
@@ -348,6 +348,22 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       link: '/promotions',
       count: 1,
       latestAt: loss.lastAt,
+    });
+  }
+
+  // Eid dates follow the moon sighting, so admin confirms each one; remind 3 weeks ahead.
+  for (const e of eidsToConfirm(settings.appearance)) {
+    const name = e.id === 'eid_fitr' ? 'Eid al-Fitr' : 'Eid al-Adha';
+    const when = new Date(`${e.expected}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+    alerts.push({
+      id: `theme_eid_${e.id}_${e.year}`,
+      type: 'theme_eid',
+      severity: 'info',
+      title: `Confirm the ${name} ${e.year} date`,
+      body: `${name} is expected around ${when}. Its theme shows only once you confirm the date in Settings → Appearance.`,
+      link: '/settings?tab=appearance',
+      count: 1,
+      latestAt: new Date(Date.parse(e.expected) - 21 * 86400_000).toISOString(),
     });
   }
 

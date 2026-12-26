@@ -77,6 +77,8 @@ function legalPages(mode: string): Plugin {
       this.emitFile({ type: 'asset', fileName: 'home.html', source: renderHomePage({ ...opts, publicApiUrl: publicApi }) })
       // The home page's small script (tabs, quick buy, calculator), shared pricing maths included.
       this.emitFile({ type: 'asset', fileName: 'home.js', source: await buildHomeScript(true) })
+      // Seasonal decorations, loaded by the public pages only while a theme shows.
+      this.emitFile({ type: 'asset', fileName: 'season.js', source: await buildHomeScript(true, './legal/seasonClient.ts') })
       // Pages worker (API proxy, server-filled legal and pricing pages), bundled into one file.
       const out = await esbuild({
         entryPoints: [fileURLToPath(new URL('./pages-worker/_worker.js', import.meta.url))],
@@ -106,8 +108,8 @@ function legalPages(mode: string): Plugin {
         const path = (req.url ?? '').split('?')[0].replace(/\.html$/, '').replace(/\/+$/, '')
         const kind = LEGAL_KINDS.find((k: string) => path === `/${k}`)
         const home = path === '' && !(req.url ?? '').includes('?app')
-        if (path === '/home.js') {
-          buildHomeScript(false).then((js) => {
+        if (path === '/home.js' || path === '/season.js') {
+          buildHomeScript(false, path === '/season.js' ? './legal/seasonClient.ts' : './legal/homeClient.ts').then((js) => {
             res.setHeader('Content-Type', 'text/javascript; charset=utf-8')
             res.end(js)
           }, next)
@@ -127,9 +129,9 @@ function legalPages(mode: string): Plugin {
 }
 
 /** Bundles legal/homeClient.ts (and the shared pricing code it imports) into one small file. */
-async function buildHomeScript(minify: boolean): Promise<string> {
+async function buildHomeScript(minify: boolean, entry = './legal/homeClient.ts'): Promise<string> {
   const out = await esbuild({
-    entryPoints: [fileURLToPath(new URL('./legal/homeClient.ts', import.meta.url))],
+    entryPoints: [fileURLToPath(new URL(entry, import.meta.url))],
     bundle: true,
     format: 'iife',
     target: 'es2019',
