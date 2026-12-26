@@ -327,6 +327,18 @@ function liveScript(apiUrl: string): string {
 <script>
 (function(){
   try{
+    var m=/[?&]theme_preview=([a-z_]+)/.exec(location.search);
+    fetch(${JSON.stringify(apiUrl.replace(/\/+$/, '') + '/public/theme')}+(m?'?preview='+m[1]:'')).then(function(r){return r.ok?r.json():null;}).then(function(d){
+      if(!d||!d.theme) return;
+      window.pjSeasonTheme=d.theme;
+      var s=document.createElement('script');s.src='/season.js';s.defer=true;document.head.appendChild(s);
+    }).catch(function(){});
+  }catch(e){}
+})();
+</script>
+<script>
+(function(){
+  try{
     var api=${JSON.stringify(apiUrl.replace(/\/+$/, ''))};
     var S=function(a){try{return a.frequency==='once'&&a.level!=='urgent'?localStorage:sessionStorage;}catch(e){return null;}};
     var K=function(a){return 'pjc.ann.'+a.id+'.'+a.rev;};

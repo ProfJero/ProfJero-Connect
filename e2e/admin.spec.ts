@@ -624,4 +624,35 @@ test.describe('admin dashboard', () => {
     const actions = (audit.logs ?? audit.items ?? []).map((l) => l.action);
     expect(actions).toContain('Ended a promotion');
   });
+
+  test('appearance: seasonal theme schedule, Eid confirmation and preview link; saving shows it on the site', async ({ page }) => {
+    const appearance = ((await adminApi('GET', '/admin/settings')) as { settings: { appearance: Record<string, unknown> } }).settings.appearance;
+    try {
+      await adminLogin(page);
+      await page.goto(`${ADMIN_URL}/settings?tab=appearance`);
+      await expect(page.getByRole('heading', { name: 'Seasonal theme' })).toBeVisible();
+      await expect(page.getByRole('radio', { name: 'Follow the schedule' })).toBeChecked();
+      // Easter and Farmers' Day show worked-out dates; Eids wait for confirmation.
+      await expect(page.getByRole('row', { name: /Easter/ })).toContainText(/\d{1,2} (Mar|Apr) \d{4}/);
+      await expect(page.getByRole('row', { name: /Eid al-Fitr/ })).toContainText('Confirm the date below');
+      await expect(page.getByRole('link', { name: /Preview Christmas/ })).toHaveAttribute('href', /\?theme_preview=christmas$/);
+      // Confirm an Eid date with the suggested day, change a greeting, always show Republic Day.
+      const eid = page.getByRole('button', { name: /^Use \d{1,2} \w{3} \d{4}$/ }).first();
+      await eid.click();
+      await page.getByRole('textbox', { name: 'Republic Day greeting' }).fill('Happy Republic Day from the team!');
+      await page.getByText('Always one theme').click();
+      await page.getByLabel('Theme to show').selectOption('republic');
+      await expect(page.getByText(/Showing now: Republic Day/)).toBeVisible();
+      expect(await axeViolations(page, 'settings › appearance')).toEqual([]);
+      await page.getByRole('button', { name: /Save/ }).click();
+      await expect(page.getByText(/Saved/)).toBeVisible();
+      const saved = ((await adminApi('GET', '/admin/settings')) as { settings: { appearance: { mode: string; alwaysTheme: string; eidDates: Record<string, { eid_fitr: string | null }> } } }).settings.appearance;
+      expect(saved.mode).toBe('always');
+      expect(saved.alwaysTheme).toBe('republic');
+      expect(Object.values(saved.eidDates).some((y) => !!y.eid_fitr)).toBe(true);
+      await expect.poll(async () => ((await (await fetch(`${API}/public/theme`)).json()) as { theme: { greeting: string } | null }).theme?.greeting, { timeout: 70_000 }).toBe('Happy Republic Day from the team!');
+    } finally {
+      await adminApi('PUT', '/admin/settings/appearance', appearance);
+    }
+  });
 });

@@ -11,6 +11,7 @@ import {
   Activity,
   UserRound,
   Tags,
+  Sparkles,
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
@@ -23,17 +24,19 @@ import {
   SecuritySection,
   ServicesSection,
   SmsSection,
+  AppearanceSection,
 } from '../../components/settings/ConfigSections';
 import { TeamSection } from '../../components/settings/TeamSection';
 import { AuditSection } from '../../components/settings/AuditSection';
 import { SystemSection } from '../../components/settings/SystemSection';
 import { ProfileSection } from '../../components/settings/ProfileSection';
 
-type TabId = 'general' | 'services' | 'sms' | 'payments' | 'notifications' | 'security' | 'team' | 'audit' | 'system' | 'profile';
+type TabId = 'general' | 'services' | 'appearance' | 'sms' | 'payments' | 'notifications' | 'security' | 'team' | 'audit' | 'system' | 'profile';
 
 const TABS: Array<{ id: TabId; label: string; icon: LucideIcon; roles?: string[] }> = [
   { id: 'general', label: 'General', icon: Building2 },
   { id: 'services', label: 'Services', icon: Tags },
+  { id: 'appearance', label: 'Appearance', icon: Sparkles },
   { id: 'sms', label: 'SMS', icon: MessageSquare },
   { id: 'payments', label: 'Payments', icon: CreditCard },
   { id: 'notifications', label: 'Notifications', icon: Bell },
@@ -89,7 +92,7 @@ export function SettingsPage() {
         })}
       </nav>
 
-      {['general', 'services', 'sms', 'payments', 'notifications', 'security'].includes(tab) &&
+      {['general', 'services', 'appearance', 'sms', 'payments', 'notifications', 'security'].includes(tab) &&
         (settings.loading && !s ? (
           <p className="text-xs text-slate-500">Loading settings…</p>
         ) : settings.error || !s ? (
@@ -101,6 +104,9 @@ export function SettingsPage() {
             )}
             {tab === 'services' && (
               <ServicesSection value={s.settings.services} canEdit={s.canEdit.services} saving={settings.saving === 'services'} updated={s.meta.services?.updatedAt ?? null} onSave={(v) => settings.save('services', v)} />
+            )}
+            {tab === 'appearance' && (
+              <AppearanceSection value={s.settings.appearance} canEdit={s.canEdit.appearance} saving={settings.saving === 'appearance'} updated={s.meta.appearance?.updatedAt ?? null} onSave={(v) => settings.save('appearance', v)} />
             )}
             {tab === 'sms' && (
               <SmsSection value={s.settings.sms} canEdit={s.canEdit.sms} saving={settings.saving === 'sms'} updated={s.meta.sms.updatedAt} onSave={(v) => settings.save('sms', v)} />

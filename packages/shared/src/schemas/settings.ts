@@ -1,6 +1,7 @@
 import { DataRoutingSettingsSchema, DEFAULT_DATA_ROUTING, type DataRoutingSettings } from './dataProviders';
 import { CheckerSettingsSchema, DEFAULT_CHECKER_SETTINGS, type CheckerSettings } from './checkers';
 import { DEFAULT_SERVICE_SETTINGS, ServiceSettingsSchema, type ServiceSettings } from './services';
+import { AppearanceSettingsSchema, DEFAULT_APPEARANCE_SETTINGS, type AppearanceSettings } from './themes';
 import { AnnouncementSettingsSchema, DEFAULT_ANNOUNCEMENT_SETTINGS, type AnnouncementSettings } from './announcements';
 import { PromotionSettingsSchema, DEFAULT_PROMOTION_SETTINGS, type PromotionSettings } from './promotions';
 import { DEFAULT_WHATSAPP_CHANNEL, WHATSAPP_CHANNEL_RE, tidyAddress } from '../lib/business';
@@ -157,7 +158,7 @@ export const SecuritySettingsSchema = z.object({
 });
 export type SecuritySettings = z.infer<typeof SecuritySettingsSchema>;
 
-export const SETTINGS_SECTIONS = ['general', 'sms', 'payments', 'notifications', 'security', 'dataRouting', 'checkers', 'services', 'announcements', 'promotions'] as const;
+export const SETTINGS_SECTIONS = ['general', 'sms', 'payments', 'notifications', 'security', 'dataRouting', 'checkers', 'services', 'announcements', 'promotions', 'appearance'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export const SettingsSchemas = {
@@ -171,6 +172,7 @@ export const SettingsSchemas = {
   services: ServiceSettingsSchema,
   announcements: AnnouncementSettingsSchema,
   promotions: PromotionSettingsSchema,
+  appearance: AppearanceSettingsSchema,
 } as const;
 
 export interface PlatformSettings {
@@ -184,6 +186,7 @@ export interface PlatformSettings {
   services: ServiceSettings;
   announcements: AnnouncementSettings;
   promotions: PromotionSettings;
+  appearance: AppearanceSettings;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -250,6 +253,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   services: DEFAULT_SERVICE_SETTINGS,
   announcements: DEFAULT_ANNOUNCEMENT_SETTINGS,
   promotions: DEFAULT_PROMOTION_SETTINGS,
+  appearance: DEFAULT_APPEARANCE_SETTINGS,
 };
 
 // ─────────────────────────────────────────────────────────────────────
@@ -330,7 +334,7 @@ export const AdminAlertSchema = z.object({
     'checker_orders_review',
     'checker_refunds_failed',
     'checker_supplier_low',
-    'checker_sms_failed', 'data_delivery_disputed', 'promo_loss',
+    'checker_sms_failed', 'data_delivery_disputed', 'promo_loss', 'theme_eid',
   ]),
   severity: z.enum(['info', 'warning', 'error']),
   title: z.string(),

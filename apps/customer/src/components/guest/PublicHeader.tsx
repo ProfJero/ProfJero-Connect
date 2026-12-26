@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { SeasonLogo, SeasonRibbon } from '../Season';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { LayoutDashboard, Menu, Moon, Sun, X } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
@@ -38,11 +39,15 @@ export function PublicHeader({ extra }: { extra?: Array<{ to: string; label: str
     cn('px-3 py-2 rounded-lg text-[15px] font-semibold transition', active ? 'bg-white/10 text-white' : 'text-[#dbe6ff] hover:text-white hover:bg-white/10');
 
   return (
+    <>
+    <SeasonRibbon />
     <header className="sticky top-0 z-40 bg-[#0a2a6b] dark:bg-[#06153a] text-white border-b border-white/10">
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-[68px] flex items-center gap-5">
         {/* The home page is a static page, so a plain link. */}
         <a href="/" className="flex items-center gap-2.5 font-extrabold text-[17px] tracking-tight whitespace-nowrap">
-          <img src="/logo-tile.webp" alt="" width={34} height={34} className="w-[34px] h-[34px] rounded-[9px] bg-white" />
+          <SeasonLogo>
+            <img src="/logo-tile.webp" alt="" width={34} height={34} className="w-[34px] h-[34px] rounded-[9px] bg-white" />
+          </SeasonLogo>
           ProfJero Connect
         </a>
         <nav aria-label="Main" className="hidden lg:flex items-center gap-1 ml-3">
@@ -107,5 +112,6 @@ export function PublicHeader({ extra }: { extra?: Array<{ to: string; label: str
         </nav>
       )}
     </header>
+    </>
   );
 }

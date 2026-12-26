@@ -8,8 +8,10 @@ import type {
   ServiceBadgeKind,
   ServiceSettings,
   SmsSettings,
+  AppearanceSettings,
+  ThemeId,
 } from '@profjero/shared';
-import { serviceBadgeLabel } from '@profjero/shared';
+import { serviceBadgeLabel, THEME_IDS, THEMES, EID_ESTIMATES, activeTheme, themeWindow } from '@profjero/shared';
 import { Field, SaveBar, SectionCard, Toggle, inputCls, useDraft } from './fields';
 import { ContentRulesEditor } from './ContentRulesEditor';
 import type { SaveMessage } from './useSettings';
@@ -554,5 +556,171 @@ function TestimonialsEditor({ value, disabled, onChange }: { value: Testimonial[
         </button>
       )}
     </div>
+  );
+}
+
+const CUSTOMER_SITE = ((import.meta.env.VITE_CUSTOMER_SITE_URL as string | undefined) || 'https://profjeroconnect.pages.dev').replace(/\/+$/, '');
+const themePreviewUrl = (id: ThemeId) => `${CUSTOMER_SITE}/?theme_preview=${id}`;
+const fmtDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+/** Seasonal themes: one at a time, on its dates, or one always, or off. */
+export function AppearanceSection(props: SectionProps<AppearanceSettings>) {
+  const { draft, message, submit } = useSection(props);
+  const v = draft.value;
+  const ro = !props.canEdit;
+  const now = new Date();
+  const year = now.getUTCFullYear();
+  const showing = activeTheme(v, now);
+  const setTheme = (id: ThemeId, patch: Partial<AppearanceSettings['themes'][ThemeId]>) =>
+    draft.set('themes', { ...v.themes, [id]: { ...v.themes[id], ...patch } });
+  const setEid = (y: string, id: 'eid_fitr' | 'eid_adha', date: string | null) =>
+    draft.set('eidDates', { ...v.eidDates, [y]: { eid_fitr: v.eidDates[y]?.eid_fitr ?? null, eid_adha: v.eidDates[y]?.eid_adha ?? null, [id]: date } });
+  /** The next time a theme shows: this year's window if not over, otherwise next year's. */
+  const nextWindow = (id: ThemeId) => {
+    const today = now.toISOString().slice(0, 10);
+    for (const y of [year - 1, year, year + 1, year + 2]) {
+      const w = themeWindow(id, y, v);
+      if (w && w.end >= today) return w;
+    }
+    return null;
+  };
+  const eidYears = [String(year), String(year + 1)].filter((y) => EID_ESTIMATES[y]);
+
+  return (
+    <SectionCard
+      title="Seasonal theme"
+      description="Light holiday decorations on the logo, header and home-page hero, with a greeting customers can hide. Never on checkout or payment pages, nothing flashes, and motion stops for people who turn on reduce motion. Dates are Ghana time."
+      readOnly={ro}
+    >
+      <Updated at={props.updated} />
+      <form onSubmit={submit} className="space-y-4">
+        <fieldset>
+          <legend className="block text-[11px] font-semibold text-slate-600 mb-1.5">Mode</legend>
+          <div className="flex flex-wrap gap-2">
+            {([
+              ['schedule', 'Follow the schedule'],
+              ['always', 'Always one theme'],
+              ['off', 'Off'],
+            ] as const).map(([id, label]) => (
+              <label key={id} className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-semibold ${v.mode === id ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 text-slate-700'}`}>
+                <input type="radio" name="theme-mode" value={id} checked={v.mode === id} disabled={ro} onChange={() => draft.set('mode', id)} className="sr-only" />
+                {label}
+              </label>
+            ))}
+          </div>
+          {v.mode === 'always' && (
+            <div className="mt-3 max-w-xs">
+              <Field label="Theme to show" htmlFor="theme-always">
+                <select id="theme-always" disabled={ro} value={v.alwaysTheme} onChange={(e) => draft.set('alwaysTheme', e.target.value as ThemeId)} className={inputCls}>
+                  {THEME_IDS.map((id) => (
+                    <option key={id} value={id}>{THEMES[id].name}</option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+          )}
+          <p className="mt-2 text-xs text-slate-700" aria-live="polite">
+            Showing now: <strong>{showing ? THEMES[showing.id].name : 'no theme'}</strong>
+            {showing?.endsAt ? `, until ${fmtDay(showing.endsAt.slice(0, 10))}` : ''}
+            {draft.dirty ? ' (once you save)' : ''}
+          </p>
+        </fieldset>
+
+        <div className="overflow-x-auto -mx-1">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-[11px] uppercase tracking-wide text-slate-500 border-b border-slate-200">
+                <th className="py-2 px-1 font-semibold">Theme</th>
+                <th className="py-2 px-1 font-semibold">On</th>
+                <th className="py-2 px-1 font-semibold">Days before</th>
+                <th className="py-2 px-1 font-semibold">Days after</th>
+                <th className="py-2 px-1 font-semibold">Next shows</th>
+                <th className="py-2 px-1 font-semibold"><span className="sr-only">Preview</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {THEME_IDS.map((id) => {
+                const t = v.themes[id];
+                const w = nextWindow(id);
+                const isEid = THEMES[id].anchor === 'eid';
+                return (
+                  <tr key={id} className="border-b border-slate-100 align-top">
+                    <td className="py-2 px-1">
+                      <p className="font-semibold text-slate-900">{THEMES[id].name}</p>
+                      <p className="text-[11px] text-slate-500">{THEMES[id].dateNote}</p>
+                      <input
+                        aria-label={`${THEMES[id].name} greeting`}
+                        maxLength={140}
+                        disabled={ro}
+                        value={t.greeting ?? ''}
+                        placeholder={THEMES[id].defaultGreeting}
+                        onChange={(e) => setTheme(id, { greeting: e.target.value || null })}
+                        className={`${inputCls} mt-1.5 min-w-[220px]`}
+                      />
+                    </td>
+                    <td className="py-2 px-1">
+                      <input type="checkbox" aria-label={`Show ${THEMES[id].name}`} disabled={ro} checked={t.enabled} onChange={(e) => setTheme(id, { enabled: e.target.checked })} className="mt-1 h-4 w-4" />
+                    </td>
+                    <td className="py-2 px-1">
+                      <input type="number" min={0} max={40} aria-label={`${THEMES[id].name}: days before`} disabled={ro} value={t.before} onChange={(e) => setTheme(id, { before: Math.max(0, Math.min(40, Number(e.target.value) || 0)) })} className={`${inputCls} w-16`} />
+                    </td>
+                    <td className="py-2 px-1">
+                      <input type="number" min={0} max={40} aria-label={`${THEMES[id].name}: days after`} disabled={ro} value={t.after} onChange={(e) => setTheme(id, { after: Math.max(0, Math.min(40, Number(e.target.value) || 0)) })} className={`${inputCls} w-16`} />
+                    </td>
+                    <td className="py-2 px-1 text-slate-800 whitespace-nowrap">
+                      {w ? `${fmtDay(w.start)} – ${fmtDay(w.end)}` : isEid ? <span className="text-amber-800">Confirm the date below</span> : '—'}
+                    </td>
+                    <td className="py-2 px-1">
+                      <a href={themePreviewUrl(id)} target="_blank" rel="noopener noreferrer" className="font-semibold text-blue-700 hover:underline whitespace-nowrap">
+                        Preview<span className="sr-only"> {THEMES[id].name} (opens the site)</span>
+                      </a>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-[11px] text-slate-500">
+          Easter and Farmers&apos; Day are worked out each year. When two themes overlap (Farmers&apos; Day falls inside Christmas), the shorter one shows on its days.
+          Preview opens the site with that theme in your browser only.
+        </p>
+
+        <div className="rounded-lg border border-slate-200 p-3">
+          <p className="text-sm font-semibold text-slate-900">Eid dates</p>
+          <p className="text-[11px] text-slate-600 mb-2">
+            Eid follows the moon sighting, so each date needs your confirmation. An Eid theme shows only once its date is confirmed. You&apos;ll get a reminder in the bell 3 weeks before.
+          </p>
+          <ul className="space-y-2">
+            {eidYears.flatMap((y) =>
+              (['eid_fitr', 'eid_adha'] as const).map((id) => {
+                const confirmed = v.eidDates[y]?.[id] ?? null;
+                const expected = EID_ESTIMATES[y][id];
+                return (
+                  <li key={`${y}-${id}`} className="flex flex-wrap items-end gap-2">
+                    <Field label={`${THEMES[id].name} ${y}`} htmlFor={`eid-${y}-${id}`} hint={confirmed ? 'Confirmed.' : `Expected around ${fmtDay(expected)}. Not confirmed yet.`}>
+                      <input
+                        id={`eid-${y}-${id}`}
+                        type="date"
+                        disabled={ro}
+                        value={confirmed ?? ''}
+                        onChange={(e) => setEid(y, id, e.target.value || null)}
+                        className={`${inputCls} w-44`}
+                      />
+                    </Field>
+                    {!confirmed && !ro && (
+                      <button type="button" onClick={() => setEid(y, id, expected)} className="mb-5 text-xs font-semibold text-blue-700 hover:underline">
+                        Use {fmtDay(expected)}
+                      </button>
+                    )}
+                  </li>
+                );
+              }),
+            )}
+          </ul>
+        </div>
+        <SaveBar dirty={draft.dirty} saving={props.saving} onReset={draft.reset} message={message} disabled={ro} />
+      </form>
+    </SectionCard>
   );
 }
