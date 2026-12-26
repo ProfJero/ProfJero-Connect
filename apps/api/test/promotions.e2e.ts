@@ -108,10 +108,10 @@ section('Sale prices and checkout');
 await step('the catalogue shows the sale price, crossed-out old price and badge, with no database read per view', async () => {
   fresh();
   await call('GET', '/public/promotions');
-  const reads0 = cloud.firestoreCalls.length;
+  const reads0 = cloud.firestoreCalls;
   const p = await call('GET', '/public/promotions');
   assert.equal(p.status, 200);
-  assert.equal(cloud.firestoreCalls.length, reads0, 'served from the settings cache');
+  assert.equal(cloud.firestoreCalls, reads0, 'served from the settings cache');
   assert.ok(p.body.sales.some((s: { id: string }) => s.id === sale10));
   assert.ok(!JSON.stringify(p.body).includes('DEEP20'), 'codes are never listed');
   const cat = await call('GET', '/customer/data/bundles', { token: esi });
