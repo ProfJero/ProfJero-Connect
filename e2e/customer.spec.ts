@@ -1244,6 +1244,8 @@ test.describe('customer app', () => {
       await expect(info).toBeVisible();
       await expect(page.getByRole('region', { name: 'Announcement: Service notice' })).toBeVisible();
       await expect(page.getByRole('region', { name: 'Announcement: Service notice' }).getByRole('button')).toHaveCount(0);
+      // Banners float over the page: the header stays at the very top.
+      expect(await page.locator('header.site').evaluate((e) => e.getBoundingClientRect().top)).toBe(0);
       const pop = page.getByRole('dialog', { name: 'Results checkers are here' });
       await expect(pop).toBeVisible();
       expect((await axeViolations(page, 'home announcements')).join('\n')).toBe('');
@@ -1267,6 +1269,7 @@ test.describe('customer app', () => {
       // Signed in: the app shows them too, in light and dark.
       await customerSignup(page, 'Announce Co');
       await expect(page.getByRole('region', { name: 'Announcement: Service notice' })).toBeVisible();
+      expect(await page.locator('header').first().evaluate((e) => e.getBoundingClientRect().top)).toBe(0);
       await expect(page.getByRole('dialog', { name: 'Results checkers are here' })).toBeVisible();
       expect((await axeViolations(page, 'app announcements')).join('\n')).toBe('');
       await page.getByRole('dialog').getByRole('button', { name: 'Not now' }).click();
@@ -1462,53 +1465,92 @@ test.describe('customer app', () => {
     await expect(page.getByRole('radio', { name: /^1GB for GH₵4\.60$/ })).toBeVisible();
   });
 
-  test('seasonal theme: logo, header and hero only, never at checkout; hide is remembered; no motion with reduce motion; accessible in light and dark', async ({ browser }) => {
+  test('seasonal theme: in the header, logo and hero only, nothing moves, never at checkout; hide is remembered; still with reduce motion; accessible in light and dark', async ({ browser }) => {
     const appearance = ((await adminApi('GET', '/admin/settings')) as { settings: { appearance: Record<string, unknown> } }).settings.appearance;
+    const spots = (q: import('@playwright/test').Page) =>
+      q.evaluate(() => {
+        const r = (sel: string) => {
+          const e = document.querySelector(sel);
+          if (!e) return null;
+          const b = e.getBoundingClientRect();
+          return [Math.round(b.top), Math.round(b.left), Math.round(b.height)];
+        };
+        return { header: r('header.site'), menu: r('header.site button, header.site nav'), logo: r('header.site .brand'), h1: r('h1') };
+      });
     try {
+      // The layout without a theme, to compare against.
+      await adminApi('PUT', '/admin/settings/appearance', { ...appearance, mode: 'off' });
+      const plain = await browser.newContext({ viewport: { width: 375, height: 812 } });
+      const pp = await plain.newPage();
+      await pp.goto(`${CUSTOMER_URL}/`);
+      await expect(pp.getByRole('heading', { level: 1 })).toBeVisible();
+      await pp.waitForTimeout(1500);
+      const before = await spots(pp);
+      await plain.close();
+
       await adminApi('PUT', '/admin/settings/appearance', { ...appearance, mode: 'always', alwaysTheme: 'christmas' });
+      // Phone: the greeting sits in the hero's own label; the header, menu, logo and headline don't move.
+      const phone = await browser.newContext({ viewport: { width: 375, height: 812 } });
+      const ph = await phone.newPage();
+      await ph.goto(`${CUSTOMER_URL}/`);
+      await expect(ph.locator('section.hero .pjs-label')).toContainText('Merry Christmas', { timeout: 15_000 });
+      await expect(ph.locator('header.site .pjs-lights .pjs-bulb').first()).toBeVisible();
+      await ph.waitForTimeout(500);
+      expect(await spots(ph)).toEqual(before);
+      expect(await ph.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      // The hat is drawn at a real size, over the logo.
+      const hat = await ph.locator('header.site .pjs-logo .pjs-hat').boundingBox();
+      expect(hat!.width).toBeGreaterThan(24);
+      await phone.close();
+
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const p = await ctx.newPage();
-      // Public home page: greeting, hat on the logo, snow and lights behind the hero text.
       await p.goto(`${CUSTOMER_URL}/`);
-      const ribbon = p.getByRole('region', { name: 'Christmas greeting' });
-      await expect(ribbon).toBeVisible({ timeout: 15_000 });
+      await expect(p.locator('section.hero .pjs-label')).toBeVisible({ timeout: 15_000 });
       await expect(p.locator('header.site .pjs-logo .pjs-hat')).toHaveCount(1);
       await expect(p.locator('section.hero .pjs-layer .pjs-snow').first()).toBeAttached();
       expect(await p.locator('section.hero .pjs-layer').evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none');
-      expect(await p.locator('.pjs-p').first().evaluate((el) => getComputedStyle(el).animationName)).toBe('pjs-fall');
+      expect(await p.locator('header.site .pjs-edge').evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none');
+      expect(await p.locator('.pjs-bulb').first().evaluate((el) => getComputedStyle(el).animationName)).toBe('pjs-twinkle');
       expect(await axeViolations(p, 'home with theme (light)')).toEqual([]);
-      // App pages: greeting and logo on sign-in; nothing on checkout.
+      // App pages: lights, hat and the greeting card on sign-in; nothing on checkout.
       await p.goto(`${CUSTOMER_URL}/login`);
       await expect(p.getByRole('region', { name: 'Christmas greeting' })).toBeVisible();
       await expect(p.locator('.pjs-logo .pjs-hat').first()).toBeAttached();
+      await expect(p.locator('header .pjs-lights')).toHaveCount(1);
       await p.goto(`${CUSTOMER_URL}/data`);
       await expect(p.getByRole('heading', { level: 1 })).toBeVisible();
-      await expect(p.locator('.pjs-ribbon, .pjs-logo')).toHaveCount(0);
+      await expect(p.locator('.pjs-toast, .pjs-logo, .pjs-edge')).toHaveCount(0);
       // Hide decorations: gone at once, and still gone after a reload.
       await p.goto(`${CUSTOMER_URL}/`);
       await p.getByRole('button', { name: 'Hide decorations' }).click();
-      await expect(p.locator('.pjs-ribbon, .pjs-logo, .pjs-layer')).toHaveCount(0);
+      await expect(p.locator('.pjs-label, .pjs-logo, .pjs-layer, .pjs-edge')).toHaveCount(0);
+      await expect(p.locator('section.hero .kicker')).toContainText('Bulk SMS');
       await p.reload();
       await expect(p.getByRole('heading', { level: 1 })).toBeVisible();
       await p.waitForTimeout(1500);
-      await expect(p.locator('.pjs-ribbon, .pjs-logo, .pjs-layer')).toHaveCount(0);
+      await expect(p.locator('.pjs-label, .pjs-logo, .pjs-layer, .pjs-edge')).toHaveCount(0);
       await p.goto(`${CUSTOMER_URL}/login`);
       await expect(p.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
-      await expect(p.locator('.pjs-ribbon')).toHaveCount(0);
+      await expect(p.locator('.pjs-toast, .pjs-edge')).toHaveCount(0);
       await ctx.close();
 
       // Reduce motion: nothing moves. Dark mode: still readable. Phones: no sideways scrolling.
       const still = await browser.newContext({ reducedMotion: 'reduce', colorScheme: 'dark', viewport: { width: 320, height: 720 } });
       const q = await still.newPage();
       await q.goto(`${CUSTOMER_URL}/`);
-      await expect(q.getByRole('region', { name: 'Christmas greeting' })).toBeVisible({ timeout: 15_000 });
-      expect(await q.locator('.pjs-p').first().evaluate((el) => getComputedStyle(el).animationName)).toBe('none');
+      await expect(q.locator('section.hero .pjs-label')).toBeVisible({ timeout: 15_000 });
+      expect(await q.locator('.pjs-bulb').first().evaluate((el) => getComputedStyle(el).animationName)).toBe('none');
       expect(await q.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       expect(await axeViolations(q, 'home with theme (dark, 320px)')).toEqual([]);
-      // A national day: the Ghana strip under the header, via the admin preview link.
+      // A national day: the red, gold and green ribbon with the black star, via the admin preview link.
       await q.goto(`${CUSTOMER_URL}/?theme_preview=independence`);
-      await expect(q.getByRole('region', { name: 'Independence Day greeting' })).toBeVisible({ timeout: 15_000 });
-      await expect(q.locator('header.site .pjs-strip')).toHaveCount(1);
+      await expect(q.locator('section.hero .pjs-label')).toContainText('Independence', { timeout: 15_000 });
+      await expect(q.locator('header.site .pjs-ribbon-gh .pjs-medal')).toHaveCount(1);
+      // New Year: the year in the label, and the confetti stays still.
+      await q.goto(`${CUSTOMER_URL}/?theme_preview=new_year`);
+      await expect(q.locator('section.hero .pjs-label')).toContainText(/Happy New Year 20\d\d/, { timeout: 15_000 });
+      expect(await q.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await still.close();
     } finally {
       await adminApi('PUT', '/admin/settings/appearance', appearance);

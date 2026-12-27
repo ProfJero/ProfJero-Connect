@@ -13,6 +13,7 @@ import {
   easterSunday,
   eidsToConfirm,
   farmersDay,
+  publicTheme,
   type AppearanceSettings,
 } from '@profjero/shared';
 import { createHarness, finish, section, step } from './harness';
@@ -55,6 +56,13 @@ await step('Christmas runs 1–31 December, New Year from midnight on 31 Decembe
   assert.equal(at(D, '2027-01-05T23:59:59Z'), 'new_year');
   assert.equal(at(D, '2027-01-06T00:00:00Z'), null, 'turns off by itself');
   assert.equal(activeTheme(D, new Date('2026-12-26T12:00:00Z'))!.endsAt, '2026-12-31T23:59:59.999Z');
+});
+
+await step('the New Year greeting carries the new year, from the schedule and in a December preview', async () => {
+  assert.equal(publicTheme(D, new Date('2027-01-02T10:00:00Z'))!.greeting, 'Happy New Year 2027 from ProfJero Connect!');
+  assert.equal(publicTheme(D, new Date('2026-12-27T10:00:00Z'), 'new_year')!.greeting, 'Happy New Year 2027 from ProfJero Connect!');
+  const custom = { ...D, themes: { ...D.themes, new_year: { ...D.themes.new_year, greeting: 'Cheers to {year}!' } } };
+  assert.equal(publicTheme(custom, new Date('2027-01-03T10:00:00Z'))!.greeting, 'Cheers to 2027!');
 });
 
 await step('only one theme at a time: Farmers\' Day shows on its day inside Christmas', async () => {

@@ -589,7 +589,7 @@ export function AppearanceSection(props: SectionProps<AppearanceSettings>) {
   return (
     <SectionCard
       title="Seasonal theme"
-      description="Light holiday decorations on the logo, header and home-page hero, with a greeting customers can hide. Never on checkout or payment pages, nothing flashes, and motion stops for people who turn on reduce motion. Dates are Ghana time."
+      description="Light holiday decorations on the logo, header and home-page hero, with a greeting customers can hide. Never on checkout or payment pages, nothing flashes, and motion stops for people who turn on reduce motion. Dates are Ghana time. Write {year} in a greeting to show the year."
       readOnly={ro}
     >
       <Updated at={props.updated} />

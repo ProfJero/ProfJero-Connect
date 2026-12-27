@@ -355,12 +355,12 @@ function liveScript(apiUrl: string): string {
         var box=t('div','pj-ann');
         banners.forEach(function(a){
           var b=t('div','pj-ann-bar pj-ann-'+a.level);b.setAttribute('role','region');b.setAttribute('aria-label','Announcement: '+a.title);
-          var p=t('p');p.appendChild(t('strong','',a.title));if(a.message)p.appendChild(t('span','',' '+a.message));b.appendChild(p);
+          var p=t('p');p.appendChild(t('strong','',a.title));if(a.message)p.appendChild(t('span','',a.message));b.appendChild(p);
           var l=link(a,'pj-ann-link');if(l)b.appendChild(l);
           if(a.level!=='urgent'){var x=t('button','pj-ann-x','\\u00d7');x.type='button';x.setAttribute('aria-label','Dismiss "'+a.title+'"');x.onclick=function(){hide(a);b.remove();};b.appendChild(x);}
           box.appendChild(b);
         });
-        var hdr=document.querySelector('header.site');if(hdr&&hdr.parentNode)hdr.parentNode.insertBefore(box,hdr);else document.body.insertBefore(box,document.body.firstChild);
+        document.body.appendChild(box);
       }
       var shown=false;try{shown=sessionStorage.getItem('pjc.ann.popupShown')==='1';}catch(e){}
       if(shown||/^\\/(pricing|data|checkers)(\\/|$)/.test(location.pathname))return;

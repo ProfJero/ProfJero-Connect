@@ -37,7 +37,7 @@ export interface ThemeInfo {
 
 export const THEMES: Record<ThemeId, ThemeInfo> = {
   christmas: { name: 'Christmas', anchor: 'fixed', month: 12, day: 25, dateNote: '25 December', defaultGreeting: 'Merry Christmas from ProfJero Connect!', defaultBefore: 24, defaultAfter: 6 },
-  new_year: { name: 'New Year', anchor: 'fixed', month: 1, day: 1, dateNote: '1 January', defaultGreeting: 'Happy New Year from ProfJero Connect!', defaultBefore: 0, defaultAfter: 4 },
+  new_year: { name: 'New Year', anchor: 'fixed', month: 1, day: 1, dateNote: '1 January', defaultGreeting: 'Happy New Year {year} from ProfJero Connect!', defaultBefore: 0, defaultAfter: 4 },
   valentine: { name: "Valentine's Day", anchor: 'fixed', month: 2, day: 14, dateNote: '14 February', defaultGreeting: "Happy Valentine's Day. Send some love today.", defaultBefore: 3, defaultAfter: 0 },
   easter: { name: 'Easter', anchor: 'easter', dateNote: 'Easter Sunday, worked out each year', defaultGreeting: 'Happy Easter from ProfJero Connect!', defaultBefore: 2, defaultAfter: 1 },
   eid_fitr: { name: 'Eid al-Fitr', anchor: 'eid', dateNote: 'confirm the date each year', defaultGreeting: 'Eid Mubarak from ProfJero Connect!', defaultBefore: 0, defaultAfter: 1 },
@@ -162,28 +162,38 @@ const windowDays = (w: ThemeWindow) => (Date.parse(w.end) - Date.parse(w.start))
  * The theme showing at `now`. When two scheduled themes overlap (Farmers' Day
  * falls inside Christmas), the shorter one shows on its days.
  */
-export function activeTheme(s: AppearanceSettings, now: Date = new Date()): { id: ThemeId; endsAt: string | null } | null {
+export function activeTheme(s: AppearanceSettings, now: Date = new Date()): { id: ThemeId; endsAt: string | null; year: number } | null {
   if (s.mode === 'off') return null;
-  if (s.mode === 'always') return { id: s.alwaysTheme, endsAt: null };
+  if (s.mode === 'always') return { id: s.alwaysTheme, endsAt: null, year: themeYear(s.alwaysTheme, now) };
   const today = iso(now);
   const year = now.getUTCFullYear();
   let best: ThemeWindow | null = null;
+  let bestYear = year;
   for (const id of THEME_IDS) {
     if (!(s.themes[id] ?? DEFAULT_APPEARANCE_SETTINGS.themes[id]).enabled) continue;
     for (const y of [year - 1, year, year + 1]) {
       const w = themeWindow(id, y, s);
       if (!w || today < w.start || today > w.end) continue;
-      if (!best || windowDays(w) < windowDays(best)) best = w;
+      if (!best || windowDays(w) < windowDays(best)) {
+        best = w;
+        bestYear = y;
+      }
     }
   }
-  return best ? { id: best.id, endsAt: `${best.end}T23:59:59.999Z` } : null;
+  return best ? { id: best.id, endsAt: `${best.end}T23:59:59.999Z`, year: bestYear } : null;
+}
+
+/** The year a theme belongs to when it isn't from the schedule: New Year previewed in December is next year's. */
+function themeYear(id: ThemeId, now: Date): number {
+  return id === 'new_year' && now.getUTCMonth() === 11 ? now.getUTCFullYear() + 1 : now.getUTCFullYear();
 }
 
 export function publicTheme(s: AppearanceSettings, now: Date = new Date(), previewId?: ThemeId | null): PublicTheme | null {
-  const pick = previewId ? { id: previewId, endsAt: null } : activeTheme(s, now);
+  const pick = previewId ? { id: previewId, endsAt: null, year: themeYear(previewId, now) } : activeTheme(s, now);
   if (!pick) return null;
   const c = s.themes[pick.id] ?? DEFAULT_APPEARANCE_SETTINGS.themes[pick.id];
-  return { id: pick.id, name: THEMES[pick.id].name, greeting: c.greeting?.trim() || THEMES[pick.id].defaultGreeting, endsAt: pick.endsAt };
+  const greeting = (c.greeting?.trim() || THEMES[pick.id].defaultGreeting).replace(/\{year\}/g, String(pick.year));
+  return { id: pick.id, name: THEMES[pick.id].name, greeting, endsAt: pick.endsAt };
 }
 
 /** Eids coming up that still need their date confirmed (for the admin reminder). */
