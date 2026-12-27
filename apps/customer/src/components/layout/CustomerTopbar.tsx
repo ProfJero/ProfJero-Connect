@@ -14,6 +14,8 @@ import { useTheme } from '../../lib/theme';
 import { NotificationBell } from '../notifications/NotificationBell';
 import { useAccount } from '../../lib/account';
 import { BuyMenu } from './BuyMenu';
+import { BrandMark } from '../brand/BrandMark';
+import { SeasonEdge } from '../Season';
 import { InstallAppButton } from '../ui/InstallApp';
 
 export function CustomerTopbar({ onMenuClick }: { onMenuClick?: () => void }) {
@@ -42,6 +44,9 @@ export function CustomerTopbar({ onMenuClick }: { onMenuClick?: () => void }) {
         >
           <Menu className="w-5 h-5" />
         </button>
+        <Link to="/dashboard" aria-label="ProfJero Connect home" className="lg:hidden shrink-0">
+          <BrandMark className="w-8 h-8 rounded-lg shadow-none" />
+        </Link>
         <BuyMenu />
       </div>
 
@@ -126,6 +131,7 @@ export function CustomerTopbar({ onMenuClick }: { onMenuClick?: () => void }) {
           )}
         </div>
       </div>
+      <SeasonEdge />
     </header>
   );
 }

@@ -20,9 +20,9 @@ function store(a: PublicAnnouncement, prefix: string): Storage | null {
 const keyOf = (a: PublicAnnouncement, prefix: string) => `${prefix}.ann.${a.id}.${a.rev}`;
 
 const LEVEL = {
-  info: { bar: 'bg-blue-50 text-blue-950 border-blue-200 dark:bg-blue-950/60 dark:text-blue-50 dark:border-blue-900', Icon: Info, pill: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-100' },
-  warning: { bar: 'bg-amber-50 text-amber-950 border-amber-200 dark:bg-amber-950/60 dark:text-amber-50 dark:border-amber-900', Icon: AlertTriangle, pill: 'bg-amber-100 text-amber-900 dark:bg-amber-900 dark:text-amber-50' },
-  urgent: { bar: 'bg-red-700 text-white border-red-800', Icon: AlertTriangle, pill: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-50' },
+  info: { card: 'border-l-blue-600', icon: 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200', Icon: Info, pill: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-100' },
+  warning: { card: 'border-l-amber-500', icon: 'bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200', Icon: AlertTriangle, pill: 'bg-amber-100 text-amber-900 dark:bg-amber-900 dark:text-amber-50' },
+  urgent: { card: 'border-l-red-600', icon: 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-200', Icon: AlertTriangle, pill: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-50' },
 } as const;
 
 function ActionLink({ a, className, onClick }: { a: PublicAnnouncement; className: string; onClick?: () => void }) {
@@ -146,25 +146,33 @@ export function Announcements({ load, signedIn, prefix }: { load: () => Promise<
 
   return (
     <>
+      {/* Banners float over the page as cards (bottom of the screen on phones,
+          top-right on larger screens), so nothing on the page moves. */}
       {banners.length > 0 && (
-        <div className="relative z-[55]">
+        <div className="fixed z-[57] left-3 right-3 bottom-3 sm:left-auto sm:right-5 sm:bottom-auto sm:top-[84px] sm:w-[380px] flex flex-col gap-2 pointer-events-none" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
           {banners.map((a) => {
             const L = LEVEL[a.level];
             return (
-              <div key={a.id} role="region" aria-label={`Announcement: ${a.title}`} data-announcement={a.level} className={`border-b ${L.bar}`}>
-                <div className="max-w-7xl mx-auto px-4 py-2.5 flex flex-wrap items-start sm:items-center gap-x-3 gap-y-1 text-sm">
-                  <L.Icon className="w-4 h-4 mt-0.5 sm:mt-0 shrink-0" aria-hidden />
-                  <p className="flex-1 min-w-0">
-                    <strong className="font-bold">{a.title}</strong>
-                    {a.message && <span className="ml-2">{a.message}</span>}
-                  </p>
-                  <ActionLink a={a} className="font-semibold underline underline-offset-2 whitespace-nowrap" />
-                  {a.level !== 'urgent' && (
-                    <button type="button" onClick={() => dismiss(a)} className="p-1 -m-1 rounded hover:bg-black/10 dark:hover:bg-white/10" aria-label={`Dismiss "${a.title}"`}>
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
+              <div
+                key={a.id}
+                role="region"
+                aria-label={`Announcement: ${a.title}`}
+                data-announcement={a.level}
+                className={`pointer-events-auto flex items-start gap-3 rounded-2xl border border-slate-200 dark:border-slate-700 border-l-4 ${L.card} bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 p-3.5 shadow-[0_18px_40px_-18px_rgba(11,23,48,.45)]`}
+              >
+                <span className={`w-8 h-8 rounded-lg grid place-items-center shrink-0 ${L.icon}`}>
+                  <L.Icon className="w-4 h-4" aria-hidden />
+                </span>
+                <div className="flex-1 min-w-0 text-sm">
+                  <p className="font-bold leading-snug">{a.title}</p>
+                  {a.message && <p className="mt-0.5 text-slate-700 dark:text-slate-300 leading-snug">{a.message}</p>}
+                  <ActionLink a={a} className="inline-block mt-1.5 font-semibold text-[#1453c4] dark:text-blue-300 underline underline-offset-2" />
                 </div>
+                {a.level !== 'urgent' && (
+                  <button type="button" onClick={() => dismiss(a)} className="p-1.5 -m-1 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-white shrink-0" aria-label={`Dismiss "${a.title}"`}>
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             );
           })}
@@ -180,7 +188,7 @@ export function Announcements({ load, signedIn, prefix }: { load: () => Promise<
             e.preventDefault();
             closePopup();
           }}
-          className="fixed inset-0 m-auto w-[min(26rem,calc(100%-2rem))] rounded-2xl bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 p-6 shadow-2xl backdrop:bg-slate-950/50"
+          className="fixed inset-0 m-auto w-[min(26rem,calc(100%-2rem))] max-h-[calc(100dvh-10rem)] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 p-6 shadow-2xl backdrop:bg-slate-950/55 backdrop:backdrop-blur-[2px]"
         >
           <span className={`inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full ${LEVEL[popupOpen.level].pill}`}>
             <Megaphone className="w-3 h-3" aria-hidden /> {popupOpen.level === 'urgent' ? 'Important' : popupOpen.level === 'warning' ? 'Notice' : 'New'}
