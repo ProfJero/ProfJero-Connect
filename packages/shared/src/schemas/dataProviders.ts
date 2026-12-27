@@ -87,6 +87,9 @@ export const DataRoutingSettingsSchema = z.object({
   mtnNotApprovedPolicy: z.enum(['block', 'allow_with_warning', 'hold_until_approved']).default('block'),
   /** Hold until approved: refund automatically if MTN hasn't approved the number by then. */
   approvalWaitHours: z.number().int().min(6).max(240).default(72),
+  /** Trial attempts for waiting numbers, per provider (DataPlug first; EliteDataGH only while DataPlug is paused). Over the cap, trials wait for the next window. */
+  trialMaxPerHour: z.number().int().min(1).max(50).default(5),
+  trialMaxPerDay: z.number().int().min(1).max(200).default(20),
   /**
    * Check MTN numbers for MTN's data approval before taking payment (via
    * OrderMart's number check; needs its live key). Off: no check at checkout.

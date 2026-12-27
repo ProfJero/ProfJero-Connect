@@ -2029,16 +2029,62 @@ async function textRecipient(env: Env, order: DataOrder, message: string): Promi
  * approved. Not started when the run can't afford it (the recheck job
  * starts it later); claimed in a transaction so it can only happen once.
  */
+/** The hour and day a trial counts toward (UTC, which is Ghana time). */
+function trialWindow(now = new Date()): { hour: string; day: string } {
+  const iso = now.toISOString();
+  return { hour: iso.slice(0, 13), day: iso.slice(0, 10) };
+}
+
+function countsFrom(data: Record<string, unknown> | undefined, w = trialWindow()): { hour: number; day: number } {
+  return {
+    hour: data && data.hourKey === w.hour ? Number(data.hourCount ?? 0) : 0,
+    day: data && data.dayKey === w.day ? Number(data.dayCount ?? 0) : 0,
+  };
+}
+
+/** Trials sent through DataPlug and EliteDataGH this hour and today (2 reads). */
+export async function getTrialCounts(env: Env): Promise<Record<'dataplug' | 'elitedata', { hour: number; day: number }>> {
+  const [dp, el] = await Promise.all((['dataplug', 'elitedata'] as const).map((id) => firestoreGetDoc(env, 'providerTrials', id).catch(() => null)));
+  return { dataplug: countsFrom(dp?.data), elitedata: countsFrom(el?.data) };
+}
+
+type TrialPick = { cand: EligibleProviderPick } | { wait: string };
+type EligibleProviderPick = Awaited<ReturnType<typeof chooseProviders>>['eligible'][number];
+
+/**
+ * DataPlug takes trials. EliteDataGH only while DataPlug is paused (switched
+ * off, stopped, no key) or not in use. Never OrderMart (it only takes approved
+ * numbers) and never any other provider. Over a provider's cap: wait.
+ */
+async function pickTrialProvider(env: Env, order: DataOrder): Promise<TrialPick> {
+  const skip = new Set<DataProviderId>((Object.keys(DATA_PROVIDER_NAMES) as DataProviderId[]).filter((id) => id !== 'dataplug' && id !== 'elitedata'));
+  const { eligible, decision } = await chooseProviders(env, { ...order, orderStatus: 'processing' }, skip);
+  // The cap is checked in the claim step (same transaction), so no extra reads here.
+  const dp = eligible.find((e) => e.provider === 'dataplug');
+  if (dp) return { cand: dp };
+  const dpc = decision.candidates.find((c) => c.provider === 'dataplug');
+  const paused = !dpc || /^(Switched off|No API key|Test key|Circuit open)/.test(dpc.reason);
+  if (!paused) return { wait: `DataPlug can't take it right now (${dpc!.reason})` };
+  const el = eligible.find((e) => e.provider === 'elitedata');
+  if (!el) return { wait: `DataPlug is paused and EliteDataGH can't take it right now (${decision.candidates.find((c) => c.provider === 'elitedata')?.reason || 'not in use'})` };
+  return { cand: el };
+}
+
 export async function startApprovalTrial(env: Env, orderId: string, trigger: string, fresh?: DataOrder): Promise<DataOrder> {
   const order = fresh ?? (await getOrder(env, orderId))!;
   if (order.orderStatus !== 'awaiting_approval' || order.approvalWait?.trialAt) return order;
-  if (subrequestsLeft() < PROVIDER_ATTEMPT_REQUESTS + 4) return order;
+  if (subrequestsLeft() < PROVIDER_ATTEMPT_REQUESTS + 6) return order;
   // Another order had this number rejected in the last 24 hours: no trial.
   const rejected = await recentRejection(env, order.recipientNumber);
   if (rejected) return markTrialSkipped(env, order, 'recent_rejection', `Not tried: the number was rejected at ${rejected.rejectedAt}.`);
-  const { eligible } = await chooseProviders(env, { ...order, orderStatus: 'processing' }, new Set<DataProviderId>(['ordermart']));
-  const cand = eligible[0];
-  if (!cand) return markTrialSkipped(env, order, 'no_provider', 'Not tried: no provider other than OrderMart can take it right now.');
+  const pick = await pickTrialProvider(env, order);
+  if ('wait' in pick) {
+    // Not an attempt: the 10-minute job tries again in a later window (and keeps rechecking the number meanwhile).
+    if (trigger === 'checkout') await logOrderEvent(env, orderId, 'approval_trial', `Trial waits: ${pick.wait}. It is tried in a later window; the number is rechecked meanwhile.`);
+    return order;
+  }
+  const cand = pick.cand;
+  const { dataRouting: limits } = await getSettings(env);
   const slot = await acquireProviderSlot(env, cand.provider);
   if (!slot.ok) return order; // Not sent, not an attempt: the recheck job tries later.
   const claimed = await runTransaction(env, async (txn) => {
@@ -2046,6 +2092,11 @@ export async function startApprovalTrial(env: Env, orderId: string, trigger: str
     if (!doc || doc.data.orderStatus !== 'awaiting_approval' || doc.data.refundClaimedAt) return null;
     const wait = (doc.data.approvalWait ?? {}) as NonNullable<DataOrder['approvalWait']>;
     if (wait.trialAt) return null;
+    // The cap is counted in the same step as the claim, so two runs can't both slip under it.
+    const counter = await txn.get('providerTrials', cand.provider);
+    const w = trialWindow();
+    const c = countsFrom(counter?.data, w);
+    if (c.hour >= limits.trialMaxPerHour || c.day >= limits.trialMaxPerDay) return 'capped' as const;
     const now = new Date().toISOString();
     const approvalWait = { ...wait, trialAt: now, trialProvider: cand.provider, trialOutcome: 'sent' };
     txn.write({
@@ -2054,8 +2105,18 @@ export async function startApprovalTrial(env: Env, orderId: string, trigger: str
       updateFieldPaths: ['orderStatus', 'providerSubmittedAt', 'approvalWait', 'updatedAt'],
       precondition: doc.updateTime ? { updateTime: doc.updateTime } : { exists: true },
     });
+    txn.write({
+      path: `providerTrials/${cand.provider}`,
+      fields: { hourKey: w.hour, hourCount: c.hour + 1, dayKey: w.day, dayCount: c.day + 1, updatedAt: now },
+      precondition: counter?.updateTime ? { updateTime: counter.updateTime } : { exists: false },
+    });
     return approvalWait;
   });
+  if (claimed === 'capped') {
+    // Over the cap: not an attempt. A later window sends it; the number is rechecked meanwhile.
+    if (trigger === 'checkout') await logOrderEvent(env, orderId, 'approval_trial', `Trial waits: ${DATA_PROVIDER_NAMES[cand.provider]} trial limit reached (${limits.trialMaxPerHour} an hour, ${limits.trialMaxPerDay} a day). It is tried in a later window; the number is rechecked meanwhile.`);
+    return order;
+  }
   if (!claimed) return (await getOrder(env, orderId))!;
   await logOrderEvent(env, orderId, 'approval_trial', `One trial sent to ${DATA_PROVIDER_NAMES[cand.provider]} (numbers are often approved after a first try). It is never tried again.`);
   const current = { ...order, orderStatus: 'processing' as const, approvalWait: claimed as DataOrder['approvalWait'] };
@@ -2190,11 +2251,11 @@ export async function processApprovalWaits(env: Env, limit = 10): Promise<{ wait
       out.refunded++;
       continue;
     }
-    if (!wait.trialAt) {
-      if (sends > 0 || subrequestsLeft() < SEND_NEEDS) continue;
+    if (!wait.trialAt && sends === 0 && subrequestsLeft() >= SEND_NEEDS) {
+      // At most one trial try per run. If it waits (a cap, or no trial provider), the number is still rechecked below.
       sends++;
-      await startApprovalTrial(env, o.id, 'recheck', o);
-      continue;
+      const t = await startApprovalTrial(env, o.id, 'recheck', o);
+      if (t.approvalWait?.trialAt || t.orderStatus !== 'awaiting_approval') continue;
     }
     if (wait.lastCheckAt && Date.now() - Date.parse(wait.lastCheckAt) < 25 * 60_000) continue;
     const r = await checkNumberForNetwork(env, o.recipientNumber, o.network, { trigger: 'approval-recheck', fresh: true });

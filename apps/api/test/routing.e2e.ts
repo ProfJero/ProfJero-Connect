@@ -1277,7 +1277,7 @@ section('Hold until MTN approves the number');
     const before = purchasesAt();
     await paidWebhook(id);
     assert.equal(order(id).orderStatus, 'awaiting_approval');
-    assert.equal(wait(id).trialOutcome, 'no_provider');
+    assert.equal(wait(id).trialAt ?? null, null, 'no trial provider: the trial waits');
     assert.deepEqual(purchasesAt(), before, 'nothing sent');
     const refunds = cloud.refunds.length;
     cloud.put(`dataOrders/${id}`, { ...order(id), approvalWait: { ...wait(id), deadline: new Date(Date.now() - 60_000).toISOString() } });
@@ -1289,6 +1289,57 @@ section('Hold until MTN approves the number');
     assert.ok(!cloud.get('approvalWaits/233241230102'));
     assert.deepEqual(purchasesAt(), before, 'never sent');
     await routing({ providers: providersCfg(true, true) });
+  });
+
+  await step('trial caps: DataPlug first, at most N an hour per provider (over the cap the trial waits and the number is still rechecked); EliteDataGH only while DataPlug is paused', async () => {
+    const resetTrials = () => { for (const id of ['dataplug', 'elitedata']) cloud.put(`providerTrials/${id}`, { hourKey: '2000-01-01T00', hourCount: 0, dayKey: '2000-01-01', dayCount: 0 }); };
+    resetTrials();
+    await routing({ providers: providersCfg(true, true, true), priority: ['elitedata', 'ordermart', 'dataplug'], trialMaxPerHour: 1, trialMaxPerDay: 20 });
+    cloud.dataplug.mode = 'blocked';
+    const edBefore = () => cloud.dataProvider.purchases.length;
+    const ed0 = edBefore();
+    const hold = async (num: string) => {
+      cloud.ordermart.approvals.set(num, 'not_approved');
+      const r = await startHold(num, { acceptDeliveryRisk: true });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      await paidWebhook(r.body.order.id);
+      return r.body.order.id as string;
+    };
+    // EliteDataGH is first in priority, but trials go to DataPlug.
+    const a = await hold('0241230401');
+    assert.equal(wait(a).trialProvider, 'dataplug');
+    // DataPlug's hourly cap (1) is used: the next trial waits; EliteDataGH is NOT used instead.
+    const b = await hold('0241230402');
+    assert.equal(order(b).orderStatus, 'awaiting_approval');
+    assert.equal(wait(b).trialAt ?? null, null, 'trial waits for the next window');
+    assert.equal(edBefore(), ed0, 'EliteDataGH is not used while DataPlug is available');
+    const card = await call('GET', '/admin/providers/data/routing/providers', { token: root });
+    const dpCard = (card.body.providers as Array<{ id: string; trials: { hour: number; maxPerHour: number } | null }>).find((p) => p.id === 'dataplug')!;
+    assert.deepEqual([dpCard.trials!.hour, dpCard.trials!.maxPerHour], [1, 1]);
+    // The 10-minute job: still capped, so no trial, but the number is rechecked.
+    staleCheck(b);
+    let r = await runWaits();
+    assert.equal(wait(b).trialAt ?? null, null);
+    assert.equal(wait(b).checks, 1, 'rechecked while the trial waits');
+    // Next hour: the trial goes out (once).
+    cloud.put('providerTrials/dataplug', { ...cloud.get('providerTrials/dataplug')!, hourKey: '2000-01-01T00' });
+    r = await runWaits();
+    assert.equal(wait(b).trialProvider, 'dataplug');
+    assert.equal(cloud.get('providerTrials/dataplug')!.hourCount, 1);
+    // DataPlug paused: EliteDataGH takes the trial (its test price list is above our price; make it cheaper here).
+    await routing({ providers: providersCfg(true, false, true) });
+    const edPk = cloud.get('providerPackages/elitedata');
+    cloud.put('providerPackages/elitedata', { ...(edPk ?? {}), packages: [{ code: 'mtn_1gb', network: 'MTN', sizeGb: 1, sizeText: '1GB', costGhs: 4.1 }], syncedAt: new Date().toISOString() });
+    clearRoutingMemo();
+    const c = await hold('0241230403');
+    assert.equal(wait(c).trialProvider, 'elitedata');
+    assert.equal(cloud.get('providerTrials/elitedata')!.hourCount, 1);
+    void r;
+    if (edPk) cloud.put('providerPackages/elitedata', edPk);
+    clearRoutingMemo();
+    cloud.dataplug.mode = 'processing';
+    resetTrials();
+    await routing({ providers: providersCfg(true, true), priority: ['ordermart', 'dataplug', 'elitedata'], trialMaxPerHour: 5, trialMaxPerDay: 20 });
   });
 
   await step('the 10-minute job stays within 35 outside requests with 10 orders waiting', async () => {

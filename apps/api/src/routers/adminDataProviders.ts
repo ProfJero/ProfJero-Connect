@@ -1,3 +1,4 @@
+import { getTrialCounts } from '../services/dataOrders';
 import { Hono } from 'hono';
 import { feesFor } from '../services/dataCost';
 import { effectiveCost, getObservedCharges } from '../services/routingPerformance';
@@ -70,6 +71,7 @@ async function overview(env: Env) {
   const dayAgo = new Date(Date.now() - 86400_000).toISOString();
   const attempts = await firestoreQuery(env, 'dataOrderAttempts', [{ field: 'sentAt', op: 'GREATER_THAN_OR_EQUAL', value: dayAgo }], { limit: 1000 }).catch(() => []);
   const perf = await getProviderPerformance(env).catch(() => ({ rows: [], computedAt: null, windowDays: null }));
+  const trialCounts = await getTrialCounts(env).catch(() => null);
   const providers = await Promise.all(DATA_PROVIDER_IDS.map(async (id) => {
     const a = DATA_PROVIDERS[id];
     const [guard, pk, minute] = await Promise.all([getProviderGuardState(env, id), getProviderPackages(env, id), providerCallsThisMinute(env, id)]);
@@ -116,6 +118,10 @@ async function overview(env: Env) {
         const typical = meds.length ? Math.round((meds.reduce((n, r) => n + r.medianMinutes! * r.delivered, 0) / meds.reduce((n, r) => n + r.delivered, 0)) * 10) / 10 : null;
         return { windowDays: perf.windowDays, computedAt: perf.computedAt, delivered, failed, successRate: delivered + failed ? Math.round((delivered / (delivered + failed)) * 1000) / 10 : null, typicalMinutes: typical };
       })(),
+      // Trial attempts for numbers waiting for MTN approval (DataPlug first; EliteDataGH only while DataPlug is paused).
+      trials: id === 'dataplug' || id === 'elitedata'
+        ? { hour: trialCounts?.[id].hour ?? 0, day: trialCounts?.[id].day ?? 0, maxPerHour: dataRouting.trialMaxPerHour, maxPerDay: dataRouting.trialMaxPerDay }
+        : null,
       keyInfo: id === 'elitedata' ? { ...keyFingerprint(env.ELITEDATA_API_KEY), baseHost: (() => { try { return new URL(env.ELITEDATA_BASE_URL ?? 'https://elitedatagh.com').host; } catch { return 'invalid address'; } })() } : null,
       status: !a.configured(env) ? 'no_key' : guard.open ? 'circuit_open' : !cfg.enabled ? 'off' : 'active',
     };
