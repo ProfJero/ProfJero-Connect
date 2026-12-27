@@ -131,6 +131,9 @@ async function fiveMinuteWork(env: Env, minute: number, low: boolean): Promise<v
   await runDispatcher(env);
   await runCheckerQueue(env);
   await runQuarterHourSlot(env, Math.floor(minute / 5) % 12, { low });
+  // Every 10 minutes, after the slot's job: data orders waiting for MTN's approval.
+  // It stops itself to keep the run at or under 35 requests (1 read when none wait).
+  if (Math.floor(minute / 5) % 2 === 1) await runApprovalWaits(env);
   try {
     const { flushAdminOutbox } = await import('./adminNotify');
     await flushAdminOutbox(env);
@@ -161,7 +164,9 @@ export async function runQuarterHourSlot(env: Env, slot: number, opts: { low?: b
       if (opts.low) skip('provider price sync'); else await runDataProviderSync(env);
       break;
     // SMS delivery checks: small batches; the 15-minute run checks more.
-    case 1: case 5: case 9: await runDeliveryPoll(env, DELIVERY_POLL_BATCH, slot === 1); break;
+    case 1: case 5: case 9:
+      await runDeliveryPoll(env, DELIVERY_POLL_BATCH, slot === 1);
+      break;
     case 2: case 10: await runSenderIdRegistrations(env); break;
     case 3:
       if (opts.low) skip('provider refund checks'); else await runProviderRefundChecks(env);
@@ -192,6 +197,17 @@ export async function runQuarterHourSlot(env: Env, slot: number, opts: { low?: b
       await emailSubrequestHits(env).catch((err) => console.error('[cron] request-limit alert email failed:', jobErrorSummary(err), err));
       break;
     }
+  }
+}
+
+/** Data orders waiting for MTN's approval: recheck, send once approved, refund after the window. 1 read when none wait. */
+async function runApprovalWaits(env: Env): Promise<void> {
+  try {
+    const { processApprovalWaits } = await import('./dataOrders');
+    const r = await processApprovalWaits(env);
+    if (r.waiting) console.log(`[cron] approval waits: waiting=${r.waiting} checked=${r.checked} sent=${r.sent} refunded=${r.refunded}`);
+  } catch (err) {
+    console.error('[cron] approval waits failed:', jobErrorSummary(err));
   }
 }
 

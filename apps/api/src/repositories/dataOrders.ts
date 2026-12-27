@@ -78,7 +78,8 @@ function parse(id: string, d: Record<string, unknown>): DataOrder {
     continueSkip: Array.isArray(d.continueSkip) ? (d.continueSkip as string[]) : [],
     continueFailMessage: (d.continueFailMessage as string) ?? null,
     routing: (d.routing as Record<string, unknown> | null) ?? null,
-    numberCheck: (d.numberCheck as { status: string; checkedAt: string | null; acceptedRisk: boolean } | null) ?? null,
+    numberCheck: (d.numberCheck as DataOrder['numberCheck']) ?? null,
+    approvalWait: (d.approvalWait as DataOrder['approvalWait']) ?? null,
     manualDelivery: (d.manualDelivery as { by: string; at: string; note: string } | null) ?? null,
     providerConfirmPending: d.providerConfirmPending === true,
     providerConfirmedAt: (d.providerConfirmedAt as string | null) ?? null,
@@ -293,4 +294,12 @@ export async function listOrdersForRecipient(env: Env, recipientNumber: string, 
 export async function listHeldOrders(env: Env, limit = 100): Promise<DataOrder[]> {
   const docs = await firestoreQuery(env, COLLECTION, [{ field: 'orderStatus', op: 'EQUAL', value: 'on_hold' }], { limit });
   return docs.map((d) => parse(d.id, d.data)).sort((a, b) => (a.heldAt ?? a.createdAt).localeCompare(b.heldAt ?? b.createdAt));
+}
+
+/** Paid orders waiting for MTN to approve the number, least recently checked first (single-field query, sorted here). */
+export async function listAwaitingApproval(env: Env, limit = 50): Promise<DataOrder[]> {
+  const docs = await firestoreQuery(env, COLLECTION, [{ field: 'orderStatus', op: 'EQUAL', value: 'awaiting_approval' }], { limit });
+  return docs
+    .map((d) => parse(d.id, d.data))
+    .sort((a, b) => (a.approvalWait?.lastCheckAt ?? a.approvalWait?.startedAt ?? a.createdAt).localeCompare(b.approvalWait?.lastCheckAt ?? b.approvalWait?.startedAt ?? b.createdAt));
 }

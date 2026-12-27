@@ -79,10 +79,14 @@ export const DataRoutingSettingsSchema = z.object({
   providerRefundAlertHours: z.number().int().min(6).max(240).default(48),
   /**
    * MTN numbers MTN hasn't approved yet, found by the number check at
-   * checkout: block the sale, or allow it with a warning that delivery may
-   * fail (refunded automatically). OrderMart is always sent approved_only.
+   * checkout: block the sale, allow it with a warning that delivery may
+   * fail (refunded automatically), or take payment and hold the order until
+   * MTN approves the number (refunded after approvalWaitHours).
+   * OrderMart is always sent approved_only.
    */
-  mtnNotApprovedPolicy: z.enum(['block', 'allow_with_warning']).default('block'),
+  mtnNotApprovedPolicy: z.enum(['block', 'allow_with_warning', 'hold_until_approved']).default('block'),
+  /** Hold until approved: refund automatically if MTN hasn't approved the number by then. */
+  approvalWaitHours: z.number().int().min(6).max(240).default(72),
   /**
    * Check MTN numbers for MTN's data approval before taking payment (via
    * OrderMart's number check; needs its live key). Off: no check at checkout.

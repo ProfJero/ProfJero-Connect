@@ -24,7 +24,7 @@ export interface NumberCheck {
   /** What the buyer is told (no provider names). */
   message: string | null;
   /** Admin policy for not-approved numbers. */
-  policy: 'block' | 'allow_with_warning';
+  policy: 'block' | 'allow_with_warning' | 'hold_until_approved';
   /** May the buyer go ahead? (false only for invalid, or not approved when blocked) */
   canBuy: boolean;
   /** Must the buyer tick "I understand delivery may fail" first? */
@@ -40,6 +40,8 @@ const TTL_MS: Record<string, number> = {
 
 export const NOT_APPROVED_BLOCK_MESSAGE =
   'MTN hasn\'t approved this number for data bundles yet, so a bundle can\'t be delivered to it right now. This usually happens with new SIMs. Please try again later or use another MTN number.';
+export const NOT_APPROVED_HOLD_MESSAGE =
+  'MTN hasn\'t approved this number for data bundles yet (common with new SIMs). You can still pay now: we\'ll hold your order, keep checking, and send the bundle as soon as MTN approves the number. If it isn\'t approved within the waiting time, you\'ll be refunded in full automatically.';
 export const NOT_APPROVED_WARNING_MESSAGE =
   'MTN hasn\'t confirmed this number for data bundles yet (common with new SIMs). You can still buy, but delivery may fail. If it does, you\'ll be refunded in full automatically.';
 
@@ -67,11 +69,11 @@ function shape(status: NumberCheckStatus, policy: NumberCheck['policy'], checked
     policy,
     checkedAt,
     canBuy: status !== 'invalid' && !(notApproved && policy === 'block'),
-    needsConfirm: notApproved && policy === 'allow_with_warning',
+    needsConfirm: notApproved && policy !== 'block',
     message: status === 'invalid'
       ? 'Enter a valid Ghana mobile number, e.g. 024 123 4567.'
       : notApproved
-        ? (policy === 'block' ? NOT_APPROVED_BLOCK_MESSAGE : NOT_APPROVED_WARNING_MESSAGE)
+        ? (policy === 'block' ? NOT_APPROVED_BLOCK_MESSAGE : policy === 'hold_until_approved' ? NOT_APPROVED_HOLD_MESSAGE : NOT_APPROVED_WARNING_MESSAGE)
         : null,
   };
 }
@@ -123,13 +125,37 @@ export async function checkNumberForNetwork(env: Env, rawPhone: string, network:
  * Checkout gate: throws before any payment is started when the number
  * can't receive the bundle. Returns what was found, to keep on the order.
  */
-export async function requireNumberCanReceive(env: Env, phone: string, network: string, acceptDeliveryRisk: boolean | undefined): Promise<{ status: NumberCheckStatus; checkedAt: string | null; acceptedRisk: boolean }> {
+export async function requireNumberCanReceive(
+  env: Env,
+  phone: string,
+  network: string,
+  acceptDeliveryRisk: boolean | undefined,
+): Promise<{ status: NumberCheckStatus; checkedAt: string | null; acceptedRisk: boolean; hold?: boolean }> {
   const r = await checkNumberForNetwork(env, phone, network);
   if (r.status === 'not_approved') {
     if (r.policy === 'block') throw new DomainError(NOT_APPROVED_BLOCK_MESSAGE, 422, 'number_not_approved');
+    if (r.policy === 'hold_until_approved') {
+      // One waiting order per number: a second one couldn't be sent any sooner.
+      if (await waitingOrderFor(env, normalizePhone(phone))) {
+        throw new DomainError('An order for this number is already waiting for MTN\'s approval. We\'ll send it as soon as the number is approved, so there\'s no need to buy again.', 409, 'number_already_waiting');
+      }
+      if (!acceptDeliveryRisk) throw new DomainError(NOT_APPROVED_HOLD_MESSAGE, 409, 'number_not_approved_confirm');
+      return { status: r.status, checkedAt: r.checkedAt, acceptedRisk: true, hold: true };
+    }
     if (!acceptDeliveryRisk) throw new DomainError(NOT_APPROVED_WARNING_MESSAGE, 409, 'number_not_approved_confirm');
   }
   return { status: r.status, checkedAt: r.checkedAt, acceptedRisk: r.status === 'not_approved' };
+}
+
+/** The paid order already waiting for MTN's approval of this number, if any (one per number). */
+export async function waitingOrderFor(env: Env, phone: string): Promise<string | null> {
+  const doc = await firestoreGetDoc(env, 'approvalWaits', phone).catch(() => null);
+  const orderId = doc?.data.orderId as string | undefined;
+  if (!orderId) return null;
+  // A lock left by an order that has since finished doesn't count.
+  const order = await firestoreGetDoc(env, 'dataOrders', orderId).catch(() => null);
+  const st = order?.data.orderStatus as string | undefined;
+  return st && !['delivered', 'refunded', 'failed'].includes(st) ? orderId : null;
 }
 
 /** Admin support tool: a fresh check, with the reason when it can't run. */

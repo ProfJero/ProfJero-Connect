@@ -88,7 +88,7 @@ router.get('/overview', async (c) => {
   }
   const dataDelivered = orders.filter((o) => o.orderStatus === 'delivered');
   const inProgress = orders.filter((o) => o.paymentStatus === 'paid' && (o.orderStatus === 'payment_confirmed' || o.orderStatus === 'processing'));
-  const delayed = orders.filter((o) => o.orderStatus === 'on_hold');
+  const delayed = orders.filter((o) => o.orderStatus === 'on_hold' || o.orderStatus === 'awaiting_approval');
   const dataGb = dataDelivered.reduce((sum, o) => {
     const m = o.size.replace(/\s/g, '').match(/^([\d.]+)(GB|MB)$/i);
     return sum + (m ? (m[2].toUpperCase() === 'MB' ? parseFloat(m[1]) / 1000 : parseFloat(m[1])) : 0);

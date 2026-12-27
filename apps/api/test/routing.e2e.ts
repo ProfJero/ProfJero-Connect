@@ -1166,4 +1166,189 @@ await step('KV cache failing or over its daily limit: everything still works fro
   }
 });
 
+// =====================================================================
+section('Hold until MTN approves the number');
+// =====================================================================
+
+{
+  const { processApprovalWaits } = await import('../src/services/dataOrders');
+  const startHold = (recipientNumber: string, extra: Record<string, unknown> = {}) => {
+    freshGuards();
+    return call('POST', '/customer/data/orders', { token: nextBuyer(), headers: { 'Idempotency-Key': ikey() }, body: { bundleId: 'mtn_1gb', recipientNumber, ...extra } });
+  };
+  const checkMine = (phone: string, ip = '10.6.6.1') => call('POST', '/public/data/check-mtn-number', { body: { phone }, headers: { 'CF-Connecting-IP': ip } });
+  const purchasesAt = () => ({ om: cloud.ordermart.requests.filter((r) => r.startsWith('POST /orders')).length, dp: cloud.dataplug.purchases.length });
+  const wait = (id: string) => order(id).approvalWait as { trialAt: string | null; trialProvider: string | null; trialOutcome: string | null; lastCheckAt: string | null; checks: number; approvedAt: string | null; deadline: string; startedAt: string };
+  const runWaits = async () => { freshGuards(); return processApprovalWaits(h.env); };
+  const staleCheck = (id: string) => cloud.put(`dataOrders/${id}`, { ...order(id), approvalWait: { ...wait(id), lastCheckAt: new Date(Date.now() - 31 * 60_000).toISOString() } });
+
+  await routing({ mode: 'priority', priority: ['ordermart', 'dataplug', 'elitedata'], providers: providersCfg(true, true), mtnNotApprovedPolicy: 'hold_until_approved', approvalWaitHours: 72, smartShadow: false });
+  cloud.ordermart.mode = 'processing';
+  let heldId = '';
+
+  await step('hold policy: the buyer is told it will wait, must agree, and the order records the hold', async () => {
+    cloud.ordermart.approvals.set('0241230101', 'not_approved');
+    const chk = await checkNumber('0241230101');
+    assert.deepEqual([chk.body.status, chk.body.canBuy, chk.body.needsConfirm, chk.body.hold], ['not_approved', true, true, true]);
+    assert.match(chk.body.message, /hold your order/);
+    assert.ok(!/ordermart|dataplug|elitedata/i.test(JSON.stringify(chk.body)));
+    const no = await startHold('0241230101');
+    assert.equal(no.body.error.code, 'number_not_approved_confirm');
+    const yes = await startHold('0241230101', { acceptDeliveryRisk: true });
+    assert.equal(yes.status, 201, JSON.stringify(yes.body));
+    heldId = yes.body.order.id;
+    assert.equal((order(heldId).numberCheck as { hold: boolean }).hold, true);
+  });
+
+  await step('after payment: exactly one trial, through one provider (never OrderMart); rejected → back to waiting, no refund, number blocked 24h for others', async () => {
+    cloud.dataplug.mode = 'blocked';
+    const before = purchasesAt();
+    const refunds = cloud.refunds.length;
+    await paidWebhook(heldId);
+    const after = purchasesAt();
+    assert.equal(after.om, before.om, 'OrderMart is never tried before approval');
+    assert.equal(cloud.dataplug.requests.filter((r) => r.startsWith('POST')).length > 0, true);
+    const o = order(heldId);
+    assert.equal(o.orderStatus, 'awaiting_approval');
+    assert.equal(o.paymentStatus, 'paid');
+    assert.deepEqual([wait(heldId).trialProvider, wait(heldId).trialOutcome], ['dataplug', 'rejected']);
+    assert.equal(cloud.refunds.length, refunds, 'not refunded');
+    assert.equal(attempts(heldId).length, 1, 'one attempt');
+    assert.equal(cloud.get('dataRejectedNumbers/233241230101')?.orderId, heldId, 'the 24-hour block stays for other orders');
+    const pub = await call('GET', `/customer/data/orders/${heldId}`, { token: buyers[(turn - 1) % buyers.length] });
+    if (pub.status === 200) assert.match(JSON.stringify(pub.body), /hasn't approved this number/);
+    cloud.dataplug.mode = 'processing';
+  });
+
+  await step('rechecks never send again while MTN says not approved; one waiting order per number; admins cannot re-send it by hand', async () => {
+    const before = purchasesAt();
+    const attemptsBefore = attempts(heldId).length;
+    staleCheck(heldId);
+    const r = await runWaits();
+    assert.equal(r.checked, 1);
+    assert.deepEqual(purchasesAt(), before, 'nothing sent');
+    assert.equal(attempts(heldId).length, attemptsBefore, 'the trial is never repeated');
+    assert.equal(wait(heldId).checks, 1);
+    // Checked again within 25 minutes: skipped (no provider call).
+    const prechecksBefore = prechecks();
+    await runWaits();
+    assert.equal(prechecks(), prechecksBefore);
+    // A second order for the same number is refused before payment.
+    cloud.put('dataRejectedNumbers/233241230101', { ...cloud.get('dataRejectedNumbers/233241230101')!, rejectedAt: new Date(Date.now() - 25 * 3600_000).toISOString() });
+    const second = await startHold('0241230101', { acceptDeliveryRisk: true });
+    assert.equal(second.status, 409, JSON.stringify(second.body));
+    assert.equal(second.body.error.code, 'number_already_waiting');
+    const chk = await checkNumber('0241230101', 'mtn_1gb', '10.7.7.8');
+    assert.equal(chk.body.canBuy, false);
+    const retry = await call('POST', `/admin/providers/data/orders/${heldId}/retry`, { token: root });
+    assert.equal(retry.status, 409);
+    assert.match(retry.body.error.message, /waiting for MTN/);
+    cloud.put('dataRejectedNumbers/233241230101', { ...cloud.get('dataRejectedNumbers/233241230101')!, rejectedAt: new Date().toISOString() });
+  });
+
+  await step('MTN approves: the next recheck sends it normally (own trial rejection does not block it) and it is delivered once', async () => {
+    cloud.ordermart.approvals.set('0241230101', 'approved');
+    staleCheck(heldId);
+    const before = purchasesAt();
+    const r = await runWaits();
+    assert.equal(r.sent, 1);
+    assert.equal(order(heldId).orderStatus, 'processing');
+    assert.equal(purchasesAt().om, before.om, 'handed to the next run');
+    await drainHandoffs();
+    const o = order(heldId);
+    assert.deepEqual([o.orderStatus, o.provider], ['processing', 'ordermart']);
+    assert.ok(wait(heldId).approvedAt);
+    assert.equal(purchasesAt().om, before.om + 1, 'sent once');
+    const ref = String(o.providerReference);
+    cloud.ordermart.orders.get(ref)!.status = 'delivered';
+    await omEvent('order.delivered', omOrderData(ref, 'delivered'));
+    assert.equal(order(heldId).orderStatus, 'delivered');
+    assert.ok(!cloud.get('approvalWaits/233241230101'), 'lock released');
+    await runWaits();
+    assert.equal(purchasesAt().om, before.om + 1, 'never sent again');
+  });
+
+  await step('still not approved at the deadline: refunded in full automatically, the recipient is told, the lock is released', async () => {
+    await routing({ providers: providersCfg(true, false) }); // no provider for a trial
+    cloud.ordermart.approvals.set('0241230102', 'not_approved');
+    const r = await startHold('0241230102', { acceptDeliveryRisk: true });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const id = r.body.order.id as string;
+    const before = purchasesAt();
+    await paidWebhook(id);
+    assert.equal(order(id).orderStatus, 'awaiting_approval');
+    assert.equal(wait(id).trialOutcome, 'no_provider');
+    assert.deepEqual(purchasesAt(), before, 'nothing sent');
+    const refunds = cloud.refunds.length;
+    cloud.put(`dataOrders/${id}`, { ...order(id), approvalWait: { ...wait(id), deadline: new Date(Date.now() - 60_000).toISOString() } });
+    const out = await runWaits();
+    assert.equal(out.refunded, 1);
+    assert.equal(order(id).orderStatus, 'refunded');
+    assert.equal(cloud.refunds.length, refunds + 1);
+    assert.match(String(order(id).rejectionReason), /didn't approve this number/);
+    assert.ok(!cloud.get('approvalWaits/233241230102'));
+    assert.deepEqual(purchasesAt(), before, 'never sent');
+    await routing({ providers: providersCfg(true, true) });
+  });
+
+  await step('the 10-minute job stays within 35 outside requests with 10 orders waiting', async () => {
+    const { subrequestTrace: trace } = await import('../src/lib/subrequests');
+    const ids: string[] = [];
+    cloud.dataplug.mode = 'blocked'; // every trial is rejected: all 12 wait
+    for (let i = 0; i < 12; i++) {
+      const num = `02412302${String(i).padStart(2, '0')}`;
+      cloud.ordermart.approvals.set(num, 'not_approved');
+      const r = await startHold(num, { acceptDeliveryRisk: true });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      await paidWebhook(r.body.order.id);
+      ids.push(r.body.order.id);
+    }
+    cloud.dataplug.mode = 'processing';
+    for (const id of ids) assert.equal(order(id).orderStatus, 'awaiting_approval');
+    // The trials' 24-hour blocks have lapsed.
+    for (const d of cloud.list('dataRejectedNumbers')) cloud.put(`dataRejectedNumbers/${d.id}`, { ...d.data, rejectedAt: new Date(Date.now() - 25 * 3600_000).toISOString() });
+    for (const id of ids) staleCheck(id);
+    for (let i = 0; i < 4; i++) cloud.ordermart.approvals.set(`02412302${String(i).padStart(2, '0')}`, 'approved');
+    const scheduled = worker.scheduled as (c: unknown, e: Env, x: unknown) => Promise<void>;
+    const wasOn = trace.enabled;
+    trace.enabled = true;
+    try {
+      const from = trace.runs.length;
+      freshGuards();
+      await scheduled({ cron: '*/5 * * * *', scheduledTime: Date.UTC(2026, 0, 3, 10, 5), noRetry() {} }, h.env, { waitUntil() {}, passThroughOnException() {} });
+      const runs = trace.runs.slice(from).filter((b) => b.label.startsWith('cron'));
+      const n = Math.max(0, ...runs.map((b) => b.count));
+      console.log('    requests:', n);
+      assert.ok(runs.every((b) => !b.hitLimit), 'hit the request limit');
+      assert.ok(n <= 35, `used ${n}`);
+    } finally {
+      trace.enabled = wasOn;
+    }
+    const sent = ids.filter((id) => order(id).orderStatus !== 'awaiting_approval');
+    assert.ok(sent.length >= 1, 'approved ones were claimed for sending');
+    assert.ok(sent.every((id) => order(id).continueAt), 'and handed to the next run');
+    assert.ok(ids.filter((id) => (order(id).approvalWait as { checks: number }).checks > 0).length >= 1, 'rechecked, oldest first');
+    // Clean up so later sections see no waiting orders.
+    for (const id of ids) cloud.put(`dataOrders/${id}`, { ...order(id), orderStatus: 'refunded' });
+  });
+
+  await step('"Check my number": approved, not yet, not MTN, invalid; 5 checks per visitor every 10 minutes; no provider names', async () => {
+    cloud.ordermart.approvals.set('0241230301', 'approved');
+    cloud.ordermart.approvals.set('0241230302', 'not_approved');
+    const ok = await checkMine('0241230301');
+    assert.deepEqual([ok.status, ok.body.status], [200, 'approved']);
+    const not = await checkMine('0241230302');
+    assert.equal(not.body.status, 'not_approved');
+    assert.match(not.body.message, /hold the order/);
+    assert.equal((await checkMine('0201234567')).body.status, 'not_mtn');
+    assert.equal((await checkMine('12345')).body.status, 'invalid');
+    for (const r of [ok, not]) assert.ok(!/ordermart|dataplug|elitedata/i.test(JSON.stringify(r.body)));
+    let last = 200;
+    for (let i = 0; i < 6; i++) last = (await checkMine(`02412304${String(i).padStart(2, '0')}`, '10.6.6.9')).status;
+    assert.equal(last, 429);
+    assert.equal((await checkMine('0201234567', '10.6.6.9')).status, 200, 'non-MTN answers cost no check');
+    await routing({ mtnNotApprovedPolicy: 'block' });
+  });
+}
+
 finish('Routing suite');

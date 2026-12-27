@@ -32,6 +32,8 @@ export const DataOrderStatusSchema = z.enum([
   'processing',
   /** Paid but not delivered yet (provider balance low or delivery failed): retried, or refunded after the hold window. */
   'on_hold',
+  /** Paid for an MTN number MTN hasn't approved yet: held, rechecked, sent once approved, or refunded after the waiting window. */
+  'awaiting_approval',
   'delivered',
   'failed',
   'refunded',
@@ -147,7 +149,25 @@ export const DataOrderSchema = z.object({
   /** Why the router chose the provider (admin only). */
   routing: z.record(z.unknown()).nullable().optional(),
   /** MTN number check at checkout: what was found and whether the buyer accepted the risk. */
-  numberCheck: z.object({ status: z.string(), checkedAt: z.string().nullable(), acceptedRisk: z.boolean() }).nullable().optional(),
+  numberCheck: z.object({ status: z.string(), checkedAt: z.string().nullable(), acceptedRisk: z.boolean(), hold: z.boolean().optional() }).nullable().optional(),
+  /**
+   * Waiting for MTN to approve the number ("hold until approved"). One
+   * trial purchase is allowed, through one provider, once only; after that
+   * it is only sent once a fresh number check says approved.
+   */
+  approvalWait: z
+    .object({
+      startedAt: z.string(),
+      deadline: z.string(),
+      trialAt: z.string().nullable(),
+      trialProvider: z.string().nullable(),
+      trialOutcome: z.string().nullable(),
+      lastCheckAt: z.string().nullable(),
+      checks: z.number().int(),
+      approvedAt: z.string().nullable(),
+    })
+    .nullable()
+    .optional(),
   /** Marked delivered by an operator on the customer's word (provider hadn't confirmed). */
   manualDelivery: z.object({ by: z.string(), at: z.string(), note: z.string() }).nullable().optional(),
   /** Still asking the provider to confirm a manual delivery. */
@@ -178,6 +198,8 @@ export const CustomerDataOrderSchema = z.object({
   message: z.string().nullable(),
   /** On hold: when it will be refunded automatically if still not delivered. */
   holdUntil: z.string().nullable().optional(),
+  /** Waiting for MTN approval: when it will be refunded automatically if still not approved. */
+  approvalDeadline: z.string().nullable().optional(),
   refundedAt: z.string().nullable(),
   paidAt: z.string().nullable(),
   completedAt: z.string().nullable(),
@@ -191,7 +213,8 @@ export const CreateDataOrderInputSchema = z.object({
   method: z.enum(['mobile_money', 'card']).optional(),
   /**
    * The buyer saw that MTN hasn't approved this number yet and still wants
-   * to buy (only when admin allows that; delivery may fail and is refunded).
+   * to buy (only when admin allows that; delivery may fail and is refunded),
+   * or agreed to wait for MTN's approval ("hold until approved").
    */
   acceptDeliveryRisk: z.boolean().optional(),
   /** A promo code the buyer typed (the server works out the price). */

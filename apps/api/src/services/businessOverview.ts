@@ -261,7 +261,7 @@ async function getRecent(env: Env): Promise<ActivityItem[]> {
       title: `${String(d.network ?? '')} ${String(d.bundleLabel ?? 'bundle')}`.trim(),
       detail: money(d.priceGhs ?? d.amountGhs),
       status: st === 'delivered' ? 'ok' : st === 'refunded' || st === 'failed' ? 'failed' : 'pending',
-      statusLabel: st === 'delivered' ? 'Delivered' : st === 'refunded' ? 'Refunded' : st === 'failed' ? 'Failed' : st === 'on_hold' ? 'On hold' : st === 'needs_attention' ? 'Needs attention' : 'Processing',
+      statusLabel: st === 'delivered' ? 'Delivered' : st === 'refunded' ? 'Refunded' : st === 'failed' ? 'Failed' : st === 'on_hold' ? 'On hold' : st === 'awaiting_approval' ? 'Waiting for MTN approval' : st === 'needs_attention' ? 'Needs attention' : 'Processing',
       link: '/providers/data/orders',
     });
   }
