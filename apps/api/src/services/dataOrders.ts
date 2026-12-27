@@ -6,10 +6,10 @@ import { gatewayAmountPesewas, type CustomerDataOrder, type DataOrder, type Data
 import { elitedata, EliteDataError } from '../providers/elitedataClient';
 import { initializeTransaction, refundTransaction, verifyTransaction } from '../providers/paystackClient';
 import { getBundle } from '../repositories/dataBundles';
-import { getOrder, parseOrderDoc, getOrderByProviderOrderId, getOrderByReference, listHeldOrders, listOrdersPendingReconciliation, listOrdersToContinue, updateOrder } from '../repositories/dataOrders';
+import { getOrder, parseOrderDoc, getOrderByProviderOrderId, getOrderByReference, listAwaitingApproval, listHeldOrders, listOrdersPendingReconciliation, listOrdersToContinue, updateOrder } from '../repositories/dataOrders';
 import { getSettings } from './settings';
 import { notifyAdminsBySms } from './adminNotify';
-import { firestoreCreateDoc, firestoreQuery, runTransaction } from '../lib/firestore';
+import { firestoreCreateDoc, firestoreDeleteDoc, firestoreGetDoc, firestoreQuery, runTransaction } from '../lib/firestore';
 import type { DataHoldReason } from '@profjero/shared';
 import { DomainError } from '../lib/domainError';
 import { isValidNormalizedPhone, normalizePhone } from '../lib/phone';
@@ -27,7 +27,7 @@ import {
   type PurchaseOutcome,
 } from './dataProviderGuard';
 import { emailAddress, notifyProject, type NotifyArgs } from './notifications';
-import { requireNumberCanReceive } from './numberCheck';
+import { checkNumberForNetwork, requireNumberCanReceive } from './numberCheck';
 import { DATA_PROVIDER_NAMES, type DataProviderId } from '@profjero/shared';
 import { adapterFor, ProviderHttpError, type ProviderOrderStatus, type PurchaseResult, type WebhookEvent } from '../providers/data';
 import {
@@ -47,6 +47,7 @@ import { availableProviders, getProviderGuardState as guardOf, setCachedBalance 
 import { firestoreUpdateDoc } from '../lib/firestore';
 import { notifyAdmins } from './adminNotify';
 import { resetAlertsCache } from './alerts';
+import { getSmsProvider } from '../providers';
 import type { Env } from '../types/env';
 
 /**
@@ -116,10 +117,15 @@ export function toCustomerOrder(o: DataOrder): CustomerDataOrder {
     message: customerMessage(o),
     refundedAt: o.refundedAt ?? null,
     holdUntil: o.orderStatus === 'on_hold' ? (o.holdUntil ?? null) : null,
+    approvalDeadline: o.orderStatus === 'awaiting_approval' ? (o.approvalWait?.deadline ?? null) : null,
     paidAt: o.paymentConfirmedAt,
     completedAt: o.completedAt,
     createdAt: o.createdAt,
   };
+}
+
+function accraTime(iso: string): string {
+  return new Date(iso).toLocaleString('en-GB', { timeZone: 'Africa/Accra', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
 function customerMessage(o: DataOrder): string | null {
@@ -136,6 +142,10 @@ function customerMessage(o: DataOrder): string | null {
     case 'on_hold': {
       const by = o.holdUntil ? new Date(o.holdUntil).toLocaleString('en-GB', { timeZone: 'Africa/Accra', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : null;
       return `Delivery delayed. We'll deliver your bundle or refund you automatically${by ? ` by ${by}` : ' within 24 hours'}.`;
+    }
+    case 'awaiting_approval': {
+      const by = o.approvalWait?.deadline ? accraTime(o.approvalWait.deadline) : null;
+      return `Paid. MTN hasn't approved this number for data bundles yet. We check regularly and send your bundle as soon as it's approved${by ? `, or refund you in full automatically by ${by}` : ', or refund you in full automatically'}.`;
     }
     case 'failed': {
       const why = o.rejectionReason ? `${o.rejectionReason} ` : 'The bundle could not be delivered. ';
@@ -305,7 +315,8 @@ export async function confirmDataPayment(
 ): Promise<DataOrder> {
   // One read, inside the claim: paid and claimed for sending in one
   // transaction, so whoever wins sends it, once.
-  type Claim = { kind: 'claimed' | 'mismatch' | 'not_pending'; order: DataOrder };
+  type Claim = { kind: 'claimed' | 'mismatch' | 'not_pending' | 'waiting' | 'wait_taken'; order: DataOrder };
+  const { dataRouting } = await getSettings(env);
   const claim = await runTransaction<Claim | null>(env, async (txn) => {
     const doc = await txn.get('dataOrders', orderId);
     if (!doc) return null;
@@ -315,6 +326,37 @@ export async function confirmDataPayment(
     const expected = order.chargePesewas ?? order.amountPesewas ?? Math.round(order.sellPriceGhs * 100);
     if (paid.amountPesewas !== expected || paid.currency.toUpperCase() !== 'GHS') return { kind: 'mismatch', order };
     const now = new Date().toISOString();
+    if (order.numberCheck?.hold) {
+      // Hold until approved: paid, then waiting (never sent before the trial
+      // or a fresh "approved" check). One waiting order per number.
+      const lock = await txn.get('approvalWaits', order.recipientNumber);
+      const holder = lock?.data.orderId as string | undefined;
+      let taken = false;
+      if (holder && holder !== orderId) {
+        const other = await txn.get('dataOrders', holder);
+        taken = !!other && !['delivered', 'refunded', 'failed'].includes(String(other.data.orderStatus));
+      }
+      if (taken) {
+        txn.write({
+          path: `dataOrders/${orderId}`,
+          fields: { paymentStatus: 'paid', paymentConfirmedAt: now, orderStatus: 'payment_confirmed', updatedAt: now },
+          updateFieldPaths: ['paymentStatus', 'paymentConfirmedAt', 'orderStatus', 'updatedAt'],
+          precondition: doc.updateTime ? { updateTime: doc.updateTime } : { exists: true },
+        });
+        return { kind: 'wait_taken', order };
+      }
+      const hours = dataRouting?.approvalWaitHours ?? 72;
+      const approvalWait = { startedAt: now, deadline: new Date(Date.now() + hours * 3600_000).toISOString(), trialAt: null, trialProvider: null, trialOutcome: null, lastCheckAt: null, checks: 0, approvedAt: null };
+      txn.write({
+        path: `dataOrders/${orderId}`,
+        fields: { paymentStatus: 'paid', paymentConfirmedAt: now, orderStatus: 'awaiting_approval', approvalWait, needsReview: false, updatedAt: now },
+        updateFieldPaths: ['paymentStatus', 'paymentConfirmedAt', 'orderStatus', 'approvalWait', 'needsReview', 'updatedAt'],
+        precondition: doc.updateTime ? { updateTime: doc.updateTime } : { exists: true },
+      });
+      txn.write({ path: `approvalWaits/${order.recipientNumber}`, fields: { orderId, phone: order.recipientNumber, since: now } });
+      for (const w of promoUseWrites(order.promo)) txn.write(w);
+      return { kind: 'waiting', order: { ...order, paymentStatus: 'paid', paymentConfirmedAt: now, orderStatus: 'awaiting_approval', approvalWait } };
+    }
     txn.write({
       path: `dataOrders/${orderId}`,
       fields: { paymentStatus: 'paid', paymentConfirmedAt: now, orderStatus: 'processing', providerSubmittedAt: now, needsReview: false, updatedAt: now },
@@ -327,6 +369,16 @@ export async function confirmDataPayment(
   });
   if (!claim) throw new DomainError('Order not found.', 404);
   const { order } = claim;
+  if (claim.kind === 'waiting') {
+    count({ data_awaiting_approval: 1 });
+    await logOrderEvent(env, orderId, 'awaiting_approval', 'Paid. Waiting for MTN to approve the number (hold until approved).');
+    // The one trial attempt: numbers are often approved after a first try.
+    return startApprovalTrial(env, orderId, 'checkout', order);
+  }
+  if (claim.kind === 'wait_taken') {
+    await updateOrder(env, orderId, { rejectionReason: 'Another order for this number is already waiting for MTN\'s approval, so this one was not needed.' });
+    return failAndRefund(env, orderId, 'Another order for this number is already waiting for MTN approval.');
+  }
   if (claim.kind === 'mismatch') {
     const expected = order.chargePesewas ?? order.amountPesewas ?? Math.round(order.sellPriceGhs * 100);
     await updateOrder(env, orderId, {
@@ -722,6 +774,8 @@ export function customerRejectionReason(providerMessage: string): string {
  */
 async function rejectOrder(env: Env, orderId: string, providerMessage: string, blameNumber: boolean, opts: { attemptSettled?: boolean } = {}): Promise<DataOrder> {
   const order = (await getOrder(env, orderId))!;
+  // The one trial for a number MTN hasn't approved: no refund, back to waiting. Never tried again.
+  if (inApprovalTrial(order)) return endApprovalTrial(env, order, 'rejected', providerMessage, { blameNumber, attemptSettled: opts.attemptSettled });
   const reason = customerRejectionReason(providerMessage);
   if (blameNumber) await markRejectedNumber(env, order.recipientNumber, orderId, providerMessage);
   // attemptSettled: the caller has just recorded this attempt as rejected.
@@ -780,6 +834,7 @@ async function finishDelivered(env: Env, orderId: string, manual?: { note: strin
     return (await getOrder(env, orderId))!;
   }
   if (outcome !== 'delivered') return (await getOrder(env, orderId))!;
+  if (order.approvalWait) await releaseApprovalLock(env, order);
   if (manual) {
     // Delivered by an operator on the customer's word: the provider hasn't confirmed yet.
     // The attempt stays open (no delivery time recorded for the provider's record) and
@@ -845,6 +900,7 @@ async function failAndRefund(env: Env, orderId: string, reason: string): Promise
 export async function refundOrder(env: Env, orderId: string): Promise<DataOrder> {
   const order = (await getOrder(env, orderId))!;
   if (order.orderStatus === 'refunded') return order;
+  if (order.approvalWait) await releaseApprovalLock(env, order);
   if (order.paymentStatus !== 'paid' || !order.paymentReference) {
     throw new DomainError('Only paid orders can be refunded.', 409);
   }
@@ -1195,6 +1251,11 @@ async function checkAttempt(env: Env, order: DataOrder, trigger: string): Promis
 
 /** Proven never placed (lookup by our reference found nothing): the order can move on. */
 async function notPlaced(env: Env, order: DataOrder, attempt: Attempt, trigger: string): Promise<'processing' | null> {
+  if (inApprovalTrial(order)) {
+    await updateAttempt(env, attempt.id, { status: 'not_placed', message: 'Not found by our reference after the lost reply: never placed.' });
+    await endApprovalTrial(env, order, 'not_placed', 'The trial was never placed at the provider.', { attemptSettled: true });
+    return null;
+  }
   const claimed = await runTransaction(env, async (txn) => {
     const doc = await txn.get('dataOrders', order.id);
     if (!doc || doc.data.orderStatus !== 'processing' || doc.data.activeAttemptId !== attempt.id || doc.data.refundClaimedAt) return false;
@@ -1262,6 +1323,8 @@ async function attemptFailed(env: Env, order: DataOrder, attempt: Attempt, st: P
   });
   await recordPurchaseOutcome(env, 'rejected', `${order.id}: ${st.providerStatus}${st.failureCode ? ` (${st.failureCode})` : ''}`, provider);
   const why = `${DATA_PROVIDER_NAMES[provider]} reported "${st.providerStatus}"${st.failureCode ? ` (${st.failureCode})` : ''}`;
+  // The approval trial failed: back to waiting, never handed to another provider.
+  if (inApprovalTrial(order)) return endApprovalTrial(env, order, 'failed', why, { blameNumber: st.blameNumber, attemptSettled: true });
   const { dataRouting } = await getSettings(env);
   if (!st.handover || dataRouting.mode === 'legacy') {
     return rejectOrder(env, order.id, st.blameNumber ? `Invalid or ineligible number: ${why}` : `Network reported "${st.providerStatus}"`, st.blameNumber);
@@ -1366,6 +1429,9 @@ export async function handleDataProviderWebhook(env: Env, provider: DataProvider
  * may). Applies to automatic and manual retries alike.
  */
 async function retryBlocker(env: Env, order: DataOrder): Promise<{ message: string; status: number } | null> {
+  if (order.orderStatus === 'awaiting_approval') {
+    return { message: 'This order is waiting for MTN to approve the number. It is sent automatically as soon as a check says it is approved, so it is never re-sent by hand. Refund it instead if the customer asks.', status: 409 };
+  }
   if (order.rejectedAt || (order.orderStatus === 'on_hold' && isFinalHold(order))) {
     return { message: 'The provider rejected this order, so it is never sent again. Refund it instead.', status: 409 };
   }
@@ -1645,7 +1711,7 @@ export async function markDataOrderReplacedManually(env: Env, orderId: string, n
   return (await getOrder(env, orderId))!;
 }
 
-export const DATA_ORDER_STATUSES: DataOrderStatus[] = ['pending_payment', 'payment_confirmed', 'processing', 'on_hold', 'delivered', 'failed', 'refunded'];
+export const DATA_ORDER_STATUSES: DataOrderStatus[] = ['pending_payment', 'payment_confirmed', 'processing', 'on_hold', 'awaiting_approval', 'delivered', 'failed', 'refunded'];
 
 // ─────────────────────────────────────────────────────────────────────
 // On hold: retry, or refund when the hold window ends
@@ -1924,4 +1990,283 @@ export async function processHeldOrders(env: Env): Promise<{ held: number; retri
     }
   }
   return { held: held.length, retried, delivered, refunded };
+}
+
+
+// ─────────────────────────────────────────────────────────────────────
+// Hold until MTN approves the number
+// ─────────────────────────────────────────────────────────────────────
+
+/** Is this order's active attempt the one trial made before MTN approved the number? */
+function inApprovalTrial(o: DataOrder): boolean {
+  return !!o.approvalWait?.trialAt && !o.approvalWait.approvedAt;
+}
+
+async function releaseApprovalLock(env: Env, order: DataOrder): Promise<void> {
+  try {
+    const lock = await firestoreGetDoc(env, 'approvalWaits', order.recipientNumber);
+    if (lock?.data.orderId === order.id) await firestoreDeleteDoc(env, 'approvalWaits', order.recipientNumber);
+  } catch (err) {
+    console.error(`[data] approval lock for ${order.id} not released:`, err);
+  }
+}
+
+/** Short text to the number the bundle is for (best effort). */
+async function textRecipient(env: Env, order: DataOrder, message: string): Promise<void> {
+  try {
+    const { checkers } = await getSettings(env);
+    await withReserve(() => getSmsProvider(env).send({ recipients: [order.recipientNumber], message, senderId: checkers.smsSenderId }));
+  } catch (err) {
+    console.error(`[data] text to ${order.id} recipient failed:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * The one trial purchase for a number MTN hasn't approved: through one
+ * provider (never OrderMart, which only takes approved numbers), once only.
+ * Delivered → done. Rejected, failed or not taken → back to waiting, and
+ * from then on it is only sent once a fresh check says the number is
+ * approved. Not started when the run can't afford it (the recheck job
+ * starts it later); claimed in a transaction so it can only happen once.
+ */
+/** The hour and day a trial counts toward (UTC, which is Ghana time). */
+function trialWindow(now = new Date()): { hour: string; day: string } {
+  const iso = now.toISOString();
+  return { hour: iso.slice(0, 13), day: iso.slice(0, 10) };
+}
+
+function countsFrom(data: Record<string, unknown> | undefined, w = trialWindow()): { hour: number; day: number } {
+  return {
+    hour: data && data.hourKey === w.hour ? Number(data.hourCount ?? 0) : 0,
+    day: data && data.dayKey === w.day ? Number(data.dayCount ?? 0) : 0,
+  };
+}
+
+/** Trials sent through DataPlug and EliteDataGH this hour and today (2 reads). */
+export async function getTrialCounts(env: Env): Promise<Record<'dataplug' | 'elitedata', { hour: number; day: number }>> {
+  const [dp, el] = await Promise.all((['dataplug', 'elitedata'] as const).map((id) => firestoreGetDoc(env, 'providerTrials', id).catch(() => null)));
+  return { dataplug: countsFrom(dp?.data), elitedata: countsFrom(el?.data) };
+}
+
+type TrialPick = { cand: EligibleProviderPick } | { wait: string };
+type EligibleProviderPick = Awaited<ReturnType<typeof chooseProviders>>['eligible'][number];
+
+/**
+ * DataPlug takes trials. EliteDataGH only while DataPlug is paused (switched
+ * off, stopped, no key) or not in use. Never OrderMart (it only takes approved
+ * numbers) and never any other provider. Over a provider's cap: wait.
+ */
+async function pickTrialProvider(env: Env, order: DataOrder): Promise<TrialPick> {
+  const skip = new Set<DataProviderId>((Object.keys(DATA_PROVIDER_NAMES) as DataProviderId[]).filter((id) => id !== 'dataplug' && id !== 'elitedata'));
+  const { eligible, decision } = await chooseProviders(env, { ...order, orderStatus: 'processing' }, skip);
+  // The cap is checked in the claim step (same transaction), so no extra reads here.
+  const dp = eligible.find((e) => e.provider === 'dataplug');
+  if (dp) return { cand: dp };
+  const dpc = decision.candidates.find((c) => c.provider === 'dataplug');
+  const paused = !dpc || /^(Switched off|No API key|Test key|Circuit open)/.test(dpc.reason);
+  if (!paused) return { wait: `DataPlug can't take it right now (${dpc!.reason})` };
+  const el = eligible.find((e) => e.provider === 'elitedata');
+  if (!el) return { wait: `DataPlug is paused and EliteDataGH can't take it right now (${decision.candidates.find((c) => c.provider === 'elitedata')?.reason || 'not in use'})` };
+  return { cand: el };
+}
+
+export async function startApprovalTrial(env: Env, orderId: string, trigger: string, fresh?: DataOrder): Promise<DataOrder> {
+  const order = fresh ?? (await getOrder(env, orderId))!;
+  if (order.orderStatus !== 'awaiting_approval' || order.approvalWait?.trialAt) return order;
+  if (subrequestsLeft() < PROVIDER_ATTEMPT_REQUESTS + 6) return order;
+  // Another order had this number rejected in the last 24 hours: no trial.
+  const rejected = await recentRejection(env, order.recipientNumber);
+  if (rejected) return markTrialSkipped(env, order, 'recent_rejection', `Not tried: the number was rejected at ${rejected.rejectedAt}.`);
+  const pick = await pickTrialProvider(env, order);
+  if ('wait' in pick) {
+    // Not an attempt: the 10-minute job tries again in a later window (and keeps rechecking the number meanwhile).
+    if (trigger === 'checkout') await logOrderEvent(env, orderId, 'approval_trial', `Trial waits: ${pick.wait}. It is tried in a later window; the number is rechecked meanwhile.`);
+    return order;
+  }
+  const cand = pick.cand;
+  const { dataRouting: limits } = await getSettings(env);
+  const slot = await acquireProviderSlot(env, cand.provider);
+  if (!slot.ok) return order; // Not sent, not an attempt: the recheck job tries later.
+  const claimed = await runTransaction(env, async (txn) => {
+    const doc = await txn.get('dataOrders', orderId);
+    if (!doc || doc.data.orderStatus !== 'awaiting_approval' || doc.data.refundClaimedAt) return null;
+    const wait = (doc.data.approvalWait ?? {}) as NonNullable<DataOrder['approvalWait']>;
+    if (wait.trialAt) return null;
+    // The cap is counted in the same step as the claim, so two runs can't both slip under it.
+    const counter = await txn.get('providerTrials', cand.provider);
+    const w = trialWindow();
+    const c = countsFrom(counter?.data, w);
+    if (c.hour >= limits.trialMaxPerHour || c.day >= limits.trialMaxPerDay) return 'capped' as const;
+    const now = new Date().toISOString();
+    const approvalWait = { ...wait, trialAt: now, trialProvider: cand.provider, trialOutcome: 'sent' };
+    txn.write({
+      path: `dataOrders/${orderId}`,
+      fields: { orderStatus: 'processing', providerSubmittedAt: doc.data.providerSubmittedAt ?? now, approvalWait, updatedAt: now },
+      updateFieldPaths: ['orderStatus', 'providerSubmittedAt', 'approvalWait', 'updatedAt'],
+      precondition: doc.updateTime ? { updateTime: doc.updateTime } : { exists: true },
+    });
+    txn.write({
+      path: `providerTrials/${cand.provider}`,
+      fields: { hourKey: w.hour, hourCount: c.hour + 1, dayKey: w.day, dayCount: c.day + 1, updatedAt: now },
+      precondition: counter?.updateTime ? { updateTime: counter.updateTime } : { exists: false },
+    });
+    return approvalWait;
+  });
+  if (claimed === 'capped') {
+    // Over the cap: not an attempt. A later window sends it; the number is rechecked meanwhile.
+    if (trigger === 'checkout') await logOrderEvent(env, orderId, 'approval_trial', `Trial waits: ${DATA_PROVIDER_NAMES[cand.provider]} trial limit reached (${limits.trialMaxPerHour} an hour, ${limits.trialMaxPerDay} a day). It is tried in a later window; the number is rechecked meanwhile.`);
+    return order;
+  }
+  if (!claimed) return (await getOrder(env, orderId))!;
+  await logOrderEvent(env, orderId, 'approval_trial', `One trial sent to ${DATA_PROVIDER_NAMES[cand.provider]} (numbers are often approved after a first try). It is never tried again.`);
+  const current = { ...order, orderStatus: 'processing' as const, approvalWait: claimed as DataOrder['approvalWait'] };
+  const r = await purchaseAttempt(env, current, cand, `approval-trial:${trigger}`);
+  if (r.refusal) return endApprovalTrial(env, (await getOrder(env, orderId))!, 'not_taken', `${DATA_PROVIDER_NAMES[cand.provider]} did not take it (${r.refusal.reason}): ${r.refusal.message}`, { attemptSettled: true });
+  return r.order;
+}
+
+async function markTrialSkipped(env: Env, order: DataOrder, outcome: string, detail: string): Promise<DataOrder> {
+  const approvalWait = { ...order.approvalWait!, trialAt: new Date().toISOString(), trialOutcome: outcome };
+  await updateOrder(env, order.id, { approvalWait });
+  await logOrderEvent(env, order.id, 'approval_trial', `${detail} Waiting for MTN's approval.`);
+  return { ...order, approvalWait };
+}
+
+/** The trial didn't deliver: back to waiting (no refund). A number rejection still blocks the number for other orders for 24 hours. */
+async function endApprovalTrial(
+  env: Env,
+  order: DataOrder,
+  outcome: 'rejected' | 'failed' | 'not_taken' | 'not_placed',
+  message: string,
+  opts: { blameNumber?: boolean; attemptSettled?: boolean } = {},
+): Promise<DataOrder> {
+  if (opts.blameNumber) await markRejectedNumber(env, order.recipientNumber, order.id, message);
+  if (order.activeAttemptId && !opts.attemptSettled) {
+    const a = await getAttempt(env, order.activeAttemptId);
+    if (a && !['failed', 'delivered', 'rejected'].includes(a.status)) await updateAttempt(env, a.id, { status: 'rejected', failedAt: new Date().toISOString(), message: message.slice(0, 300) });
+  }
+  const back = await runTransaction(env, async (txn) => {
+    const doc = await txn.get('dataOrders', order.id);
+    if (!doc || doc.data.orderStatus !== 'processing' || doc.data.refundClaimedAt) return false;
+    const wait = (doc.data.approvalWait ?? {}) as NonNullable<DataOrder['approvalWait']>;
+    if (!wait.trialAt || wait.approvedAt) return false;
+    const now = new Date().toISOString();
+    txn.write({
+      path: `dataOrders/${order.id}`,
+      fields: { orderStatus: 'awaiting_approval', activeAttemptId: null, providerOrderId: null, needsReview: false, providerError: `Trial ${outcome}: ${message}`.slice(0, 500), approvalWait: { ...wait, trialOutcome: outcome }, updatedAt: now },
+      updateFieldPaths: ['orderStatus', 'activeAttemptId', 'providerOrderId', 'needsReview', 'providerError', 'approvalWait', 'updatedAt'],
+      precondition: doc.updateTime ? { updateTime: doc.updateTime } : { exists: true },
+    });
+    return true;
+  });
+  if (back) await logOrderEvent(env, order.id, 'approval_waiting', `Trial ${outcome}: ${message.slice(0, 200)}. Not tried again: waiting for MTN to approve the number, checked regularly.`);
+  return (await getOrder(env, order.id))!;
+}
+
+/**
+ * MTN approved the number: claim the order and hand it to the next run,
+ * which sends it through the normal routing (OrderMart included) with its
+ * own request allowance. Claimed in a transaction, so it is sent once.
+ */
+async function sendApprovedOrder(env: Env, order: DataOrder): Promise<DataOrder> {
+  // Another order's rejection in the last 24 hours still blocks the number.
+  const rejected = await recentRejection(env, order.recipientNumber);
+  if (rejected) {
+    const doc = await firestoreGetDoc(env, 'dataRejectedNumbers', order.recipientNumber).catch(() => null);
+    if (doc?.data.orderId !== order.id) {
+      await updateOrder(env, order.id, { approvalWait: order.approvalWait });
+      return order;
+    }
+  }
+  const n = purchaseCallsOf(order) + 1;
+  const claimed = await runTransaction(env, async (txn) => {
+    const doc = await txn.get('dataOrders', order.id);
+    if (!doc || doc.data.orderStatus !== 'awaiting_approval' || doc.data.refundClaimedAt) return null;
+    const now = new Date().toISOString();
+    const approvalWait = { ...order.approvalWait!, approvedAt: now };
+    const fields: Record<string, unknown> = {
+      orderStatus: 'processing',
+      providerSubmittedAt: doc.data.providerSubmittedAt ?? now,
+      approvalWait,
+      activeAttemptId: null,
+      providerError: null,
+      continueAt: now,
+      continueSkip: [],
+      continueFailMessage: null,
+      ...(n > 1 ? { providerReference: `${order.id}-r${n}`, attempts: n } : {}),
+      updatedAt: now,
+    };
+    txn.write({ path: `dataOrders/${order.id}`, fields, updateFieldPaths: Object.keys(fields), precondition: doc.updateTime ? { updateTime: doc.updateTime } : { exists: true } });
+    return approvalWait;
+  });
+  if (!claimed) return (await getOrder(env, order.id))!;
+  await logOrderEvent(env, order.id, 'approved', 'MTN approved the number: sending the bundle.');
+  await tellBuyer(env, order, {
+    id: `data_approved__${order.id}`,
+    type: 'payment',
+    severity: 'success',
+    title: 'Number approved: bundle on its way',
+    body: `MTN approved ${displayNumber(order.recipientNumber)}, so your ${order.bundleLabel} is on its way.`,
+    link: `/services/data/orders/${order.id}`,
+  });
+  await textRecipient(env, order, `ProfJero Connect: MTN has approved this number. Your ${order.bundleLabel} is on its way. Order ${order.id}.`);
+  return { ...order, orderStatus: 'processing', approvalWait: claimed };
+}
+
+/** Past the waiting window and still not approved: refund in full. */
+async function refundUnapproved(env: Env, order: DataOrder, hours: number): Promise<DataOrder> {
+  await updateOrder(env, order.id, { rejectionReason: `MTN didn't approve this number for data bundles within ${hours} hours, so the bundle wasn't sent.` });
+  const out = await failAndRefund(env, order.id, `Not approved by MTN within ${hours} hours (hold until approved).`);
+  await textRecipient(env, order, `ProfJero Connect: MTN didn't approve this number for data bundles in time, so order ${order.id} was refunded in full.`);
+  return out;
+}
+
+/**
+ * Every 10 minutes: orders waiting for MTN's approval. Past the window →
+ * refunded. Trial not made yet → made (once). Otherwise a fresh number
+ * check (at most every 25 minutes per order); approved → sent. Stops before
+ * the run's request limit; the rest wait for the next run.
+ */
+export async function processApprovalWaits(env: Env, limit = 10): Promise<{ waiting: number; checked: number; sent: number; refunded: number }> {
+  const out = { waiting: 0, checked: 0, sent: 0, refunded: 0 };
+  const due = await listAwaitingApproval(env, 50);
+  out.waiting = due.length;
+  if (due.length === 0) return out;
+  const { dataRouting } = await getSettings(env);
+  // Keep the whole run at or under 35 outside requests (free plan: 50, 5 reserved).
+  // One order costs up to ~18 (a check ~8; approved: the claim, notices and
+  // a text); approved orders are handed to the next run to send. A trial
+  // (only if checkout couldn't afford it) is at most one per run.
+  const SEND_NEEDS = PROVIDER_ATTEMPT_REQUESTS + 10;
+  let handled = 0;
+  let sends = 0;
+  for (const o of due) {
+    if (handled >= limit) break;
+    if (subrequestsLeft() < 28) break;
+    const wait = o.approvalWait;
+    if (!wait) continue;
+    handled++;
+    if (Date.parse(wait.deadline) <= Date.now()) {
+      await refundUnapproved(env, o, Math.round((Date.parse(wait.deadline) - Date.parse(wait.startedAt)) / 3600_000) || dataRouting.approvalWaitHours);
+      out.refunded++;
+      continue;
+    }
+    if (!wait.trialAt && sends === 0 && subrequestsLeft() >= SEND_NEEDS) {
+      // At most one trial try per run. If it waits (a cap, or no trial provider), the number is still rechecked below.
+      sends++;
+      const t = await startApprovalTrial(env, o.id, 'recheck', o);
+      if (t.approvalWait?.trialAt || t.orderStatus !== 'awaiting_approval') continue;
+    }
+    if (wait.lastCheckAt && Date.now() - Date.parse(wait.lastCheckAt) < 25 * 60_000) continue;
+    const r = await checkNumberForNetwork(env, o.recipientNumber, o.network, { trigger: 'approval-recheck', fresh: true });
+    out.checked++;
+    const now = new Date().toISOString();
+    if (r.status === 'approved') {
+      const sent = await sendApprovedOrder(env, { ...o, approvalWait: { ...wait, lastCheckAt: now, checks: wait.checks + 1 } });
+      if (sent.orderStatus !== 'awaiting_approval') out.sent++;
+    } else {
+      await updateOrder(env, o.id, { approvalWait: { ...wait, lastCheckAt: now, checks: wait.checks + 1 } });
+    }
+  }
+  return out;
 }

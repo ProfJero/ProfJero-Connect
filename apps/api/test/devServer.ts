@@ -20,6 +20,7 @@
  *   GET  /__test/notify?email=       three unread notifications for that customer's account
  *   GET  /__test/seed-year           sample sales over this year and last (yearly report screenshots)
  *   GET  /__test/mtn?number=&status=&policy=  MTN number approval (not_approved|approved) and checkout policy
+ *   GET  /__test/awaiting?order=     mark an order paid and waiting for MTN's approval (trial rejected)
  *   GET  /__test/stuck-sms?email=    a customer's (default Kofi's) send whose 4 results were lost ("unknown", no provider ID); returns its batch ID
  */
 import { createServer } from 'node:http';
@@ -178,6 +179,23 @@ createServer(async (req, res) => {
         cloud.put('settings/dataRouting', { ...cur, mtnNotApprovedPolicy: policy });
         resetSettingsCache();
       }
+      res.writeHead(200, cors).end('ok');
+      return;
+    }
+    if (url.pathname === '/__test/awaiting') {
+      const id = url.searchParams.get('order') ?? '';
+      const o = cloud.get(`dataOrders/${id}`);
+      if (!o) { res.writeHead(404, cors).end('no order'); return; }
+      const now = Date.now();
+      cloud.put(`dataOrders/${id}`, {
+        ...o,
+        paymentStatus: 'paid',
+        paymentConfirmedAt: new Date(now - 40 * 60_000).toISOString(),
+        orderStatus: 'awaiting_approval',
+        providerError: 'Trial rejected: This number is blocked from receiving bundles (not eligible).',
+        approvalWait: { startedAt: new Date(now - 40 * 60_000).toISOString(), deadline: new Date(now + 71 * 3600_000).toISOString(), trialAt: new Date(now - 39 * 60_000).toISOString(), trialProvider: 'dataplug', trialOutcome: 'rejected', lastCheckAt: new Date(now - 8 * 60_000).toISOString(), checks: 1, approvedAt: null },
+      });
+      cloud.put(`approvalWaits/${o.recipientNumber}`, { orderId: id, phone: o.recipientNumber, since: new Date(now - 40 * 60_000).toISOString() });
       res.writeHead(200, cors).end('ok');
       return;
     }

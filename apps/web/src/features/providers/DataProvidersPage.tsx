@@ -26,7 +26,10 @@ interface RoutingSettings {
   reconcileWindowMin: number;
   priceSyncMinutes: number;
   providerRefundAlertHours: number;
-  mtnNotApprovedPolicy: 'block' | 'allow_with_warning';
+  mtnNotApprovedPolicy: 'block' | 'allow_with_warning' | 'hold_until_approved';
+  approvalWaitHours: number;
+  trialMaxPerHour?: number;
+  trialMaxPerDay?: number;
   mtnPrecheck: boolean;
 }
 interface ProviderRow {
@@ -39,6 +42,7 @@ interface ProviderRow {
   lowBalanceGhs: number | null;
   maxPerMinute: number;
   usedThisMinute: number;
+  trials?: { hour: number; day: number; maxPerHour: number; maxPerDay: number } | null;
   guard: { open: boolean; openReason: string | null; openedAt: string | null; consecutiveFailures: number };
   balance: number | null;
   balanceAt: string | null;
@@ -272,6 +276,15 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
                   <dt className="text-slate-600 font-semibold">Requests this minute</dt>
                   <dd className="text-slate-900">{p.usedThisMinute} of {p.maxPerMinute}</dd>
                 </div>
+                {p.trials && (
+                  <div className="col-span-2">
+                    <dt className="text-slate-600 font-semibold">Approval trials</dt>
+                    <dd className={cn('text-slate-900', (p.trials.hour >= p.trials.maxPerHour || p.trials.day >= p.trials.maxPerDay) && 'text-amber-800 font-semibold')}>
+                      {p.trials.hour} of {p.trials.maxPerHour} this hour · {p.trials.day} of {p.trials.maxPerDay} today
+                      {(p.trials.hour >= p.trials.maxPerHour || p.trials.day >= p.trials.maxPerDay) && ' (limit reached: new trials wait)'}
+                    </dd>
+                  </div>
+                )}
               </dl>
               {canOperate && (
                 <div className="space-y-2 pt-2 border-t border-slate-100">
@@ -362,9 +375,29 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
             <select className={input} disabled={!canOperate} value={settings.mtnNotApprovedPolicy} onChange={(e) => edit({ mtnNotApprovedPolicy: e.target.value as RoutingSettings['mtnNotApprovedPolicy'] })}>
               <option value="block">Block at checkout</option>
               <option value="allow_with_warning">Allow, with a warning to the customer</option>
+              <option value="hold_until_approved">Hold until approved (one trial, then wait)</option>
             </select>
-            <span className="block mt-1 text-[11px] font-normal text-slate-600">With a warning, the customer must tick &quot;I understand delivery may fail&quot; before paying; failed orders are refunded automatically.</span>
+            <span className="block mt-1 text-[11px] font-normal text-slate-600">
+              {settings.mtnNotApprovedPolicy === 'hold_until_approved'
+                ? 'The customer agrees to wait and pays. One trial is sent through DataPlug (EliteDataGH only while DataPlug is paused; never OrderMart), once only. If it fails, the order waits: the number is rechecked about every 30 minutes and the order is sent as soon as MTN approves it, or refunded in full after the waiting time. One waiting order per number.'
+                : 'With a warning, the customer must tick "I understand delivery may fail" before paying; failed orders are refunded automatically.'}
+            </span>
           </label>
+          {settings.mtnNotApprovedPolicy === 'hold_until_approved' && (
+            <label className="text-xs font-semibold text-slate-800">Waiting time before refund (hours)
+              <input type="number" min={6} max={240} className={input} disabled={!canOperate} value={settings.approvalWaitHours ?? 72} onChange={(e) => edit({ approvalWaitHours: Math.round(Number(e.target.value) || 72) })} />
+              <span className="block mt-1 text-[11px] font-normal text-slate-600">6 to 240 hours. Default 72 (3 days). Applies to new orders.</span>
+            </label>
+          )}
+          {settings.mtnNotApprovedPolicy === 'hold_until_approved' && (
+            <label className="text-xs font-semibold text-slate-800">Trials per provider (most)
+              <span className="mt-1 flex gap-2">
+                <input type="number" min={1} max={50} aria-label="Trials per hour" className={input} disabled={!canOperate} value={settings.trialMaxPerHour ?? 5} onChange={(e) => edit({ trialMaxPerHour: Math.min(50, Math.max(1, Math.round(Number(e.target.value) || 5))) })} />
+                <input type="number" min={1} max={200} aria-label="Trials per day" className={input} disabled={!canOperate} value={settings.trialMaxPerDay ?? 20} onChange={(e) => edit({ trialMaxPerDay: Math.min(200, Math.max(1, Math.round(Number(e.target.value) || 20))) })} />
+              </span>
+              <span className="block mt-1 text-[11px] font-normal text-slate-600">Per hour, then per day. Default 5 and 20. Trials go to DataPlug; EliteDataGH only while DataPlug is paused. Over the limit, trials wait for the next window.</span>
+            </label>
+          )}
           <label className="text-xs font-semibold text-slate-800">DataPlug MTN network
             <select className={input} disabled={!canOperate} value={settings.dataplugMtnNetwork} onChange={(e) => edit({ dataplugMtnNetwork: e.target.value as RoutingSettings['dataplugMtnNetwork'] })}>
               <option value="mtn">MTN (standard)</option>

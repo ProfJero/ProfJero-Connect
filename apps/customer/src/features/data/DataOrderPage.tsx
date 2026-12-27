@@ -144,7 +144,8 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
   const status = dataOrderStatus(order);
   const paid = order.paymentStatus === 'paid';
   const sending = paid && (order.orderStatus === 'payment_confirmed' || order.orderStatus === 'processing');
-  const delayed = order.orderStatus === 'on_hold';
+  const waiting = order.orderStatus === 'awaiting_approval';
+  const delayed = order.orderStatus === 'on_hold' || waiting;
   const delivered = order.orderStatus === 'delivered';
   const failedOrRefunded = order.orderStatus === 'failed' || order.orderStatus === 'refunded';
   const unpaidFinal = order.orderStatus === 'pending_payment' && (order.paymentStatus === 'failed' || order.paymentStatus === 'abandoned');
@@ -157,7 +158,9 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
         ? 'Not delivered'
         : unpaidFinal
           ? 'Payment not completed'
-          : delayed
+          : waiting
+            ? 'Waiting for MTN approval'
+            : delayed
             ? 'Delivery delayed'
             : sending
               ? 'Order received — pending'
@@ -165,7 +168,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
 
   const steps: Array<{ label: string; icon: typeof CreditCard; state: 'done' | 'active' | 'todo' | 'bad' }> = [
     { label: 'Paid', icon: CreditCard, state: paid ? 'done' : unpaidFinal ? 'bad' : 'active' },
-    { label: delayed ? 'Delayed' : 'Pending', icon: Hourglass, state: delivered || failedOrRefunded ? (delivered ? 'done' : 'bad') : sending || delayed ? 'active' : 'todo' },
+    { label: waiting ? 'Waiting for MTN' : delayed ? 'Delayed' : 'Pending', icon: Hourglass, state: delivered || failedOrRefunded ? (delivered ? 'done' : 'bad') : sending || delayed ? 'active' : 'todo' },
     { label: order.orderStatus === 'refunded' ? 'Refunded' : 'Delivered', icon: order.orderStatus === 'refunded' ? RotateCcw : Wifi, state: delivered || order.orderStatus === 'refunded' ? 'done' : 'todo' },
   ];
 
@@ -267,12 +270,14 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
       )}
 
       <div className="mt-6 flex flex-col sm:flex-row gap-2 justify-center">
+{!waiting && (
         <Link
           to={`${shopPath}?bundle=${encodeURIComponent(order.bundleId)}&number=${encodeURIComponent(order.recipientNumber)}`}
           className="inline-flex items-center justify-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-5 py-2.5 rounded-lg"
         >
           {unpaidFinal ? 'Try again' : 'Buy again'}
         </Link>
+        )}
         <Link to={shopPath} className="inline-flex items-center justify-center text-xs font-semibold px-5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800">
           Buy for another number
         </Link>

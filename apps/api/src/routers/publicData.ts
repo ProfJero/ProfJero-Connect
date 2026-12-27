@@ -1,6 +1,6 @@
 import { publicMemo } from '../lib/publicMemo';
 import { gatewayStatusOf } from '../providers/paystackClient';
-import { checkNumberForNetwork } from '../services/numberCheck';
+import { checkNumberForNetwork, waitingOrderFor } from '../services/numberCheck';
 import { getBundle } from '../repositories/dataBundles';
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
@@ -8,6 +8,7 @@ import { BUSINESS_DEFAULTS, tidyAddress, waDigits, GuestDataOrderInputSchema, ca
 import { customerAppBaseUrl } from '../lib/origins';
 import { durableLimit, memoryLimit } from '../lib/rateLimit';
 import { isValidNormalizedPhone, normalizePhone } from '../lib/phone';
+import { detectGhanaNetwork } from '@profjero/shared/networks';
 import { getCustomerCatalog } from '../services/dataService';
 import { GUEST_PROJECT_ID, refreshDataOrder, startDataCheckout, toCustomerOrder } from '../services/dataOrders';
 import { dataNightNotice, dataSalesStatus } from '../services/dataProviderGuard';
@@ -249,7 +250,47 @@ router.post('/data/check-number', async (c) => {
   if (!bundle || !bundle.active || !bundle.availableToCustomers) throw new HTTPException(404, { message: 'That bundle is not available right now.' });
   const r = await checkNumberForNetwork(c.env, phone, bundle.network, { trigger: 'number-check' });
   c.header('Cache-Control', 'no-store');
-  return c.json({ status: r.status, canBuy: r.canBuy, needsConfirm: r.needsConfirm, message: r.message });
+  // Hold until approved: one waiting order per number.
+  if (r.status === 'not_approved' && r.policy === 'hold_until_approved' && (await waitingOrderFor(c.env, normalizePhone(phone)))) {
+    return c.json({ status: r.status, canBuy: false, needsConfirm: false, hold: false, message: 'An order for this number is already waiting for MTN\'s approval. We\'ll send it as soon as the number is approved, so there\'s no need to buy again.' });
+  }
+  return c.json({ status: r.status, canBuy: r.canBuy, needsConfirm: r.needsConfirm, hold: r.status === 'not_approved' && r.policy === 'hold_until_approved', message: r.message });
+});
+
+/**
+ * POST /public/data/check-mtn-number { phone }
+ * "Check my number": has MTN approved this number for data bundles? No
+ * purchase, no provider names. 5 checks per visitor every 10 minutes;
+ * answers are cached (10 minutes for "not yet", 30 days for "approved").
+ */
+router.post('/data/check-mtn-number', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { phone?: unknown } | null;
+  const raw = typeof body?.phone === 'string' ? body.phone.slice(0, 20) : '';
+  if (!raw) throw new HTTPException(400, { message: 'Enter an MTN number, e.g. 024 123 4567.' });
+  c.header('Cache-Control', 'no-store');
+  const phone = normalizePhone(raw);
+  if (!phone.startsWith('233') || phone.length !== 12 || !isValidNormalizedPhone(phone)) {
+    return c.json({ status: 'invalid', message: 'Enter a valid Ghana mobile number, e.g. 024 123 4567.' });
+  }
+  const network = detectGhanaNetwork(`0${phone.slice(3)}`);
+  if (network !== 'MTN') {
+    return c.json({ status: 'not_mtn', message: 'This doesn\'t look like an MTN number. Only MTN numbers need approval: Telecel and AirtelTigo numbers can receive bundles straight away.' });
+  }
+  await durableLimit(c.env, `mtncheck:${clientIp(c)}`, 5, 600, 'number checks');
+  const r = await checkNumberForNetwork(c.env, phone, 'MTN', { trigger: 'check-my-number' });
+  const waiting = r.status === 'not_approved' ? await waitingOrderFor(c.env, phone) : null;
+  const message = r.status === 'approved'
+    ? 'Approved. This number can receive MTN data bundles.'
+    : r.status === 'not_approved'
+      ? waiting
+        ? 'Not approved yet. An order for this number is already waiting: we\'ll send it as soon as MTN approves the number.'
+        : r.policy === 'hold_until_approved'
+          ? 'Not approved yet. This is common with new SIMs. You can still buy now: we\'ll hold the order and send it as soon as MTN approves the number, or refund you in full.'
+          : r.policy === 'allow_with_warning'
+            ? 'Not approved yet. This is common with new SIMs. You can still buy, but delivery may fail; you\'d be refunded in full automatically.'
+            : 'Not approved yet. This is common with new SIMs. Please try again later, or use another MTN number.'
+      : 'We couldn\'t check this number right now. Please try again in a few minutes.';
+  return c.json({ status: r.status === 'not_needed' ? 'not_checked' : r.status, message, checkedAt: r.checkedAt });
 });
 
 /**
