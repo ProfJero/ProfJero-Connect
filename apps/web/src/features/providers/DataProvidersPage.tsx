@@ -26,7 +26,8 @@ interface RoutingSettings {
   reconcileWindowMin: number;
   priceSyncMinutes: number;
   providerRefundAlertHours: number;
-  mtnNotApprovedPolicy: 'block' | 'allow_with_warning';
+  mtnNotApprovedPolicy: 'block' | 'allow_with_warning' | 'hold_until_approved';
+  approvalWaitHours: number;
   mtnPrecheck: boolean;
 }
 interface ProviderRow {
@@ -362,9 +363,20 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
             <select className={input} disabled={!canOperate} value={settings.mtnNotApprovedPolicy} onChange={(e) => edit({ mtnNotApprovedPolicy: e.target.value as RoutingSettings['mtnNotApprovedPolicy'] })}>
               <option value="block">Block at checkout</option>
               <option value="allow_with_warning">Allow, with a warning to the customer</option>
+              <option value="hold_until_approved">Hold until approved (one trial, then wait)</option>
             </select>
-            <span className="block mt-1 text-[11px] font-normal text-slate-600">With a warning, the customer must tick &quot;I understand delivery may fail&quot; before paying; failed orders are refunded automatically.</span>
+            <span className="block mt-1 text-[11px] font-normal text-slate-600">
+              {settings.mtnNotApprovedPolicy === 'hold_until_approved'
+                ? 'The customer agrees to wait and pays. One trial is sent through one provider (not OrderMart), once only. If it fails, the order waits: the number is rechecked about every 30 minutes and the order is sent as soon as MTN approves it, or refunded in full after the waiting time. One waiting order per number.'
+                : 'With a warning, the customer must tick "I understand delivery may fail" before paying; failed orders are refunded automatically.'}
+            </span>
           </label>
+          {settings.mtnNotApprovedPolicy === 'hold_until_approved' && (
+            <label className="text-xs font-semibold text-slate-800">Waiting time before refund (hours)
+              <input type="number" min={6} max={240} className={input} disabled={!canOperate} value={settings.approvalWaitHours ?? 72} onChange={(e) => edit({ approvalWaitHours: Math.round(Number(e.target.value) || 72) })} />
+              <span className="block mt-1 text-[11px] font-normal text-slate-600">6 to 240 hours. Default 72 (3 days). Applies to new orders.</span>
+            </label>
+          )}
           <label className="text-xs font-semibold text-slate-800">DataPlug MTN network
             <select className={input} disabled={!canOperate} value={settings.dataplugMtnNetwork} onChange={(e) => edit({ dataplugMtnNetwork: e.target.value as RoutingSettings['dataplugMtnNetwork'] })}>
               <option value="mtn">MTN (standard)</option>

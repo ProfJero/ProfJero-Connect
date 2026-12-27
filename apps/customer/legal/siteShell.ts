@@ -244,7 +244,7 @@ export function siteFooter(): string {
         <p style="margin:8px 0 0">${biz('address', B.address)}</p>
       </div>
       <nav aria-labelledby="f-product"><h2 id="f-product">Product</h2><ul>
-        <li><a href="/pricing">Pricing</a></li><li><a href="/data">Buy data</a></li><li><a href="/data/track">Track an order</a></li><li><a href="/developers">API docs</a></li>
+        <li><a href="/pricing">Pricing</a></li><li><a href="/data">Buy data</a></li><li><a href="/data/track">Track an order</a></li><li><a href="/check-number">Check my MTN number</a></li><li><a href="/developers">API docs</a></li>
       </ul></nav>
       <nav aria-labelledby="f-company"><h2 id="f-company">Company</h2><ul>
         <li><a href="/about">About us</a></li><li><a href="/terms">Terms</a></li><li><a href="/privacy">Privacy</a></li><li><a href="/signup">Create account</a></li><li><a href="/login">Sign in</a></li>

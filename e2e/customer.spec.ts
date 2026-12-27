@@ -708,6 +708,54 @@ test.describe('customer app', () => {
     await page.request.get(`${API}/__test/mtn?number=0245550103&status=approved&policy=block`);
   });
 
+  test('hold until approved: the buyer agrees to wait, the order page shows the wait and refund date, and Check my number answers', async ({ page }) => {
+    await page.request.get(`${API}/__test/mtn?number=0245550104&status=not_approved&policy=hold_until_approved`);
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0245550104');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    await expect(page.getByTestId('number-warning')).toContainText('hold your order');
+    const pay = page.getByRole('button', { name: 'Pay GH₵4.60' });
+    await expect(pay).toBeDisabled();
+    await page.getByLabel(/I agree to wait for MTN/).check();
+    await expect(pay).toBeEnabled();
+    await expect(page.getByText(/ordermart|dataplug/i)).toHaveCount(0);
+
+    // A paid order waiting for approval.
+    const r = await page.request.post(`${API}/public/data/orders`, { headers: { 'Idempotency-Key': `hold-${Date.now()}-abcd` }, data: { bundleId: 'mtn_1gb', recipientNumber: '0245550104', acceptDeliveryRisk: true } });
+    expect(r.status()).toBe(201);
+    const id = (await r.json()).order.id as string;
+    await page.request.get(`${API}/__test/awaiting?order=${id}`);
+    await page.goto(`${CUSTOMER_URL}/data/orders/${id}`);
+    await expect(page.getByRole('heading', { name: 'Waiting for MTN approval' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/send your bundle as soon as it's approved, or refund you in full automatically by/)).toBeVisible();
+    await expect(page.getByText(/ordermart|dataplug|trial/i)).toHaveCount(0);
+    expect(await axeViolations(page, 'waiting order')).toEqual([]);
+
+    // A second order for the same number is refused at checkout.
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0245550104');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    await expect(page.getByText(/already waiting for MTN's approval/).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Pay GH₵4.60' })).toBeDisabled();
+
+    // Check my number, from the home page box.
+    await page.request.get(`${API}/__test/mtn?number=0245550105&status=approved`);
+    await page.goto(`${CUSTOMER_URL}/`);
+    await page.getByRole('textbox', { name: 'MTN number' }).fill('0245550105');
+    await page.getByRole('button', { name: 'Check number' }).click();
+    await expect(page).toHaveURL(/\/check-number\?n=/);
+    await expect(page.getByRole('status')).toContainText('Approved');
+    await page.getByRole('textbox', { name: 'MTN number' }).fill('0245550104');
+    await page.getByRole('button', { name: 'Check number' }).click();
+    await expect(page.getByRole('status')).toContainText('Not approved yet');
+    await expect(page.getByRole('status')).toContainText('already waiting');
+    await page.getByRole('textbox', { name: 'MTN number' }).fill('0201234567');
+    await page.getByRole('button', { name: 'Check number' }).click();
+    await expect(page.getByRole('status')).toContainText('Not an MTN number');
+    expect(await axeViolations(page, 'check number')).toEqual([]);
+    await page.request.get(`${API}/__test/mtn?number=0245550104&status=approved&policy=block`);
+  });
+
   test('signed-out visitors to the in-app data shop land in the open shop', async ({ page }) => {
     await page.goto(`${CUSTOMER_URL}/services/data`);
     await page.waitForURL(/\/data$/);

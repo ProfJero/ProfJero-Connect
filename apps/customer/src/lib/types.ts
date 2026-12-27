@@ -269,7 +269,7 @@ export interface DataCatalog {
   nightNotice?: { message: string; start: string; end: string } | null;
 }
 
-export type DataOrderStatus = 'pending_payment' | 'payment_confirmed' | 'processing' | 'on_hold' | 'delivered' | 'failed' | 'refunded';
+export type DataOrderStatus = 'pending_payment' | 'payment_confirmed' | 'processing' | 'on_hold' | 'awaiting_approval' | 'delivered' | 'failed' | 'refunded';
 
 export interface DataOrder {
   id: string;

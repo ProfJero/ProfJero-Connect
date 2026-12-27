@@ -1711,7 +1711,7 @@ export async function markDataOrderReplacedManually(env: Env, orderId: string, n
   return (await getOrder(env, orderId))!;
 }
 
-export const DATA_ORDER_STATUSES: DataOrderStatus[] = ['pending_payment', 'payment_confirmed', 'processing', 'on_hold', 'delivered', 'failed', 'refunded'];
+export const DATA_ORDER_STATUSES: DataOrderStatus[] = ['pending_payment', 'payment_confirmed', 'processing', 'on_hold', 'awaiting_approval', 'delivered', 'failed', 'refunded'];
 
 // ─────────────────────────────────────────────────────────────────────
 // On hold: retry, or refund when the hold window ends

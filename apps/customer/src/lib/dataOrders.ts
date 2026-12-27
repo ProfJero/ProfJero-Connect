@@ -10,6 +10,8 @@ export function dataOrderStatus(o: DataOrder): { label: string; tone: BadgeTone 
       return { label: 'Refunded', tone: 'neutral' };
     case 'on_hold':
       return { label: 'Delivery delayed', tone: 'warning' };
+    case 'awaiting_approval':
+      return { label: 'Waiting for MTN approval', tone: 'warning' };
     case 'failed':
       return { label: 'Refund in progress', tone: 'danger' };
     case 'payment_confirmed':

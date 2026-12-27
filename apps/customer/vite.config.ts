@@ -8,6 +8,7 @@ import { LEGAL_KINDS, renderLegalPage } from './legal/legalPages.ts'
 import { renderPricingPage } from './legal/pricingPage.ts'
 import { renderHomePage } from './legal/homePage.ts'
 import { renderAboutPage } from './legal/aboutPage.ts'
+import { renderCheckNumberPage } from './legal/checkNumberPage.ts'
 import { makeShell, shellPages } from './legal/appShells.ts'
 
 /**
@@ -73,6 +74,7 @@ function legalPages(mode: string): Plugin {
       }
       this.emitFile({ type: 'asset', fileName: 'pricing.html', source: renderPricingPage(opts) })
       this.emitFile({ type: 'asset', fileName: 'about.html', source: renderAboutPage(opts) })
+      this.emitFile({ type: 'asset', fileName: 'check-number.html', source: renderCheckNumberPage(opts) })
       // Served at / by the Pages worker (home.html would otherwise be /home).
       this.emitFile({ type: 'asset', fileName: 'home.html', source: renderHomePage({ ...opts, publicApiUrl: publicApi }) })
       // The home page's small script (tabs, quick buy, calculator), shared pricing maths included.
@@ -115,9 +117,9 @@ function legalPages(mode: string): Plugin {
           }, next)
           return
         }
-        if (path === '/about') {
+        if (path === '/about' || path === '/check-number') {
           res.setHeader('Content-Type', 'text/html; charset=utf-8')
-          res.end(renderAboutPage(opts))
+          res.end(path === '/about' ? renderAboutPage(opts) : renderCheckNumberPage(opts))
           return
         }
         if (!kind && path !== '/pricing' && !home) return next()

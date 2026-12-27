@@ -14,7 +14,7 @@ import { cn } from '../../lib/utils';
 import { OrderAttempts } from './OrderAttempts';
 import { ProviderGuardPanel } from './ProviderGuardPanel';
 
-type OrderStatus = 'pending_payment' | 'payment_confirmed' | 'processing' | 'on_hold' | 'delivered' | 'failed' | 'refunded';
+type OrderStatus = 'pending_payment' | 'payment_confirmed' | 'processing' | 'on_hold' | 'awaiting_approval' | 'delivered' | 'failed' | 'refunded';
 
 interface AdminDataOrder {
   id: string;
@@ -63,6 +63,7 @@ interface AdminDataOrder {
   rejectedAt?: string | null;
   holdUntil?: string | null;
   heldAt?: string | null;
+  approvalWait?: { startedAt: string; deadline: string; trialAt: string | null; trialProvider: string | null; trialOutcome: string | null; lastCheckAt: string | null; checks: number; approvedAt: string | null } | null;
   attempts?: number;
   createdAt: string;
   updatedAt: string;
@@ -71,6 +72,7 @@ interface AdminDataOrder {
 const FILTERS: Array<{ id: string; label: string; query: string }> = [
   { id: 'all', label: 'All', query: '' },
   { id: 'on_hold', label: 'On hold', query: 'status=on_hold' },
+  { id: 'awaiting_approval', label: 'Waiting for approval', query: 'status=awaiting_approval' },
   { id: 'review', label: 'Needs attention', query: 'review=1' },
   { id: 'refunds', label: 'Refunds needing action', query: 'refunds=1' },
   { id: 'disputed', label: 'Delivery questioned', query: 'disputed=1' },
@@ -87,10 +89,24 @@ const STATUS: Record<OrderStatus, { label: string; cls: string; dot: string }> =
   payment_confirmed: { label: 'Paid', cls: 'bg-blue-50 text-blue-800 ring-blue-200', dot: 'bg-blue-500' },
   processing: { label: 'Pending', cls: 'bg-amber-50 text-amber-800 ring-amber-200', dot: 'bg-amber-500' },
   on_hold: { label: 'On hold', cls: 'bg-orange-50 text-orange-900 ring-orange-300', dot: 'bg-orange-500' },
+  awaiting_approval: { label: 'Waiting for MTN approval', cls: 'bg-sky-50 text-sky-900 ring-sky-300', dot: 'bg-sky-500' },
   delivered: { label: 'Delivered', cls: 'bg-emerald-50 text-emerald-800 ring-emerald-200', dot: 'bg-emerald-500' },
   failed: { label: 'Failed', cls: 'bg-rose-50 text-rose-800 ring-rose-200', dot: 'bg-rose-500' },
   refunded: { label: 'Refunded', cls: 'bg-violet-50 text-violet-800 ring-violet-200', dot: 'bg-violet-500' },
 };
+
+function trialLabel(outcome: string | null): string {
+  switch (outcome) {
+    case 'sent': return 'sent, waiting for the result';
+    case 'rejected': return 'rejected (never tried again)';
+    case 'failed': return 'failed (never tried again)';
+    case 'not_taken': return 'not taken by the provider';
+    case 'not_placed': return 'never placed';
+    case 'recent_rejection': return 'skipped: number rejected in the last 24 h';
+    case 'no_provider': return 'skipped: no provider other than OrderMart';
+    default: return outcome ?? '—';
+  }
+}
 
 const NETWORK_CHIP: Record<string, string> = {
   MTN: 'bg-yellow-300 text-slate-900',
@@ -501,6 +517,14 @@ export function DataOrdersPage() {
                               <Detail label="Last checked" value={o.providerCheckedAt ? timeAgo(o.providerCheckedAt) : '—'} />
                               {o.heldAt && <Detail label="On hold since" value={formatDateTime(o.heldAt)} />}
                               {o.holdUntil && o.orderStatus === 'on_hold' && <Detail label="Auto-refund at" value={formatDateTime(o.holdUntil)} />}
+                              {o.approvalWait && (
+                                <>
+                                  <Detail label="Waiting since" value={formatDateTime(o.approvalWait.startedAt)} />
+                                  <Detail label="Trial attempt" value={o.approvalWait.trialAt ? `${o.approvalWait.trialProvider ?? 'none'} · ${trialLabel(o.approvalWait.trialOutcome)}` : 'Not made yet'} />
+                                  <Detail label="Number rechecks" value={`${o.approvalWait.checks}${o.approvalWait.lastCheckAt ? ` · last ${formatDateTime(o.approvalWait.lastCheckAt)}` : ''}`} />
+                                  <Detail label={o.approvalWait.approvedAt ? 'Approved by MTN' : 'Auto-refund at'} value={formatDateTime(o.approvalWait.approvedAt ?? o.approvalWait.deadline)} />
+                                </>
+                              )}
                               {o.attempts && o.attempts > 1 && <Detail label="Delivery attempts" value={String(o.attempts)} />}
                               {o.refundedAt && <Detail label="Refunded" value={`${formatDateTime(o.refundedAt)}${o.refundMethod === 'manual' ? ' (outside the platform)' : ''}`} />}
                               {o.resolution === 'replaced_manually' && (
