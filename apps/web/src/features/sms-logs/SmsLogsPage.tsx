@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { usePaged } from '../../lib/usePaged';
 import { MessageSquare, Download, AlertTriangle, ArrowRight } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { MetricCard, type Metric } from '../../components/sms-logs/MetricCard';
@@ -17,7 +18,6 @@ import type {
   ProjectListResponse,
 } from '@profjero/shared';
 
-const PAGE_SIZE = 15;
 
 export function SmsLogsPage() {
   const batchesApi = useApi<SmsBatchListResponse>('/admin/sms/batches?limit=200');
@@ -26,7 +26,6 @@ export function SmsLogsPage() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<SmsBatchStatus | 'all'>('all');
   const [projectId, setProjectId] = useState<string | 'all'>('all');
-  const [page, setPage] = useState(1);
   // ?batch=<id> opens that send directly (any age, even past the latest 200).
   const [params, setParams] = useSearchParams();
   const selectedBatchId = params.get('batch');
@@ -61,12 +60,7 @@ export function SmsLogsPage() {
     });
   }, [allBatches, search, status, projectId]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const paginated = filtered.slice(
-    (safePage - 1) * PAGE_SIZE,
-    safePage * PAGE_SIZE,
-  );
+  const { pageRows: paginated, pager } = usePaged(filtered, 'admin.smsLogs', { resetKey: `${search}|${status}|${projectId}` });
 
   // KPIs reflect the full set, not the filtered slice.
   const totals = allBatches.reduce(
@@ -133,24 +127,20 @@ export function SmsLogsPage() {
     search,
     onSearchChange: (v) => {
       setSearch(v);
-      setPage(1);
     },
     status,
     onStatusChange: (v) => {
       setStatus(v);
-      setPage(1);
     },
     projectId,
     onProjectChange: (v) => {
       setProjectId(v);
-      setPage(1);
     },
     projects,
     onClear: () => {
       setSearch('');
       setStatus('all');
       setProjectId('all');
-      setPage(1);
     },
   };
 
@@ -238,10 +228,7 @@ export function SmsLogsPage() {
           total={hasFilters ? filtered.length : allBatches.length}
           selectedBatchId={selectedBatchId}
           onSelect={setSelectedBatchId}
-          page={safePage}
-          pageSize={PAGE_SIZE}
-          totalPages={totalPages}
-          onPageChange={setPage}
+          pager={pager}
         />
         <SmsDetailsInspector
           detail={detailApi.data}

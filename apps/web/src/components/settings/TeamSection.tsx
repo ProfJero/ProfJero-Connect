@@ -7,6 +7,8 @@ import { TableScroll } from '../ui/TableScroll';
 import { Field, inputCls } from './fields';
 import { apiFetch, ApiError } from '../../lib/api';
 import { useApi } from '../../lib/useApi';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../ui/TablePager';
 import { useAuth } from '../../lib/auth';
 import { timeAgo } from '../../lib/datetime';
 import { cn } from '../../lib/utils';
@@ -35,6 +37,7 @@ export function TeamSection() {
   const { user } = useAuth();
   const isSuper = user?.role === 'super_admin';
   const { data, loading, error, reload } = useApi<{ admins: AdminRow[] }>('/admin/admins');
+  const { pageRows: teamRows, pager } = usePaged(data?.admins ?? [], 'admin.team');
   const [inviteOpen, setInviteOpen] = useState(false);
   const [link, setLink] = useState<{ email: string; url: string; emailed: boolean } | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
@@ -101,7 +104,7 @@ export function TeamSection() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {data?.admins.map((a) => {
+              {teamRows.map((a) => {
                 const self = a.uid === user?.uid;
                 return (
                   <tr key={a.uid} className={cn(a.status === 'disabled' && 'opacity-60')}>
@@ -157,6 +160,7 @@ export function TeamSection() {
           </table>
         </TableScroll>
       )}
+      <TablePager pager={pager} label="team members" />
 
       <div className="px-6 py-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
         {ROLES.map((r) => (

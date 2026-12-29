@@ -2,8 +2,9 @@ import { useState } from 'react';
 import type { AuditLog } from '@profjero/shared';
 import { Card } from '../ui/Card';
 import { TableScroll } from '../ui/TableScroll';
-import { apiFetch, ApiError } from '../../lib/api';
-import { useApi } from '../../lib/useApi';
+import { useCursorList } from '../../lib/useApi';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../ui/TablePager';
 import { splitDateTime } from '../../lib/datetime';
 import { cn } from '../../lib/utils';
 
@@ -22,37 +23,15 @@ const CATEGORIES = [
   ['system', 'System'],
 ] as const;
 
-interface AuditResponse {
-  logs: AuditLog[];
-  nextCursor: string | null;
-}
 
 /** Settings → Audit log: who changed what, newest first. */
 export function AuditSection() {
   const [category, setCategory] = useState('');
-  const { data, loading, error } = useApi<AuditResponse>(`/admin/audit-logs?limit=30${category ? `&category=${category}` : ''}`);
-  const [more, setMore] = useState<{ forKey: unknown; logs: AuditLog[]; cursor: string | null } | null>(null);
+  const list = useCursorList<AuditLog>(`/admin/audit-logs?limit=30${category ? `&category=${category}` : ''}`, 'logs');
+  const { raw: data, loading, error } = list;
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [moreError, setMoreError] = useState<string | null>(null);
-
-  const extra = more && more.forKey === data ? more : null;
-  const logs = [...(data?.logs ?? []), ...(extra?.logs ?? [])];
-  const cursor = extra ? extra.cursor : (data?.nextCursor ?? null);
-
-  const loadMore = async () => {
-    if (!cursor) return;
-    setLoadingMore(true);
-    setMoreError(null);
-    try {
-      const res = await apiFetch<AuditResponse>(`/admin/audit-logs?limit=30&before=${encodeURIComponent(cursor)}${category ? `&category=${category}` : ''}`);
-      setMore({ forKey: data, logs: [...(extra?.logs ?? []), ...res.logs], cursor: res.nextCursor });
-    } catch (err) {
-      setMoreError(err instanceof ApiError ? err.message : 'Could not load more.');
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+  const logs = list.items;
+  const { pageRows, pager } = usePaged(logs, 'admin.audit', { resetKey: category, hasMore: list.hasMore, loadMore: list.loadMore });
 
   return (
     <Card>
@@ -85,7 +64,7 @@ export function AuditSection() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {logs.map((l) => {
+              {pageRows.map((l) => {
                 const when = splitDateTime(l.createdAt);
                 const open = expanded === l.id;
                 return (
@@ -119,16 +98,7 @@ export function AuditSection() {
           </table>
         </TableScroll>
       )}
-      {(cursor || moreError) && (
-        <div className="px-6 py-3 border-t border-slate-100 flex items-center justify-center gap-3">
-          {moreError && <span className="text-xs text-rose-600">{moreError}</span>}
-          {cursor && (
-            <button type="button" onClick={loadMore} disabled={loadingMore} className="text-xs font-semibold text-blue-600 hover:underline disabled:opacity-50">
-              {loadingMore ? 'Loading…' : 'Load more'}
-            </button>
-          )}
-        </div>
-      )}
+      <TablePager pager={pager} label="entries" />
     </Card>
   );
 }

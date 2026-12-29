@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../../components/ui/TablePager';
 import { Link } from 'react-router-dom';
 import { Bell, Check, BellOff, Mail } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -21,6 +23,7 @@ export function NotificationsPage() {
   if (filter === 'unread') qs.set('unread', 'true');
   else if (filter !== 'all') qs.set('type', filter);
   const list = useCursorList<CustomerNotification>(`/customer/notifications?${qs}`, 'notifications');
+  const { pageRows, pager } = usePaged(list.items, 'customer.notifications', { resetKey: qs.toString(), hasMore: list.hasMore, loadMore: list.loadMore });
   const meta = list.raw as unknown as NotificationsResponse | null;
   const actions = useNotificationActions(list.refresh);
   // Changes made from the bell (or another tab) show here too.
@@ -95,7 +98,7 @@ export function NotificationsPage() {
         ) : (
           <>
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {list.items.map((n) => (
+              {pageRows.map((n) => (
                 <NotificationItem
                   key={n.id}
                   item={actions.view(n)}
@@ -104,13 +107,7 @@ export function NotificationsPage() {
                 />
               ))}
             </div>
-            {list.hasMore && (
-              <div className="px-5 py-3 border-t border-slate-100 dark:border-slate-800 flex justify-center">
-                <button type="button" onClick={list.loadMore} disabled={list.loadingMore} className={btnSecondary}>
-                  {list.loadingMore ? 'Loading…' : 'Load more'}
-                </button>
-              </div>
-            )}
+            <TablePager pager={pager} label="notifications" />
           </>
         )}
       </section>

@@ -1,4 +1,6 @@
 import { useNavigate } from 'react-router-dom';
+import { TablePager } from '../ui/TablePager';
+import type { PagerState } from '../../lib/usePaged';
 import { TableScroll } from '../ui/TableScroll';
 import { cn } from '../../lib/utils';
 import { splitDateTime } from '../../lib/datetime';
@@ -40,10 +42,7 @@ interface Props {
   selectedReference: string | null;
   onSelect: (reference: string) => void;
   total: number;
-  page: number;
-  pageSize: number;
-  totalPages: number;
-  onPageChange: (p: number) => void;
+  pager: PagerState;
   /** Row selection for bulk actions; omitted for read-only roles. */
   selected?: Set<string>;
   onToggle?: (reference: string) => void;
@@ -56,10 +55,7 @@ export function PaymentsTable({
   selectedReference,
   onSelect,
   total,
-  page,
-  pageSize,
-  totalPages,
-  onPageChange,
+  pager,
   selected,
   onToggle,
   onToggleAll,
@@ -68,8 +64,8 @@ export function PaymentsTable({
   const pageSelectable = payments.filter(isResolvable).map((p) => p.reference);
   const allOnPage = pageSelectable.length > 0 && pageSelectable.every((r) => selected?.has(r));
   const navigate = useNavigate();
-  const rangeStart = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const rangeEnd = (page - 1) * pageSize + payments.length;
+  const page = pager.page;
+  const pageSize = pager.pageSize;
 
   return (
     <div
@@ -204,49 +200,7 @@ export function PaymentsTable({
         </table>
       </TableScroll>
 
-      <div className="p-3 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-3">
-        <div>
-          {total === 0 ? (
-            'No payments'
-          ) : (
-            <>
-              Showing{' '}
-              <span className="font-semibold text-slate-800">
-                {rangeStart}–{rangeEnd}
-              </span>{' '}
-              of <span className="font-semibold text-slate-800">{total}</span>
-            </>
-          )}
-        </div>
-
-        {totalPages > 1 && (
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => onPageChange(page - 1)}
-              disabled={page <= 1}
-              className="w-7 h-7 flex items-center justify-center rounded border border-slate-200 hover:bg-slate-50 text-slate-500 disabled:opacity-40 disabled:cursor-not-allowed"
-              aria-label="Previous page"
-            >
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M15 18l-6-6 6-6" />
-              </svg>
-            </button>
-            <span className="text-[11px] text-slate-500 font-medium px-1">
-              Page {page} of {totalPages}
-            </span>
-            <button
-              onClick={() => onPageChange(page + 1)}
-              disabled={page >= totalPages}
-              className="w-7 h-7 flex items-center justify-center rounded border border-slate-200 hover:bg-slate-50 text-slate-500 disabled:opacity-40 disabled:cursor-not-allowed"
-              aria-label="Next page"
-            >
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M9 18l6-6-6-6" />
-              </svg>
-            </button>
-          </div>
-        )}
-      </div>
+      <TablePager pager={pager} label="payments" />
     </div>
   );
 }

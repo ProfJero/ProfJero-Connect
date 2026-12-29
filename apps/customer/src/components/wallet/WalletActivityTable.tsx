@@ -1,4 +1,6 @@
 import { Link } from 'react-router-dom';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../ui/TablePager';
 import {
   FileText,
   MessageSquare,
@@ -30,9 +32,10 @@ const TYPE_ICON: Record<DisplayTxType, { icon: LucideIcon; bg: string }> = {
 };
 
 export function WalletActivityTable() {
-  const { transactions, loading, loadingMore, error, hasMore, loadMore } =
+  const { transactions, loading, error, hasMore, loadMore } =
     useTransactions({ limit: 20 });
   const rows = transactions.filter(isDisplayable);
+  const { pageRows, pager } = usePaged(rows, 'customer.walletActivity', { hasMore, loadMore });
 
   return (
     <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
@@ -84,7 +87,7 @@ export function WalletActivityTable() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs text-slate-700 dark:text-slate-300">
-              {rows.map((tx) => {
+              {pageRows.map((tx) => {
                 const displayType = getDisplayType(tx);
                 const { icon: Icon, bg } = TYPE_ICON[displayType];
                 const amount = getAmount(tx);
@@ -149,17 +152,7 @@ export function WalletActivityTable() {
         </TableScroll>
       )}
 
-      {hasMore && !loading && (
-        <div className="p-4 border-t border-slate-100 dark:border-slate-800 flex justify-center">
-          <button
-            onClick={loadMore}
-            disabled={loadingMore}
-            className="text-xs font-semibold text-[#1764e0] dark:text-blue-400 hover:underline disabled:opacity-60"
-          >
-            {loadingMore ? 'Loading…' : 'Load more'}
-          </button>
-        </div>
-      )}
+      {!loading && <TablePager pager={pager} label="transactions" />}
     </section>
   );
 }

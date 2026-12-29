@@ -14,7 +14,7 @@ import {
   WalletActionModal,
   type WalletActionMode,
 } from '../../components/wallets/WalletActionModal';
-import { useApi } from '../../lib/useApi';
+import { useApi, useCursorList } from '../../lib/useApi';
 import type {
   WalletListResponse,
   WalletTransactionListResponse,
@@ -25,12 +25,10 @@ const DEFAULT_LOW_BALANCE_THRESHOLD = 500;
 export function WalletsPage() {
   const navigate = useNavigate();
   const walletsApi = useApi<WalletListResponse>('/admin/wallets');
-  const txApi = useApi<WalletTransactionListResponse>(
-    '/admin/wallets/transactions?limit=50',
-  );
+  const txApi = useCursorList<WalletTransactionListResponse['transactions'][number]>('/admin/wallets/transactions?limit=50', 'transactions');
 
   const entries = walletsApi.data?.wallets ?? [];
-  const transactions = txApi.data?.transactions ?? [];
+  const transactions = txApi.items;
 
   const [modalMode, setModalMode] = useState<WalletActionMode | null>(null);
   const txSectionRef = useRef<HTMLElement>(null);
@@ -150,6 +148,8 @@ export function WalletsPage() {
           <TransactionHistory
             transactions={transactions}
             total={transactions.length}
+            hasMore={txApi.hasMore}
+            loadMore={txApi.loadMore}
           />
         </div>
         <div className="lg:col-span-4">

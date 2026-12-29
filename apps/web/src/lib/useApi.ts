@@ -60,3 +60,44 @@ export function useApi<T>(path: string | null): UseApiResult<T> {
     reload,
   };
 }
+
+/**
+ * Cursor-paginated list. `basePath` may already contain a query string;
+ * `before=<cursor>` is appended for the next batch, fetched only on demand.
+ */
+export function useCursorList<T>(basePath: string | null, itemsKey: string) {
+  const first = useApi<Record<string, unknown>>(basePath);
+  const [extra, setExtra] = useState<{ forKey: unknown; items: T[]; cursor: string | null | undefined }>({ forKey: null, items: [], cursor: undefined });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<Error | null>(null);
+  // Extra batches belong to one first page; a reload or filter change discards them.
+  const current = extra.forKey === first.data ? extra : { items: [] as T[], cursor: undefined };
+  const firstItems = (first.data?.[itemsKey] as T[] | undefined) ?? [];
+  const cursor = current.cursor !== undefined ? current.cursor : ((first.data?.nextCursor as string | null | undefined) ?? null);
+
+  const loadMore = useCallback(async () => {
+    if (!basePath || !cursor || loadingMore) return;
+    setLoadingMore(true);
+    setMoreError(null);
+    const sep = basePath.includes('?') ? '&' : '?';
+    try {
+      const res = await apiFetch<Record<string, unknown>>(`${basePath}${sep}before=${encodeURIComponent(cursor)}`);
+      setExtra({ forKey: first.data, items: [...current.items, ...((res[itemsKey] as T[]) ?? [])], cursor: (res.nextCursor as string | null) ?? null });
+    } catch (err) {
+      setMoreError(err instanceof Error ? err : new Error(String(err)));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [basePath, cursor, loadingMore, first.data, current.items, itemsKey]);
+
+  return {
+    items: [...firstItems, ...current.items],
+    raw: first.data,
+    loading: first.loading && !first.data,
+    error: first.error ?? moreError,
+    hasMore: cursor !== null,
+    loadingMore,
+    loadMore,
+    reload: first.reload,
+  };
+}

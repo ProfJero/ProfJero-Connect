@@ -95,11 +95,17 @@ adminWalletsRouter.get('/transactions', async (c) => {
     ? Math.min(Math.max(parseInt(limitParam, 10) || 50, 1), 200)
     : 50;
 
-  const [transactions, projects] = await Promise.all([
-    listAllTransactions(c.env, limit),
+  // Cursor "<createdAt>~<ids already shown at that exact time>": rows written in the same
+  // millisecond as the last one shown are neither skipped nor repeated in the next batch.
+  const [cursorAt, cursorIds = ''] = (c.req.query('before') ?? '').split('~');
+  const before = cursorAt && !Number.isNaN(Date.parse(cursorAt)) ? cursorAt : undefined;
+  const shown = new Set(before ? cursorIds.split(',').filter(Boolean).slice(0, 200) : []);
+  const [fetched, projects] = await Promise.all([
+    listAllTransactions(c.env, limit + shown.size, before),
     listProjects(c.env, {}),
   ]);
 
+  const transactions = fetched.filter((t) => !shown.has(t.id)).slice(0, limit);
   const nameById = new Map(projects.map((p) => [p.id, p.name]));
   const enriched = transactions.map((t) => ({
     ...t,
@@ -110,6 +116,13 @@ adminWalletsRouter.get('/transactions', async (c) => {
     WalletTransactionListResponseSchema.parse({
       transactions: enriched,
       count: enriched.length,
+      nextCursor: (() => {
+        const last = enriched[enriched.length - 1];
+        if (enriched.length < limit || !last) return null;
+        const ties = enriched.filter((t) => t.createdAt === last.createdAt).map((t) => t.id);
+        if (last.createdAt === before) ties.push(...shown);
+        return `${last.createdAt}~${[...new Set(ties)].join(',')}`;
+      })(),
     }),
   );
 });

@@ -1,4 +1,6 @@
 import { Link } from 'react-router-dom';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../ui/TablePager';
 import { Inbox, Mail, Plus, RotateCcw, Settings as SettingsIcon, type LucideIcon } from 'lucide-react';
 import { TableScroll } from '../ui/TableScroll';
 import { useTransactions } from '../../lib/hooks';
@@ -50,9 +52,10 @@ const STATUS_STYLES = {
 } as const;
 
 export function TransactionsTable({ types }: { types?: string }) {
-  const { transactions, loading, loadingMore, error, hasMore, loadMore } =
+  const { transactions, loading, error, hasMore, loadMore } =
     useTransactions({ limit: 20, types });
   const rows = transactions.filter(isDisplayable);
+  const { pageRows, pager } = usePaged(rows, 'customer.transactions', { resetKey: types, hasMore, loadMore });
 
   return (
     <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
@@ -91,7 +94,7 @@ export function TransactionsTable({ types }: { types?: string }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-              {rows.map((tx) => {
+              {pageRows.map((tx) => {
                 const type = getDisplayType(tx);
                 const typeStyle = TYPE_STYLES[type];
                 const TypeIcon = typeStyle.icon;
@@ -160,17 +163,7 @@ export function TransactionsTable({ types }: { types?: string }) {
         </TableScroll>
       )}
 
-      {hasMore && !loading && (
-        <div className="px-6 py-4 border-t border-slate-100 dark:border-slate-800 flex justify-center">
-          <button
-            onClick={loadMore}
-            disabled={loadingMore}
-            className="text-xs font-semibold text-[#1764e0] dark:text-blue-400 hover:underline disabled:opacity-60"
-          >
-            {loadingMore ? 'Loading…' : 'Load more'}
-          </button>
-        </div>
-      )}
+      {!loading && <TablePager pager={pager} label="transactions" />}
     </section>
   );
 }

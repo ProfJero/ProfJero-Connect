@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../../components/ui/TablePager';
 import { Link, useLocation } from 'react-router-dom';
 import { AtSign, Plus, Info } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -30,6 +32,7 @@ export function SenderIdsPage() {
   const [filter, setFilter] = useState<SenderIdStatus | 'all'>('all');
   const all = data?.senderIds ?? [];
   const rows = filter === 'all' ? all : all.filter((s) => s.status === filter);
+  const { pageRows, pager } = usePaged(rows, 'customer.senderIds', { resetKey: filter });
   const just = (useLocation().state ?? null) as { requested?: string; decision?: 'approved' | 'review' } | null;
 
   return (
@@ -138,6 +141,7 @@ export function SenderIdsPage() {
         ) : rows.length === 0 ? (
           <p className="px-5 py-8 text-center text-xs text-slate-500 dark:text-slate-400">No Sender IDs with this status.</p>
         ) : (
+          <>
           <TableScroll>
             <table className="w-full text-left border-collapse">
               <thead>
@@ -151,7 +155,7 @@ export function SenderIdsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                {rows.map((row) => {
+                {pageRows.map((row) => {
                   const s = SENDER_ID_STATUS[row.status];
                   return (
                     <tr key={row.value} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/50 transition-colors align-top">
@@ -195,6 +199,8 @@ export function SenderIdsPage() {
               </tbody>
             </table>
           </TableScroll>
+          <TablePager pager={pager} label="sender IDs" />
+          </>
         )}
       </div>
     </main>

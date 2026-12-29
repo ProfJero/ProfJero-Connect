@@ -1,4 +1,5 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { TablePager } from '../ui/TablePager';
+import type { PagerState } from '../../lib/usePaged';
 import { TableScroll } from '../ui/TableScroll';
 import { cn } from '../../lib/utils';
 import { splitDateTime } from '../../lib/datetime';
@@ -46,10 +47,7 @@ interface Props {
   total: number;
   selectedBatchId: string | null;
   onSelect: (batchId: string) => void;
-  page: number;
-  pageSize: number;
-  totalPages: number;
-  onPageChange: (p: number) => void;
+  pager: PagerState;
 }
 
 export function SmsLogsTable({
@@ -57,13 +55,10 @@ export function SmsLogsTable({
   total,
   selectedBatchId,
   onSelect,
-  page,
-  pageSize,
-  totalPages,
-  onPageChange,
+  pager,
 }: Props) {
-  const rangeStart = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const rangeEnd = (page - 1) * pageSize + batches.length;
+  const page = pager.page;
+  const pageSize = pager.pageSize;
 
   return (
     <div
@@ -201,48 +196,7 @@ export function SmsLogsTable({
         </table>
       </TableScroll>
 
-      <div className="p-3 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-3">
-        <div>
-          {total === 0 ? (
-            'No batches'
-          ) : (
-            <>
-              Showing{' '}
-              <span className="font-semibold text-slate-800">
-                {rangeStart}–{rangeEnd}
-              </span>{' '}
-              of <span className="font-semibold text-slate-800">{total}</span>{' '}
-              batches
-            </>
-          )}
-        </div>
-
-        {totalPages > 1 && (
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => onPageChange(page - 1)}
-              disabled={page <= 1}
-              aria-label="Previous page"
-              className="w-7 h-7 flex items-center justify-center rounded border border-slate-200 hover:bg-slate-50 text-slate-500 disabled:opacity-40 disabled:cursor-not-allowed"
-              type="button"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" strokeWidth={2} />
-            </button>
-            <span className="text-[11px] text-slate-500 font-medium px-1">
-              Page {page} of {totalPages}
-            </span>
-            <button
-              onClick={() => onPageChange(page + 1)}
-              disabled={page >= totalPages}
-              aria-label="Next page"
-              className="w-7 h-7 flex items-center justify-center rounded border border-slate-200 hover:bg-slate-50 text-slate-500 disabled:opacity-40 disabled:cursor-not-allowed"
-              type="button"
-            >
-              <ChevronRight className="w-3.5 h-3.5" strokeWidth={2} />
-            </button>
-          </div>
-        )}
-      </div>
+      <TablePager pager={pager} label="sends" />
     </div>
   );
 }

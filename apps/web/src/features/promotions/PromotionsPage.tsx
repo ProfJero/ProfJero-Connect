@@ -5,6 +5,8 @@ import { ApiError, apiFetch } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { cn } from '../../lib/utils';
 import { StatTile, StatusChip } from '../../components/ui/StatTile';
+import { TablePager } from '../../components/ui/TablePager';
+import { usePaged } from '../../lib/usePaged';
 import type { Tone } from '../../lib/tones';
 
 type Status = 'live' | 'scheduled' | 'ended' | 'off';
@@ -171,6 +173,7 @@ export function PromotionsPage() {
   }
   const givenTotal = (rows ?? []).reduce((a, r) => a + r.discountGivenGhs, 0);
   const sample = margins?.find((m) => m.profitGhs === null || m.profitGhs >= 0) ?? margins?.[0] ?? null;
+  const { pageRows: pagedPromos, pager } = usePaged(rows ?? [], 'admin.promotions');
 
   const submit = async () => {
     setBusy(true);
@@ -296,7 +299,7 @@ export function PromotionsPage() {
           <p className="p-5 text-sm text-slate-600">No promotions yet. Create one below.</p>
         ) : (
           <ul className="divide-y divide-slate-100">
-            {rows.map((p) => {
+            {pagedPromos.map((p) => {
               const rep = reports[p.id];
               const rules = [
                 `${p.perCustomer} per customer`,
@@ -361,6 +364,7 @@ export function PromotionsPage() {
             })}
           </ul>
         )}
+        <TablePager pager={pager} label="promotions" />
       </section>
 
       {canEdit ? (

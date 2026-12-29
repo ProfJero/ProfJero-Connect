@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../ui/TablePager';
 import { Key, Shield, Ban } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { TableScroll } from '../ui/TableScroll';
@@ -51,6 +53,7 @@ export function ApiKeysTable({ apiKeys, loading, onChanged }: Props) {
     }
   };
 
+  const { pageRows: pagedRows, pager } = usePaged(apiKeys, 'admin.apiKeys');
   return (
     <Card className="overflow-hidden">
       <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100">
@@ -74,7 +77,8 @@ export function ApiKeysTable({ apiKeys, loading, onChanged }: Props) {
           <div className="h-8 bg-slate-100 rounded animate-pulse" />
         </div>
       ) : (
-        <TableScroll>
+        <>
+          <TableScroll>
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50/70 border-b border-slate-200/70 text-slate-500 font-semibold">
               <tr>
@@ -97,7 +101,7 @@ export function ApiKeysTable({ apiKeys, loading, onChanged }: Props) {
                   </td>
                 </tr>
               )}
-              {apiKeys.map((k) => {
+              {pagedRows.map((k) => {
                 const isRevoked = k.status === 'revoked';
                 const isConfirming = confirmRevokeId === k.id;
                 const busy = busyId === k.id;
@@ -220,6 +224,8 @@ export function ApiKeysTable({ apiKeys, loading, onChanged }: Props) {
             </tbody>
           </table>
         </TableScroll>
+          <TablePager pager={pager} label="keys" />
+          </>
       )}
     </Card>
   );
