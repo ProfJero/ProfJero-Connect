@@ -21,6 +21,7 @@ import { getProviderGuardState, logProviderCall, setCachedBalance, acquireProvid
 import { notifyAdmins } from './adminNotify';
 import { resetAlertsCache } from './alerts';
 import { effectiveCost, getObservedCharges, scoreProviders, type ObservedCharge } from './routingPerformance';
+import { dataplugNetworkOff } from './deliveryEstimate';
 import type { Env } from '../types/env';
 
 /**
@@ -223,6 +224,20 @@ export async function chooseProviders(env: Env, order: DataOrder, skip: Set<Data
       // Scores are an optimisation: priority order still works without them.
       console.error('[routing] scoring failed, using priority order:', err instanceof Error ? err.message : err);
     }
+  }
+  // DataPlug switches networks off overnight: new orders then go to the next provider
+  // that's on, and DataPlug stays as the last resort (it holds the order till morning).
+  // Verification orders are DataPlug-only and keep waiting there.
+  const dpAt = eligible.findIndex((e) => e.provider === 'dataplug');
+  const net = canonicalNetwork(order.network ?? bundle?.network ?? '');
+  if (!verify && dpAt >= 0 && eligible.length > 1 && net && (await dataplugNetworkOff(env, net, s.dataplugMtnNetwork).catch(() => false))) {
+    const [dp] = eligible.splice(dpAt, 1);
+    eligible.push(dp);
+    decision.chosen = eligible[0].provider;
+    const c = candidates.find((x) => x.provider === 'dataplug');
+    if (c) c.reason = 'DataPlug has this network switched off right now (last resort)';
+    const first = candidates.find((x) => x.provider === decision.chosen);
+    if (first) first.reason = 'First eligible while DataPlug is off for this network';
   }
   return { eligible, decision };
 }
