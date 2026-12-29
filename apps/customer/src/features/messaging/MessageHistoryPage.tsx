@@ -1,11 +1,13 @@
 import { useDeferredValue, useState } from 'react';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../../components/ui/TablePager';
 import { Link } from 'react-router-dom';
 import { Clock, Search, Inbox, Send } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { MessagingTabs } from '../../components/messaging/MessagingTabs';
 import { BatchesTable } from '../../components/messaging/BatchesTable';
 import { EmptyState, ErrorState, SkeletonRows, Spinner } from '../../components/ui/States';
-import { btnPrimary, btnSecondary, cardClass, inputClass } from '../../components/ui/buttons';
+import { btnPrimary, cardClass, inputClass } from '../../components/ui/buttons';
 import { useApi, useCursorList } from '../../lib/useApi';
 import { cn } from '../../lib/utils';
 import type { CustomerSenderId, SmsBatch } from '../../lib/types';
@@ -37,6 +39,7 @@ export function MessageHistoryPage() {
   if (source) params.set('source', source);
   if (senderId) params.set('senderId', senderId);
   const list = useCursorList<SmsBatch>(`/customer/sms/batches?${params}`, 'batches');
+  const { pageRows, pager } = usePaged(list.items, 'customer.messages', { resetKey: params.toString(), hasMore: list.hasMore, loadMore: list.loadMore });
   const filtered = !!(deferredQ || status || source || senderId);
 
   const selectClass = cn(inputClass, 'w-auto cursor-pointer');
@@ -128,14 +131,8 @@ export function MessageHistoryPage() {
           )
         ) : (
           <>
-            <BatchesTable batches={list.items} />
-            {list.hasMore && (
-              <div className="px-5 py-3 border-t border-slate-100 dark:border-slate-800 flex justify-center">
-                <button type="button" onClick={list.loadMore} disabled={list.loadingMore} className={btnSecondary}>
-                  {list.loadingMore ? 'Loading…' : 'Load more'}
-                </button>
-              </div>
-            )}
+            <BatchesTable batches={pageRows} />
+            <TablePager pager={pager} label="sends" />
           </>
         )}
       </section>

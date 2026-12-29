@@ -1,4 +1,6 @@
 import { CheckCircle2, XCircle } from 'lucide-react';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../ui/TablePager';
 import { Card } from '../ui/Card';
 import { TableScroll } from '../ui/TableScroll';
 import { splitDateTime } from '../../lib/datetime';
@@ -25,6 +27,7 @@ export function ProviderRequestsTable({
   loading,
   onRefresh,
 }: Props) {
+  const { pageRows: pagedRows, pager } = usePaged(requests, 'admin.providerRequests');
   return (
     <Card className="overflow-hidden">
       <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-3">
@@ -54,7 +57,8 @@ export function ProviderRequestsTable({
           <div className="h-8 bg-slate-100 rounded animate-pulse" />
         </div>
       ) : (
-        <TableScroll>
+        <>
+          <TableScroll>
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50/70 border-b border-slate-200/70 text-slate-500 font-semibold">
               <tr>
@@ -74,7 +78,7 @@ export function ProviderRequestsTable({
                   </td>
                 </tr>
               )}
-              {requests.map((r) => {
+              {pagedRows.map((r) => {
                 const { date, time } = splitDateTime(r.createdAt);
                 const isError = r.status === 'error';
                 return (
@@ -122,6 +126,8 @@ export function ProviderRequestsTable({
             </tbody>
           </table>
         </TableScroll>
+          <TablePager pager={pager} label="requests" />
+          </>
       )}
     </Card>
   );

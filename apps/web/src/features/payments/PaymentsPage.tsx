@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { usePaged } from '../../lib/usePaged';
 import { useSearchParams } from 'react-router-dom';
 import {
   CreditCard,
@@ -28,7 +29,6 @@ import type {
   ProjectListResponse,
 } from '@profjero/shared';
 
-const PAGE_SIZE = 15;
 
 export function PaymentsPage() {
   const paymentsApi = useApi<PaymentListResponse>('/admin/payments');
@@ -46,7 +46,6 @@ export function PaymentsPage() {
   const [closeOpen, setCloseOpen] = useState(false);
   const [closeError, setCloseError] = useState<string | null>(null);
   const [projectId, setProjectId] = useState<string | 'all'>('all');
-  const [page, setPage] = useState(1);
   const [selectedRef, setSelectedRef] = useState<string | null>(null);
   const [initiateOpen, setInitiateOpen] = useState(false);
   const [newRequested, dismissNew] = useNewParam();
@@ -120,12 +119,7 @@ export function PaymentsPage() {
     }
   };
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const paginated = filtered.slice(
-    (safePage - 1) * PAGE_SIZE,
-    safePage * PAGE_SIZE,
-  );
+  const { pageRows: paginated, pager } = usePaged(filtered, 'admin.payments', { resetKey: `${search}|${status}|${projectId}` });
 
   // KPIs — global (not filter-scoped).
   const successful = allPayments.filter((p) => p.status === 'success');
@@ -239,7 +233,6 @@ export function PaymentsPage() {
             type="button"
             onClick={() => {
               setStatus('pending');
-              setPage(1);
               setSelected(new Set(stalePending.slice(0, 50).map((p) => p.reference)));
             }}
             className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold"
@@ -264,24 +257,20 @@ export function PaymentsPage() {
             search={search}
             onSearchChange={(v) => {
               setSearch(v);
-              setPage(1);
             }}
             status={status}
             onStatusChange={(v) => {
               setStatus(v);
-              setPage(1);
             }}
             projectId={projectId}
             onProjectChange={(v) => {
               setProjectId(v);
-              setPage(1);
             }}
             projects={projects}
             onClear={() => {
               setSearch('');
               setStatus('all');
               setProjectId('all');
-              setPage(1);
             }}
             onInitiate={() => setInitiateOpen(true)}
           />
@@ -346,10 +335,7 @@ export function PaymentsPage() {
             selectedReference={selectedRef}
             onSelect={setSelectedRef}
             total={hasFilters ? filtered.length : allPayments.length}
-            page={safePage}
-            pageSize={PAGE_SIZE}
-            totalPages={totalPages}
-            onPageChange={setPage}
+            pager={pager}
           />
         </div>
 

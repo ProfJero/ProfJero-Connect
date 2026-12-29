@@ -1,4 +1,6 @@
 import { Link } from 'react-router-dom';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../ui/TablePager';
 import { promoText } from '../../lib/promoText';
 import { Wifi } from 'lucide-react';
 import { DataOrderBadge } from './DataOrderBadge';
@@ -20,6 +22,7 @@ export function DataOrdersTable({
   error: Error | null;
   onRetry: () => void;
 }) {
+  const { pageRows, pager } = usePaged(orders, 'customer.dataOrders');
   return (
     <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
       {error ? (
@@ -49,7 +52,7 @@ export function DataOrdersTable({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {orders.map((o) => (
+              {pageRows.map((o) => (
                 <tr key={o.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
                   <td className="px-4 py-3">
                     <Link to={`/services/data/orders/${o.id}`} className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100 hover:underline">
@@ -76,6 +79,7 @@ export function DataOrdersTable({
           </table>
         </TableScroll>
       )}
+      {!loading && orders.length > 0 && <TablePager pager={pager} label="orders" />}
     </section>
   );
 }

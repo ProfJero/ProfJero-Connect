@@ -158,6 +158,37 @@ test.describe('admin dashboard', () => {
     await expect(page.getByText(/Updated settings/i).first()).toBeVisible();
   });
 
+  test('tables: rows per page is remembered and later pages load on demand', async ({ page }) => {
+    test.setTimeout(120_000);
+    // 35 audit entries, more than the first batch of 30 the audit log loads.
+    for (let i = 0; i < 35; i++) {
+      await adminApi('PUT', '/admin/settings/security', { customerSignupsEnabled: true, customerSendsPerMinute: 30, customerRequestsPerMinute: 300 + (i % 2) });
+    }
+    await adminApi('PUT', '/admin/settings/security', { customerSignupsEnabled: true, customerSendsPerMinute: 30, customerRequestsPerMinute: 300 });
+    await adminLogin(page);
+    const batches: string[] = [];
+    page.on('request', (r) => { if (r.url().includes('/admin/audit-logs')) batches.push(r.url()); });
+    await page.goto(`${ADMIN_URL}/settings?tab=audit`);
+    const nav = page.getByRole('navigation', { name: /Pages of entries/ });
+    await expect(nav).toBeVisible();
+    await nav.getByLabel('Rows per page').selectOption('10');
+    await expect(nav.getByText(/Showing 1–10 of 30\+ entries/)).toBeVisible();
+    expect(batches.filter((u) => u.includes('before=')).length).toBe(0);
+    // Pages 1–3 fit the first batch; page 4 needs rows 31–40, so the next batch is fetched then.
+    await nav.getByRole('button', { name: 'Next page' }).click();
+    await nav.getByRole('button', { name: 'Next page' }).click();
+    await expect(nav.getByText(/Showing 21–30/)).toBeVisible();
+    expect(batches.filter((u) => u.includes('before=')).length).toBe(0);
+    await nav.getByRole('button', { name: 'Next page' }).click();
+    await expect(nav.getByText(/Showing 31–40/)).toBeVisible();
+    expect(batches.filter((u) => u.includes('before=')).length).toBe(1);
+    await expect(nav.getByRole('button', { name: 'Page 4' })).toHaveAttribute('aria-current', 'page');
+    // The choice is remembered for this table.
+    await page.reload();
+    await expect(page.getByRole('navigation', { name: /Pages of entries/ }).getByLabel('Rows per page')).toHaveValue('10');
+    await page.evaluate(() => localStorage.removeItem('pj.rows.admin.audit'));
+  });
+
   test('team: invite an admin and get a setup link', async ({ page }) => {
     await adminLogin(page);
     await page.goto(`${ADMIN_URL}/settings?tab=team`);
@@ -323,6 +354,8 @@ test.describe('admin dashboard', () => {
     await form.getByLabel(/^Message/).fill('The annual report is under Insights.');
     await form.getByLabel('Button text (optional)').fill('Open reports');
     await form.getByLabel('Button link').fill('/reports');
+    await expect(form.getByLabel(/^Close button text/)).toHaveAttribute('placeholder', 'Got it');
+    await form.getByLabel(/^Close button text/).fill('OK');
     await form.getByRole('button', { name: 'Warning' }).click();
     await form.getByLabel('Customer site').uncheck();
     await form.getByLabel('Admin site').check();
@@ -340,6 +373,7 @@ test.describe('admin dashboard', () => {
     const bar = page.getByRole('region', { name: 'Announcement: Admin team: new reports' });
     await expect(bar).toBeVisible();
     await expect(bar.getByRole('link', { name: 'Open reports' })).toHaveAttribute('href', '/reports');
+    await expect(bar.getByRole('button', { name: 'OK', exact: true })).toBeVisible();
 
     // Edit, then end it.
     await page.goto(`${ADMIN_URL}/announcements`);

@@ -1,4 +1,5 @@
 import { getSubrequestStatus } from './subrequestAlerts';
+import { getSmsContentStatus, AUTO_SMS_LABELS } from './autoSms';
 import { getPromoLossStatus } from './promotions';
 import { DATA_PROVIDER_NAMES, eidsToConfirm } from '@profjero/shared';
 import { listProviderRefundsDue } from './dataRouting';
@@ -335,6 +336,22 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       link: '/settings?tab=system',
       count: 1,
       latestAt: sub.lastHitAt,
+    });
+  }
+
+  // An automatic text (checker PIN, MTN verification, admin alert…) refused by the SMS provider's content filter.
+  const refused = await getSmsContentStatus(env).catch(() => null);
+  if (refused?.lastAt && Date.now() - Date.parse(refused.lastAt) < 24 * 3600_000) {
+    const what = refused.lastTemplate ? AUTO_SMS_LABELS[refused.lastTemplate] : 'An automatic text';
+    alerts.push({
+      id: 'sms_content_refused',
+      type: 'sms_content_refused',
+      severity: 'error',
+      title: `Automatic text refused by the SMS provider's content filter`,
+      body: `${what} was not delivered (${new Date(refused.lastAt).toUTCString()}): "${refused.lastError ?? 'prohibited content'}". ${refused.count24h > 1 ? `${refused.count24h} refusals in the last 24 hours. ` : ''}Customers still see what they need on screen and by email; the wording needs changing. Clears 24 hours after the last refusal.`,
+      link: '/settings?tab=system',
+      count: Math.max(1, refused.count24h),
+      latestAt: refused.lastAt,
     });
   }
 

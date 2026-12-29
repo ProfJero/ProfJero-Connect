@@ -123,6 +123,8 @@ export type WalletTransactionWithProject = z.infer<
 export const WalletTransactionListResponseSchema = z.object({
   transactions: z.array(WalletTransactionWithProjectSchema),
   count: z.number().int().nonnegative(),
+  /** Pass as ?before= for the next (older) batch; null when there are no more. */
+  nextCursor: z.string().nullable().optional(),
 });
 export type WalletTransactionListResponse = z.infer<
   typeof WalletTransactionListResponseSchema

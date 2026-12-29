@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { usePaged } from '../../lib/usePaged';
 import { useNavigate } from 'react-router-dom';
 import { Building, Plus, AlertCircle, X } from 'lucide-react';
 import { MetricCard, type Metric } from '../../components/projects/MetricCard';
@@ -20,7 +21,6 @@ import type {
   ProjectStatus,
 } from '@profjero/shared';
 
-const PAGE_SIZE = 10;
 
 type FormState =
   | { mode: 'closed' }
@@ -39,7 +39,6 @@ export function ProjectsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<ProjectStatus | 'all'>('all');
   const [sort, setSort] = useState<SortOption>('name-asc');
-  const [page, setPage] = useState(1);
 
   const projects = useMemo(() => data?.projects ?? [], [data?.projects]);
 
@@ -68,12 +67,7 @@ export function ProjectsPage() {
     return copy;
   }, [filtered, sort]);
 
-  const totalPages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const paginated = sorted.slice(
-    (safePage - 1) * PAGE_SIZE,
-    safePage * PAGE_SIZE,
-  );
+  const { pageRows: paginated, pager } = usePaged(sorted, 'admin.projects', { resetKey: `${search}|${statusFilter}|${sort}` });
 
   const hasFilters = search.length > 0 || statusFilter !== 'all';
 
@@ -153,23 +147,19 @@ export function ProjectsPage() {
     search,
     onSearchChange: (v) => {
       setSearch(v);
-      setPage(1);
     },
     status: statusFilter,
     onStatusChange: (v) => {
       setStatusFilter(v);
-      setPage(1);
     },
     sort,
     onSortChange: (v) => {
       setSort(v);
-      setPage(1);
     },
     onClear: () => {
       setSearch('');
       setStatusFilter('all');
       setSort('name-asc');
-      setPage(1);
     },
   };
 
@@ -255,10 +245,7 @@ export function ProjectsPage() {
       <ProjectsTable
         projects={paginated}
         total={sorted.length}
-        page={safePage}
-        pageSize={PAGE_SIZE}
-        totalPages={totalPages}
-        onPageChange={setPage}
+        pager={pager}
         hasFilters={hasFilters}
         filterBarProps={filterBarProps}
         onRowAction={handleRowAction}

@@ -1,4 +1,6 @@
 import { ChevronRight, Search } from 'lucide-react';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../ui/TablePager';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Card } from '../ui/Card';
@@ -53,6 +55,7 @@ export function ProjectsWalletsTable({ entries }: Props) {
     ? entries.filter((e) => e.project.name.toLowerCase().includes(needle))
     : entries;
 
+  const { pageRows: pagedRows, pager } = usePaged(filtered, 'admin.wallets', { resetKey: needle });
   return (
     <Card className="flex flex-col" data-purpose="projects-wallets-card">
       <div className="p-5 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -100,7 +103,7 @@ export function ProjectsWalletsTable({ entries }: Props) {
                 </td>
               </tr>
             )}
-            {filtered.map((entry, idx) => {
+            {pagedRows.map((entry, idx) => {
               const { availableUnits, reservedUnits, updatedAt } = entry.wallet;
               const total = availableUnits + reservedUnits;
               const threshold =
@@ -183,6 +186,7 @@ export function ProjectsWalletsTable({ entries }: Props) {
           </tbody>
         </table>
       </TableScroll>
+          <TablePager pager={pager} label="wallets" />
     </Card>
   );
 }

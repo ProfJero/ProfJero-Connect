@@ -1,4 +1,6 @@
 import { Card } from '../ui/Card';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../ui/TablePager';
 import { TableScroll } from '../ui/TableScroll';
 import { cn } from '../../lib/utils';
 import { splitDateTime } from '../../lib/datetime';
@@ -51,9 +53,12 @@ function displayDelta(t: WalletTransactionWithProject): number {
 interface Props {
   transactions: WalletTransactionWithProject[];
   total: number;
+  hasMore?: boolean;
+  loadMore?: () => Promise<unknown> | void;
 }
 
-export function TransactionHistory({ transactions, total }: Props) {
+export function TransactionHistory({ transactions, total, hasMore, loadMore }: Props) {
+  const { pageRows: pagedRows, pager } = usePaged(transactions, 'admin.walletTx', { hasMore, loadMore });
   return (
     <Card className="flex flex-col" data-purpose="unit-transaction-history-card">
       <div className="p-5 border-b border-slate-100">
@@ -87,7 +92,7 @@ export function TransactionHistory({ transactions, total }: Props) {
                 </td>
               </tr>
             )}
-            {transactions.map((t, idx) => {
+            {pagedRows.map((t, idx) => {
               const { date, time } = splitDateTime(t.createdAt);
               const delta = displayDelta(t);
               const previous = t.availableAfter - t.availableDelta;
@@ -127,6 +132,7 @@ export function TransactionHistory({ transactions, total }: Props) {
           </tbody>
         </table>
       </TableScroll>
+          <TablePager pager={pager} label="transactions" />
 
       <div className="px-4 py-3 border-t border-slate-100 text-xs text-slate-500">
         Showing <span className="font-medium text-slate-700">{transactions.length}</span> of{' '}

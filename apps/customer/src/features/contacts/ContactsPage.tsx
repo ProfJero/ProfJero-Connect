@@ -14,7 +14,7 @@ import { GROUP_COLORS } from '../../lib/groupColors';
 import { cn } from '../../lib/utils';
 import type { Contact, ContactGroup, ContactsResponse } from '../../lib/types';
 
-const PAGE_SIZE = 25;
+const CONTACT_PAGE_SIZES = [10, 25, 50, 100] as const;
 
 export function ContactsPage() {
   const [params, setParams] = useSearchParams();
@@ -22,6 +22,15 @@ export function ContactsPage() {
   const [q, setQ] = useState('');
   const deferredQ = useDeferredValue(q.trim());
   const [offset, setOffset] = useState(0);
+  const [PAGE_SIZE, setPageSizeState] = useState<number>(() => {
+    const n = Number(typeof localStorage === 'undefined' ? NaN : localStorage.getItem('pj.rows.customer.contacts'));
+    return (CONTACT_PAGE_SIZES as readonly number[]).includes(n) ? n : 25;
+  });
+  const setPageSize = (n: number) => {
+    setPageSizeState(n);
+    setOffset(0);
+    try { localStorage.setItem('pj.rows.customer.contacts', String(n)); } catch { /* private mode */ }
+  };
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const [editing, setEditing] = useState<Contact | null | 'new'>(null);
@@ -295,9 +304,17 @@ export function ContactsPage() {
               </table>
             </TableScroll>
             <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-              <span>
-                Showing {offset + 1}–{offset + contacts.length} of {total.toLocaleString()}
-              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-1.5">
+                  <span>Rows per page</span>
+                  <select value={PAGE_SIZE} onChange={(e) => setPageSize(Number(e.target.value))} className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-1.5 py-1 text-xs">
+                    {CONTACT_PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </label>
+                <span aria-live="polite">
+                  Showing {offset + 1}–{offset + contacts.length} of {total.toLocaleString()}
+                </span>
+              </div>
               <div className="flex items-center gap-2">
                 {groupFilter && (
                   <Link to="/messaging/sms" state={{ groupIds: [groupFilter] }} className={btnSecondary}>

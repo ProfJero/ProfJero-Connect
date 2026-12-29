@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../../components/ui/TablePager';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Download, RefreshCw } from 'lucide-react';
 import { TableScroll } from '../../components/ui/TableScroll';
@@ -26,6 +28,7 @@ export function BatchDetailPage() {
     return m;
   }, [data]);
   const records = (data?.records ?? []).filter((r) => filter === 'all' || r.status === filter);
+  const { pageRows: pagedRecords, pager } = usePaged(records, 'customer.batchRecords', { resetKey: filter });
 
   const exportCsv = () => {
     if (!data) return;
@@ -154,7 +157,7 @@ export function BatchDetailPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-600 dark:text-slate-400">
-                  {records.map((r) => {
+                  {pagedRecords.map((r) => {
                     const s = RECORD_STATUS[r.status];
                     return (
                       <tr key={r.id}>
@@ -177,6 +180,7 @@ export function BatchDetailPage() {
                 </tbody>
               </table>
             </TableScroll>
+            <TablePager pager={pager} label="messages" />
           </section>
         </>
       ) : null}

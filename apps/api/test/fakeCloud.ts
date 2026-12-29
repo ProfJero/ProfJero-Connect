@@ -34,7 +34,7 @@ export interface FakeCloud {
    * ok | http400 | http503 | network. reports: providerMessageId → status.
    */
   provider: {
-    mode: 'ok' | 'http400' | 'http503' | 'network';
+    mode: 'ok' | 'http400' | 'http503' | 'network' | 'prohibited';
     reports: Map<string, string>;
     balance: number;
     sent: number;
@@ -555,6 +555,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
         if (provider.mode === 'network') throw new TypeError('fetch failed: ECONNRESET');
         if (provider.mode === 'http400') return json({ status: 'error', message: 'Invalid Sender Id' }, 400);
         if (provider.mode === 'http503') return json({ status: 'error', message: 'Service Unavailable' }, 503);
+        if (provider.mode === 'prohibited') return json({ status: 'error', message: 'Your message contains prohibited content.' }, 422);
         const body = JSON.parse(String(init.body));
         // The provider's content filter (it publishes no list; "refund" is one it blocks).
         if (/\brefund/i.test(String(body.message ?? ''))) {

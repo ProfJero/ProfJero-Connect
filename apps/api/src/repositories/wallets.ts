@@ -76,11 +76,13 @@ export async function listTransactions(
 export async function listAllTransactions(
   env: Env,
   limit = 50,
+  before?: string,
 ): Promise<WalletTransaction[]> {
   const docs = await firestoreQuery(
     env,
     TXNS,
-    [],
+    // At or older than the last row already shown (the router drops the ones shown). Same field as the order: no extra index.
+    before ? [{ field: 'createdAt', op: 'LESS_THAN_OR_EQUAL', value: before }] : [],
     {
       orderBy: { field: 'createdAt', direction: 'DESCENDING' },
       limit,

@@ -1774,7 +1774,7 @@ await step('admins schedule banners, pop-ups and "new version" prompts; only liv
   const backwards = await call('POST', '/admin/announcements', { token: rootTok, body: { ...base, kind: 'banner', title: 'X', endsAt: new Date(Date.now() - 3600_000).toISOString() } });
   assert.equal(backwards.status, 400, 'an end before the start is refused');
 
-  const banner = await call('POST', '/admin/announcements', { token: rootTok, body: { ...base, kind: 'banner', title: 'Scheduled maintenance', buttonText: 'Details', buttonUrl: '/data' } });
+  const banner = await call('POST', '/admin/announcements', { token: rootTok, body: { ...base, kind: 'banner', title: 'Scheduled maintenance', buttonText: 'Details', buttonUrl: '/data', closeText: '  Thanks  ' } });
   assert.equal(banner.status, 201, JSON.stringify(banner.body));
   const later = await call('POST', '/admin/announcements', { token: rootTok, body: { ...base, kind: 'popup', title: 'Checkers are here', level: 'info', startsAt: new Date(Date.now() + 86400_000).toISOString() } });
   assert.equal(later.status, 201);
@@ -1787,6 +1787,9 @@ await step('admins schedule banners, pop-ups and "new version" prompts; only liv
   assert.equal(pub.status, 200);
   assert.deepEqual(pub.body.announcements.map((a: { title: string }) => a.title), ['Scheduled maintenance']);
   assert.equal(pub.body.announcements[0].createdBy, undefined, 'who wrote it is not public');
+  assert.equal(pub.body.announcements[0].closeText, 'Thanks', 'close button text is served, trimmed');
+  const tooLong = await call('POST', '/admin/announcements', { token: rootTok, body: { ...base, kind: 'banner', title: 'X', closeText: 'x'.repeat(25) } });
+  assert.equal(tooLong.status, 400, 'close button text is at most 24 characters');
   const adm = await call('GET', '/admin/announcements/active', { token: viewer });
   assert.deepEqual(adm.body.announcements.map((a: { title: string; minOpenMinutes: number }) => [a.title, a.minOpenMinutes]), [['Refresh for the new reports', 30]]);
 

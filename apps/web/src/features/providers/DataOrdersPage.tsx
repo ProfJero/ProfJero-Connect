@@ -6,7 +6,9 @@ import {
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { TableScroll } from '../../components/ui/TableScroll';
-import { useApi } from '../../lib/useApi';
+import { useCursorList } from '../../lib/useApi';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../../components/ui/TablePager';
 import { apiFetch } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, timeAgo } from '../../lib/datetime';
@@ -143,9 +145,9 @@ export function DataOrdersPage() {
   const [params, setParams] = useSearchParams();
   const filterId = FILTERS.find((f) => f.id === params.get('filter'))?.id ?? (params.get('review') === '1' ? 'review' : 'all');
   const filter = FILTERS.find((f) => f.id === filterId)!;
-  const { data, loading, error, reload } = useApi<{ orders: AdminDataOrder[]; nextCursor: string | null }>(
-    `/admin/providers/data/orders?limit=100${filter.query ? `&${filter.query}` : ''}`,
-  );
+  const list = useCursorList<AdminDataOrder>(`/admin/providers/data/orders?limit=50${filter.query ? `&${filter.query}` : ''}`, 'orders');
+  const { raw: data, error, reload } = list;
+  const loading = list.loading || list.loadingMore;
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [q, setQ] = useState('');
@@ -245,7 +247,7 @@ export function DataOrdersPage() {
     }
   };
 
-  const all = useMemo(() => data?.orders ?? [], [data]);
+  const all = list.items;
   const orders = useMemo(() => {
     const term = q.trim().toLowerCase().replace(/\s+/g, '');
     if (!term) return all;
@@ -257,6 +259,8 @@ export function DataOrdersPage() {
       (o.projectName ?? '').toLowerCase().includes(term),
     );
   }, [all, q]);
+
+  const { pageRows, pager } = usePaged(orders, 'admin.dataOrders', { resetKey: `${filterId}|${q}`, hasMore: list.hasMore, loadMore: list.loadMore });
 
   const delivered = orders.filter((o) => o.orderStatus === 'delivered');
   const revenue = delivered.reduce((s, o) => s + o.amountGhs, 0);
@@ -392,7 +396,7 @@ export function DataOrdersPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {orders.map((o) => {
+                {pageRows.map((o) => {
                   const st = o.resolution === 'replaced_manually' ? { ...STATUS.delivered, label: 'Replaced manually' } : o.orderStatus === 'processing' && o.mtnVerification ? { ...STATUS.awaiting_approval, label: 'Waiting for MTN verification' } : STATUS[o.orderStatus];
                   const paid = o.paymentStatus === 'paid';
                   const isBusy = (a: Action) => busy === `${o.id}:${a}`;
@@ -554,6 +558,7 @@ export function DataOrdersPage() {
               </tbody>
             </table>
           </TableScroll>
+          <TablePager pager={pager} label="orders" />
         </Card>
       )}
     </main>

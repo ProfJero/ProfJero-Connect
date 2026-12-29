@@ -1,4 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../../components/ui/TablePager';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, ArrowLeft, Loader2, PauseCircle, PlayCircle, RefreshCw, Save, Wallet } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
@@ -961,6 +963,7 @@ function VerificationTab({ canOperate }: { canOperate: boolean }) {
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const numbers = data?.numbers ?? [];
+  const { pageRows: pagedNumbers, pager } = usePaged(numbers, 'admin.verifyNumbers', { resetKey: days });
   const unsent = numbers.filter((n) => !n.sentToProviderAt);
   const copy = async () => {
     const text = (unsent.length ? unsent : numbers).map((n) => localNumber(n.phone)).join('\n');
@@ -1032,7 +1035,7 @@ function VerificationTab({ canOperate }: { canOperate: boolean }) {
                 {numbers.length === 0 && (
                   <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-700">No numbers waiting in this period.</td></tr>
                 )}
-                {numbers.map((n) => (
+                {pagedNumbers.map((n) => (
                   <tr key={n.phone}>
                     <td className="px-4 py-2 font-mono text-slate-900">{localNumber(n.phone)}</td>
                     <td className="px-4 py-2">
@@ -1049,6 +1052,7 @@ function VerificationTab({ canOperate }: { canOperate: boolean }) {
               </tbody>
             </table>
           </TableScroll>
+          <TablePager pager={pager} label="numbers" />
         </Card>
       )}
     </div>

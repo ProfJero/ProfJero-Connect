@@ -1,4 +1,6 @@
 import { useState, type FormEvent } from 'react';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../../components/ui/TablePager';
 import { promoText } from '../../lib/promoText';
 import { Link, useNavigate } from 'react-router-dom';
 import { ChevronRight, GraduationCap, Inbox, Loader2, Search } from 'lucide-react';
@@ -20,6 +22,7 @@ import { displayPhone } from './BuyCheckerPage';
 export function MyCheckersPage() {
   const { data, loading, error, refresh } = useApi<{ orders: CustomerCheckerOrder[] }>('/customer/checkers/orders');
   const orders = data?.orders ?? [];
+  const { pageRows, pager } = usePaged(orders, 'customer.myCheckers');
   const ready = orders.filter((o) => o.orderStatus === 'delivered');
   const spent = ready.reduce((sum, o) => sum + o.amountGhs, 0);
 
@@ -60,9 +63,12 @@ export function MyCheckersPage() {
             <Link to="/services/checkers" className="mt-4 inline-block text-sm font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Buy a results checker</Link>
           </div>
         ) : (
-          <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-            {orders.map((o) => <OrderRow key={o.id} order={o} />)}
-          </ul>
+          <>
+            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+              {pageRows.map((o) => <OrderRow key={o.id} order={o} />)}
+            </ul>
+            <TablePager pager={pager} label="checkers" />
+          </>
         )}
       </section>
 

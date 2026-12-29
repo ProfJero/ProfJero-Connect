@@ -1,4 +1,6 @@
 import { useState, type MouseEvent } from 'react';
+import { TablePager } from '../ui/TablePager';
+import type { PagerState } from '../../lib/usePaged';
 import { MoreHorizontal } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Card } from '../ui/Card';
@@ -61,10 +63,7 @@ interface Props {
   projects: Project[];
   /** Total after filters, across all pages. */
   total: number;
-  page: number;
-  pageSize: number;
-  totalPages: number;
-  onPageChange: (page: number) => void;
+  pager: PagerState;
   /** True when search or status filter is active. Affects empty-state copy. */
   hasFilters: boolean;
   filterBarProps: ProjectsFilterBarProps;
@@ -73,11 +72,7 @@ interface Props {
 
 export function ProjectsTable({
   projects,
-  total,
-  page,
-  pageSize,
-  totalPages,
-  onPageChange,
+  pager,
   hasFilters,
   filterBarProps,
   onRowAction,
@@ -102,8 +97,8 @@ export function ProjectsTable({
     ? projects.find((p) => p.id === openMenu.projectId) ?? null
     : null;
 
-  const rangeStart = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const rangeEnd = (page - 1) * pageSize + projects.length;
+  const page = pager.page;
+  const pageSize = pager.pageSize;
 
   return (
     <>
@@ -224,57 +219,7 @@ export function ProjectsTable({
           </table>
         </TableScroll>
 
-        <div className="p-4 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-3 bg-white">
-          <span>
-            {total === 0
-              ? hasFilters
-                ? 'No matching projects'
-                : 'No projects'
-              : `Showing ${rangeStart}–${rangeEnd} of ${total} project${total === 1 ? '' : 's'}`}
-          </span>
-
-          {totalPages > 1 && (
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => onPageChange(page - 1)}
-                disabled={page <= 1}
-                className="w-7 h-7 flex items-center justify-center rounded border border-slate-200 hover:bg-slate-50 text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed"
-                aria-label="Previous page"
-              >
-                <svg
-                  className="w-3.5 h-3.5"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path d="M15 18l-6-6 6-6" />
-                </svg>
-              </button>
-
-              <span className="text-[11px] text-slate-500 font-medium px-1">
-                Page {page} of {totalPages}
-              </span>
-
-              <button
-                onClick={() => onPageChange(page + 1)}
-                disabled={page >= totalPages}
-                className="w-7 h-7 flex items-center justify-center rounded border border-slate-200 hover:bg-slate-50 text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed"
-                aria-label="Next page"
-              >
-                <svg
-                  className="w-3.5 h-3.5"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path d="M9 18l6-6-6-6" />
-                </svg>
-              </button>
-            </div>
-          )}
-        </div>
+        <TablePager pager={pager} label="projects" />
       </Card>
 
       {menuProject && openMenu && (

@@ -13,7 +13,8 @@ import {
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { TableScroll } from '../../components/ui/TableScroll';
-import { Pagination } from '../../components/ui/Pagination';
+import { TablePager } from '../../components/ui/TablePager';
+import { usePaged } from '../../lib/usePaged';
 import { useApi } from '../../lib/useApi';
 import { apiFetch } from '../../lib/api';
 import { cn } from '../../lib/utils';
@@ -54,7 +55,6 @@ interface SyncResponse {
 
 type VisibilityFilter = 'all' | 'visible' | 'hidden' | 'disabled';
 
-const PAGE_SIZE = 10;
 
 export function DataBundlesPage() {
   const { data, loading, error, reload } = useApi<BundlesResponse>(
@@ -66,7 +66,6 @@ export function DataBundlesPage() {
   const [filter, setFilter] = useState<VisibilityFilter>('all');
   const [network, setNetwork] = useState<string>('all');
   const [bulkBusy, setBulkBusy] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<DataBundle | null>(null);
   const [markupModal, setMarkupModal] = useState(false);
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
@@ -187,9 +186,7 @@ export function DataBundlesPage() {
     });
   }, [allBundles, search, filter, network]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const pageItems = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const { pageRows: pageItems, pager } = usePaged(filtered, 'admin.dataBundles', { resetKey: `${search}|${filter}|${network}` });
 
   const availableCount = allBundles.filter((b) => b.availableToCustomers).length;
 
@@ -307,7 +304,6 @@ export function DataBundlesPage() {
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
-                setPage(1);
               }}
               placeholder="Search bundles..."
               className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#1976d2] focus:border-[#1976d2]"
@@ -318,7 +314,7 @@ export function DataBundlesPage() {
             <select
               id="bundle-network"
               value={network}
-              onChange={(e) => { setNetwork(e.target.value); setPage(1); }}
+              onChange={(e) => { setNetwork(e.target.value); }}
               className="mr-1 px-2.5 py-1.5 rounded-md border border-slate-300 bg-white text-slate-800 font-semibold"
             >
               <option value="all">All networks</option>
@@ -329,7 +325,6 @@ export function DataBundlesPage() {
                 key={f}
                 onClick={() => {
                   setFilter(f);
-                  setPage(1);
                 }}
                 className={cn(
                   'px-3 py-1.5 rounded-md font-semibold transition-colors',
@@ -498,15 +493,7 @@ export function DataBundlesPage() {
           </TableScroll>
         )}
 
-        {filtered.length > 0 && (
-          <Pagination
-            page={safePage}
-            pageSize={PAGE_SIZE}
-            total={filtered.length}
-            onPageChange={setPage}
-            label="bundles"
-          />
-        )}
+        <TablePager pager={pager} label="bundles" />
       </Card>
 
       {editing && (

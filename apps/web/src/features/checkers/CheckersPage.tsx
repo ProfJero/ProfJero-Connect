@@ -7,6 +7,8 @@ import {
 import { Card } from '../../components/ui/Card';
 import { TableScroll } from '../../components/ui/TableScroll';
 import { useApi } from '../../lib/useApi';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../../components/ui/TablePager';
 import { apiFetch } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, timeAgo } from '../../lib/datetime';
@@ -123,6 +125,7 @@ export function CheckersPage() {
     const t = q.trim().toLowerCase().replace(/\s+/g, '');
     return t ? all.filter((o) => o.id.includes(t) || o.phone.includes(t) || (o.customerEmail ?? '').toLowerCase().includes(t)) : all;
   }, [list.data, q]);
+  const { pageRows: pagedOrders, pager } = usePaged(orders, 'admin.checkerOrders', { resetKey: filter });
   const ov = overview.data;
 
   return (
@@ -190,7 +193,7 @@ export function CheckersPage() {
             <tbody className="divide-y divide-slate-100">
               {list.loading && !list.data && <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500"><Loader2 className="w-5 h-5 animate-spin inline" /></td></tr>}
               {list.data && orders.length === 0 && <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-600">No orders here.</td></tr>}
-              {orders.map((o) => {
+              {pagedOrders.map((o) => {
                 const st = STATUS[o.orderStatus];
                 const bought = o.lines.some((l) => l.status === 'bought');
                 const k = (a: string) => busy === `${o.id}:${a}`;
@@ -244,6 +247,7 @@ export function CheckersPage() {
             </tbody>
           </table>
         </TableScroll>
+        <TablePager pager={pager} label="orders" />
       </Card>
     </main>
   );

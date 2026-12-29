@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Info, Megaphone, RefreshCw, X } from 'lucide-react';
-import type { Announcement, AnnouncementAudience, AnnouncementKind, AnnouncementLevel, AnnouncementSite, AnnouncementStatus } from '@profjero/shared';
+import { CLOSE_TEXT_SUGGESTIONS, closeLabel, type Announcement, type AnnouncementAudience, type AnnouncementKind, type AnnouncementLevel, type AnnouncementSite, type AnnouncementStatus } from '@profjero/shared';
 import { ApiError, apiFetch } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { cn } from '../../lib/utils';
@@ -13,6 +13,7 @@ interface Form {
   message: string;
   buttonText: string;
   buttonUrl: string;
+  closeText: string;
   level: AnnouncementLevel;
   audience: AnnouncementAudience;
   sites: AnnouncementSite[];
@@ -35,6 +36,7 @@ const blank = (): Form => ({
   message: '',
   buttonText: '',
   buttonUrl: '',
+  closeText: '',
   level: 'info',
   audience: 'everyone',
   sites: ['customer'],
@@ -88,6 +90,7 @@ function Preview({ f }: { f: Form }) {
         <Icon className="w-4 h-4 shrink-0" aria-hidden />
         <p className="flex-1 min-w-0"><strong>{title}</strong>{f.message && <span className="ml-2">{f.message}</span>}</p>
         {f.buttonText && <span className="font-semibold underline">{f.buttonText}</span>}
+        {f.level !== 'urgent' && f.closeText.trim() && <span className="font-semibold">{f.closeText.trim()}</span>}
         {f.level !== 'urgent' && <X className="w-4 h-4" aria-hidden />}
       </div>
     );
@@ -95,12 +98,13 @@ function Preview({ f }: { f: Form }) {
   if (f.kind === 'popup') {
     return (
       <div className="p-5 bg-slate-700/40 flex justify-center">
-        <div className="bg-white rounded-2xl p-5 shadow-xl max-w-sm w-full">
+        <div className="relative bg-white rounded-2xl p-5 shadow-xl max-w-sm w-full">
+          <X className="absolute top-3 right-3 w-4 h-4 text-slate-500" aria-hidden />
           <span className="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800"><Megaphone className="w-3 h-3" aria-hidden /> {f.level === 'urgent' ? 'Important' : f.level === 'warning' ? 'Notice' : 'New'}</span>
           <p className="mt-2 font-bold text-slate-900">{title}</p>
           {f.message && <p className="mt-1 text-sm text-slate-700">{f.message}</p>}
           <div className="mt-4 flex justify-end gap-2 text-sm font-semibold">
-            <span className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-800">{f.level === 'urgent' ? 'I understand' : 'Not now'}</span>
+            <span className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-800">{closeLabel({ kind: f.kind, level: f.level, closeText: f.closeText })}</span>
             {f.buttonText && <span className="px-3 py-1.5 rounded-lg bg-blue-700 text-white">{f.buttonText}</span>}
           </div>
         </div>
@@ -114,7 +118,7 @@ function Preview({ f }: { f: Form }) {
         {f.message && <p className="text-xs text-slate-300 mt-1">{f.message}</p>}
         <div className="mt-3 flex gap-2 text-xs font-bold">
           <span className="flex-1 text-center bg-white text-slate-900 py-2 rounded-lg">{f.buttonText || 'Refresh now'}</span>
-          <span className="px-3 py-2 text-slate-300">Later</span>
+          <span className="px-3 py-2 text-slate-300">{closeLabel({ kind: f.kind, level: f.level, closeText: f.closeText })}</span>
         </div>
       </div>
     </div>
@@ -161,6 +165,7 @@ export function AnnouncementsPage() {
       message: form.message,
       buttonText: form.buttonText.trim() || null,
       buttonUrl: form.buttonUrl.trim() || null,
+      closeText: form.closeText.trim() || null,
       level: form.level,
       audience: form.audience,
       sites: form.sites,
@@ -193,6 +198,7 @@ export function AnnouncementsPage() {
       message: a.message,
       buttonText: a.buttonText ?? '',
       buttonUrl: a.buttonUrl ?? '',
+      closeText: a.closeText ?? '',
       level: a.level,
       audience: a.audience,
       sites: a.sites,
@@ -263,6 +269,31 @@ export function AnnouncementsPage() {
                 </div>
               )}
             </div>
+            {!(form.level === 'urgent' && form.kind === 'banner') && (
+              <div>
+                <label htmlFor="ann-close" className={label}>
+                  Close button text{' '}
+                  <span className="font-normal text-slate-600">
+                    {form.kind === 'popup' && form.level === 'urgent' ? '(urgent pop-ups always say "I understand")' : `(empty: "${form.kind === 'update' ? 'Later' : 'Got it'}")`}
+                  </span>
+                </label>
+                <input
+                  id="ann-close"
+                  list="ann-close-options"
+                  maxLength={24}
+                  disabled={form.kind === 'popup' && form.level === 'urgent'}
+                  placeholder={form.kind === 'update' ? 'Later' : 'Got it'}
+                  value={form.closeText}
+                  onChange={(e) => set('closeText', e.target.value)}
+                  className={cn(input, 'max-w-xs disabled:bg-slate-100')}
+                />
+                <datalist id="ann-close-options">
+                  {CLOSE_TEXT_SUGGESTIONS.map((t) => <option key={t} value={t} />)}
+                </datalist>
+                <p className="text-[11px] text-slate-600 mt-1">Every announcement that can be closed also has an × button.</p>
+              </div>
+            )}
+            {form.level === 'urgent' && form.kind === 'banner' && <p className="text-xs text-slate-700">Urgent banners can't be closed, so they have no close button.</p>}
             <Segmented label="Level" value={form.level} onChange={(v) => set('level', v)} options={Object.entries(LEVEL_LABEL) as Array<[AnnouncementLevel, string]>} />
             <Segmented label="Who sees it" value={form.audience} onChange={(v) => set('audience', v)} options={Object.entries(AUDIENCE_LABEL) as Array<[AnnouncementAudience, string]>} />
             <fieldset>

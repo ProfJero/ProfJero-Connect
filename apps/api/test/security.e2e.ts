@@ -554,6 +554,26 @@ await step('concurrent admin credits and debits keep the ledger consistent', asy
   assertIntegrity();
 });
 
+await step('admin wallet history pages in batches: no row skipped or repeated, even same-millisecond ones', async () => {
+  // Give five real rows one shared timestamp (balances untouched), so a batch boundary falls among them.
+  const ties = cloud.list('walletTransactions').slice(0, 5);
+  assert.equal(ties.length, 5);
+  for (const t of ties) cloud.put(`walletTransactions/${t.id}`, { ...t.data, createdAt: '2026-01-01T00:00:00.000Z' });
+  const total = cloud.list('walletTransactions').length;
+  const seen: string[] = [];
+  let cursor: string | null = null;
+  for (let guard = 0; guard < 500; guard++) {
+    const r: { status: number; body: any } = await call('GET', `/admin/wallets/transactions?limit=3${cursor ? `&before=${encodeURIComponent(cursor)}` : ''}`, { token: FINANCE });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    seen.push(...r.body.transactions.map((t: { id: string }) => t.id));
+    cursor = r.body.nextCursor;
+    if (!cursor) break;
+  }
+  assert.equal(new Set(seen).size, seen.length, 'no row repeated');
+  assert.equal(seen.length, total, 'every row reached');
+  for (const t of ties) assert.ok(seen.includes(String(t.data.id ?? t.id)), `${t.id} not skipped`);
+});
+
 // =====================================================================
 section('Business rules & settings');
 // =====================================================================

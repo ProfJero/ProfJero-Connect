@@ -1336,7 +1336,7 @@ test.describe('customer app', () => {
       made.push(r.announcement.id);
     };
     try {
-      await add({ kind: 'banner', title: 'Sunday maintenance', message: 'Data pauses 01:00 to 02:00.', buttonText: 'Details', buttonUrl: '/pricing' });
+      await add({ kind: 'banner', title: 'Sunday maintenance', message: 'Data pauses 01:00 to 02:00.', buttonText: 'Details', buttonUrl: '/pricing', closeText: 'Thanks' });
       await add({ kind: 'banner', title: 'Service notice', level: 'urgent', message: 'MTN deliveries are slow right now.' });
       await add({ kind: 'popup', title: 'Results checkers are here', message: 'BECE and WASSCE in seconds.', buttonText: 'Buy a checker', buttonUrl: '/checkers' });
 
@@ -1351,8 +1351,13 @@ test.describe('customer app', () => {
       const pop = page.getByRole('dialog', { name: 'Results checkers are here' });
       await expect(pop).toBeVisible();
       expect((await axeViolations(page, 'home announcements')).join('\n')).toBe('');
-      await pop.getByRole('button', { name: 'Not now' }).click();
+      // Default close text "Got it", plus an accessible ×.
+      await expect(pop.getByRole('button', { name: 'Got it' })).toBeVisible();
+      await expect(pop.getByRole('button', { name: 'Close "Results checkers are here"' })).toBeVisible();
+      await pop.getByRole('button', { name: 'Close "Results checkers are here"' }).click();
       await expect(pop).toBeHidden();
+      // The banner's own close text, and its ×.
+      await expect(info.getByRole('button', { name: 'Thanks' })).toBeVisible();
       await info.getByRole('button', { name: 'Dismiss "Sunday maintenance"' }).click();
       await expect(info).toBeHidden();
       await page.reload();
@@ -1374,7 +1379,8 @@ test.describe('customer app', () => {
       expect(await page.locator('header').first().evaluate((e) => e.getBoundingClientRect().top)).toBe(0);
       await expect(page.getByRole('dialog', { name: 'Results checkers are here' })).toBeVisible();
       expect((await axeViolations(page, 'app announcements')).join('\n')).toBe('');
-      await page.getByRole('dialog').getByRole('button', { name: 'Not now' }).click();
+      await expect(page.getByRole('dialog').getByRole('button', { name: 'Close "Results checkers are here"' })).toBeVisible();
+      await page.getByRole('dialog').getByRole('button', { name: 'Got it' }).click();
       await page.emulateMedia({ colorScheme: 'dark' });
       expect((await axeViolations(page, 'app announcements dark')).join('\n')).toBe('');
     } finally {
@@ -1389,7 +1395,7 @@ test.describe('customer app', () => {
     const email = await customerSignup(page, 'Long Tab Ltd');
     void email;
     const r = (await adminApi('POST', '/admin/announcements', {
-      kind: 'update', title: 'A new version is ready', message: 'Refresh to get the new checker pages.', level: 'info', audience: 'everyone', sites: ['customer'],
+      kind: 'update', title: 'A new version is ready', message: 'Refresh to get the new checker pages.', level: 'info', audience: 'everyone', sites: ['customer'], closeText: 'Remind me later',
       startsAt: new Date(realNow - 60_000).toISOString(), endsAt: null, frequency: 'once', minOpenMinutes: 20,
     })) as { announcement: { id: string } };
     try {
@@ -1403,7 +1409,7 @@ test.describe('customer app', () => {
       const prompt = page.getByRole('status').filter({ hasText: 'A new version is ready' });
       await expect(prompt).toBeVisible();
       await expect(prompt.getByRole('button', { name: 'Refresh now' })).toBeVisible();
-      await prompt.getByRole('button', { name: 'Later' }).click();
+      await prompt.getByRole('button', { name: 'Remind me later' }).click();
       await expect(prompt).toBeHidden();
     } finally {
       await adminApi('POST', `/admin/announcements/${r.announcement.id}/end`, {});

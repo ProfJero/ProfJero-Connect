@@ -116,6 +116,7 @@ footer.site .legal{border-top:1px solid var(--line);padding:18px 0 28px;font-siz
 .pj-ann-pop{border:0;border-radius:1rem;padding:1.5rem;max-width:min(26rem,calc(100% - 2rem));max-height:calc(100dvh - 10rem);overflow-y:auto;background:var(--card);color:var(--text);box-shadow:var(--shadow)}
 .pj-ann-pop::backdrop{background:rgba(2,6,23,.55);backdrop-filter:blur(2px)}.pj-ann-pop h2{margin:.5rem 0 .25rem;font-size:1.15rem}.pj-ann-pop p{margin:0;color:var(--muted)}
 .pj-ann-pill{display:inline-block;font-size:.75rem;font-weight:700;padding:.1rem .55rem;border-radius:99px;background:var(--soft-2);color:var(--brand-ink)}
+.pj-ann-pop{position:fixed}.pj-ann-popx{position:absolute;top:.6rem;right:.6rem}.pj-ann-close{background:none;border:0;font:inherit;cursor:pointer;color:var(--text)}
 .pj-ann-row{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.5rem;margin-top:1.25rem}
 .pj-ann-btn{display:inline-flex;align-items:center;padding:.55rem 1rem;border-radius:.6rem;border:1px solid var(--line-strong);background:var(--card);color:var(--text);font:inherit;font-weight:600;font-size:.9rem;text-decoration:none;cursor:pointer}
 .pj-ann-pri{background:var(--btn,#1764e0);border-color:var(--btn,#1764e0);color:#fff}

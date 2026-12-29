@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { usePaged } from '../../lib/usePaged';
+import { TablePager } from '../ui/TablePager';
 import { ChevronDown, ChevronRight, Check, X } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { TableScroll } from '../ui/TableScroll';
@@ -84,6 +86,7 @@ export function SenderIdRegistryTable({
     setExpanded((prev) => ({ ...prev, [value]: !prev[value] }));
   };
 
+  const { pageRows: pagedRows, pager } = usePaged(senderIds, 'admin.senderIds', { resetKey: filter });
   return (
     <>
       <Card className="overflow-hidden">
@@ -131,6 +134,7 @@ export function SenderIdRegistryTable({
             <div className="h-8 bg-slate-100 rounded animate-pulse" />
           </div>
         ) : (
+          <>
           <TableScroll>
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50/70 border-b border-slate-200/70 text-slate-500 font-semibold">
@@ -153,7 +157,7 @@ export function SenderIdRegistryTable({
                     </td>
                   </tr>
                 )}
-                {senderIds.map((s) => {
+                {pagedRows.map((s) => {
                   const isExpanded = expanded[s.value] ?? false;
                   const { date } = splitDateTime(s.requestedAt);
                   return (
@@ -208,6 +212,8 @@ export function SenderIdRegistryTable({
               </tbody>
             </table>
           </TableScroll>
+          <TablePager pager={pager} label="sender IDs" />
+          </>
         )}
       </Card>
 
