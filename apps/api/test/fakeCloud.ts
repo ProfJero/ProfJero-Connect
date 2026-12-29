@@ -113,6 +113,8 @@ export interface FakeCloud {
     purchases: Array<Record<string, unknown>>;
     requests: string[];
     webhookUrl: string | null;
+    /** Delivery Progress feed per DataPlug network (dpk_ key); null makes the call fail with 500. */
+    progress: Record<string, Record<string, unknown> | null>;
   };
   /** Amount (pesewas) each checkout was initialised with at the gateway, by reference. */
   gatewayAmounts: Map<string, number>;
@@ -230,6 +232,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     purchases: [],
     requests: [],
     webhookUrl: null,
+    progress: {},
   };
   const refunds: string[] = [];
   const missingIndexes = new Set<string>();
@@ -693,6 +696,14 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
       const path = url.pathname.replace(/^\/functions\/v1/, '');
       dp.requests.push(`${method} ${path}${url.search}`);
       const h = new Headers(init.headers as HeadersInit);
+      if (path === '/delivery-progress') {
+        // Only the browser-safe dpk_ key, never the main API key.
+        if (!(h.get('x-progress-key') ?? '').startsWith('dpk_') || h.get('Authorization')) return json({ success: false, error: 'Bad key' }, 401);
+        const net = url.searchParams.get('network') ?? '';
+        const feed = dp.progress[net];
+        if (feed === null) return json({ success: false, error: 'down' }, 500);
+        return json({ success: true, data: { network: net, enabled: true, statusColor: 'green', message: 'MTN PORTAL IS STABLE DELIVERY IS A NORMAL', estimatedDelivery: { minMinutes: 11, maxMinutes: 34, text: '11 minutes – 34 minutes' }, lastDelivered: { customerNumber: '054****252' }, updatedAt: new Date().toISOString(), ...(feed ?? {}) } });
+      }
       if (!(h.get('Authorization') ?? '').startsWith('Bearer ')) return json({ success: false, error: 'Unauthorized' }, 401);
       if (path === '/get-balance') return json({ success: true, data: { balance: dp.balance } });
       if (path === '/api-webhook-settings' && method === 'POST') {

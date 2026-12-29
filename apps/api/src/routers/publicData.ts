@@ -1,3 +1,4 @@
+import { deliveryEstimate, type DeliveryEstimate } from '../services/deliveryEstimate';
 import { maskPhone, parseOrderRef } from '@profjero/shared';
 import { resolveOrderId } from '../services/orderRefs';
 import { publicMemo } from '../lib/publicMemo';
@@ -376,6 +377,20 @@ function toTracked(o: DataOrder): TrackedDataOrder {
     completedAt: o.completedAt,
   };
 }
+
+/**
+ * GET /public/data/delivery-estimates — how long data is taking right now,
+ * per network, in our own wording. Shared by all visitors for a minute.
+ */
+router.get('/data/delivery-estimates', async (c) => {
+  const estimates = await publicMemo('data:estimates', 60_000, async () => {
+    const out: Record<string, DeliveryEstimate | null> = {};
+    for (const n of ['MTN', 'Telecel', 'AirtelTigo']) out[n] = await deliveryEstimate(c.env, n).catch(() => null);
+    return out;
+  });
+  c.header('Cache-Control', 'public, max-age=60');
+  return c.json({ estimates });
+});
 
 /**
  * GET /public/data/track?q=<order ID or phone number>

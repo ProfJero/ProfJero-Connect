@@ -134,6 +134,8 @@ export interface Env {
   DATAPLUG_WEBHOOK_TOKEN?: string;
   /** Defaults to https://api.dataplug.store/functions/v1. */
   DATAPLUG_BASE_URL?: string;
+  /** DataPlug Delivery Progress key (dpk_…): live delivery estimates. Read-only and browser-safe, but kept on the server. */
+  DATAPLUG_PROGRESS_KEY?: string;
 
   /**
    * iDataGH (idatagh.com): results checkers and airtime. No sandbox: every

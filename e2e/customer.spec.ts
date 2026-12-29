@@ -1047,6 +1047,32 @@ test.describe('customer app', () => {
     await expect(page.getByTestId('qb-night')).toBeHidden();
   });
 
+  test('live delivery estimates show under the network choice in our own words, change with the network, and give way to the night notice', async ({ page }) => {
+    await fetch(`${API}/__test/estimates?state=live`);
+    try {
+      await page.clock.setFixedTime(new Date('2026-12-23T12:00:00Z'));
+      await page.goto(`${CUSTOMER_URL}/data`);
+      await page.getByRole('tab', { name: /^MTN/ }).click();
+      const line = page.getByTestId('delivery-estimate');
+      await expect(line).toHaveText('Usually delivered in 11–34 minutes right now.');
+      await expect(line).toHaveAttribute('data-tone', 'green');
+      await page.getByRole('tab', { name: /^Telecel/ }).click();
+      await expect(line).toHaveText('Deliveries are a little slower than usual: usually 40–90 minutes.');
+      await expect(line).toHaveAttribute('data-tone', 'amber');
+      // Never the provider's own words or name.
+      const body = await page.locator('main').innerText();
+      expect(body).not.toMatch(/PORTAL|TELECEL SLOW|DataPlug/i);
+      expect(await axeViolations(page, 'buy data with estimate')).toEqual([]);
+
+      await page.clock.setFixedTime(new Date('2026-12-23T23:30:00Z'));
+      await page.goto(`${CUSTOMER_URL}/data`);
+      await expect(page.getByTestId('night-notice')).toBeVisible();
+      await expect(page.getByTestId('delivery-estimate')).toHaveCount(0);
+    } finally {
+      await fetch(`${API}/__test/estimates?state=off`);
+    }
+  });
+
   test('home SMS calculator matches checkout pricing, by amount and by number of messages', async ({ page }) => {
     const { buildSmsTiers, quoteSmsByAmount, quoteSmsByUnits } = await import('../packages/shared/src/lib/smsTiers');
     const pricing = await (await page.request.get(`${API}/v1/pricing`)).json();
