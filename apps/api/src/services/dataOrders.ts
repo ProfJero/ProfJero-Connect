@@ -1547,6 +1547,33 @@ async function retryBlocker(env: Env, order: DataOrder): Promise<{ message: stri
  * submission outcome was unknown (operator checked it wasn't delivered).
  * Rejected orders are never re-sent.
  */
+/**
+ * Never buy twice after a lost or unclear reply at OrderMart or DataPlug.
+ * Each such attempt is looked up first: found → it is tracked, not re-sent.
+ * DataPlug can't be looked up by our reference (no idempotency), so "not
+ * found" doesn't prove it was never created: it is never re-sent; refund
+ * it instead if it wasn't delivered.
+ */
+async function refuseIfUnclearAttempt(env: Env, order: DataOrder, actor: string): Promise<void> {
+  const unclear = (await listAttemptsForOrder(env, order.id)).filter((a) => a.provider !== 'elitedata' && ['unknown', 'sending', 'needs_attention'].includes(a.status));
+  for (const a of unclear) {
+    const name = DATA_PROVIDER_NAMES[a.provider];
+    let st: ProviderOrderStatus | null;
+    try {
+      st = await lookUpAttempt(env, order, a as Attempt, actor);
+    } catch {
+      throw new DomainError(`Could not check with ${name} whether it already has this order, so it was not sent again. Try again shortly.`, 503);
+    }
+    if (st) {
+      if (order.activeAttemptId === a.id) await checkAttempt(env, order, actor).catch(() => null);
+      throw new DomainError(`${name} already has this order, so it was not sent again. Its status has been updated.`, 409);
+    }
+    if (!adapterFor(a.provider).caps.lookupByRef) {
+      throw new DomainError(`${name}'s reply to this order was lost and it can't be looked up by our reference, so it may still have the order. It is never sent again: check ${name}'s dashboard, then refund it if it wasn't delivered.`, 409);
+    }
+  }
+}
+
 export async function retryDataOrder(env: Env, orderId: string, actor = 'admin'): Promise<DataOrder> {
   const order = await getOrder(env, orderId);
   if (!order) throw new DomainError('Order not found.', 404);
@@ -1561,8 +1588,9 @@ export async function retryDataOrder(env: Env, orderId: string, actor = 'admin')
   }
   const blocker = await retryBlocker(env, order);
   if (blocker) throw new DomainError(blocker.message, blocker.status);
+  await refuseIfUnclearAttempt(env, order, actor);
   // Never buy twice: if the provider turns out to have it, follow that.
-  if (order.providerSubmittedAt) {
+  if (order.providerSubmittedAt && (order.provider ?? 'elitedata') === 'elitedata') {
     let found: EliteDataOrder | null;
     try {
       found = await findOnProvider(env, order, actor);
@@ -1916,6 +1944,7 @@ export async function retryHeldOrder(env: Env, orderId: string, actor = 'system'
   if (order.orderStatus !== 'on_hold') throw new DomainError(`This order is ${order.orderStatus}, not on hold.`, 409);
   const blocker = await retryBlocker(env, order);
   if (blocker) throw new DomainError(blocker.message, blocker.status);
+  await refuseIfUnclearAttempt(env, order, actor);
   if (lastAttemptMayDeliver(order)) {
     let st: Awaited<ReturnType<typeof deliveredOnProvider>>;
     try {

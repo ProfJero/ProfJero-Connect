@@ -423,6 +423,55 @@ await step('DataPlug: no matching order after the window → needs attention, ne
   assert.equal(cloud.dataplug.purchases.length + cloud.ordermart.purchases.length, purchases);
 });
 
+await step('DataPlug first: after a lost reply or an unclear error, Retry never buys again or tries another provider (manual or bulk)', async () => {
+  for (const [mode, phone] of [['network', '0241234520'], ['http500', '0241234521'], ['lostReply', '0241234522']] as const) {
+    cloud.dataplug.mode = mode;
+    const id = await buyAndPay('mtn_1gb', phone);
+    assert.equal(attempts(id)[0].status, 'unknown', `${mode}: unclear`);
+    assert.equal(order(id).provider, 'dataplug');
+    cloud.dataplug.mode = 'processing';
+    const buys = () => cloud.dataplug.purchases.length + cloud.ordermart.requests.filter((r) => r.startsWith('POST /orders')).length;
+    const before = buys();
+    // Past the 15-minute retry gap and the lookup window.
+    const a = cloud.list('dataOrderAttempts').find((x) => x.data.orderId === id)!;
+    const past = new Date(Date.now() - 40 * 60_000).toISOString();
+    cloud.put(`dataOrderAttempts/${a.id}`, { ...a.data, sentAt: past });
+    cloud.put(`dataOrders/${id}`, { ...order(id), lastAttemptAt: past, updatedAt: past });
+    if (mode !== 'lostReply') await reconcileDataOrders(h.env);
+    freshGuards();
+    const r = await call('POST', `/admin/providers/data/orders/${id}/retry`, { token: root });
+    const bulk = await call('POST', '/admin/providers/data/orders/bulk', { token: root, body: { action: 'retry', ids: [id] } });
+    assert.equal(buys(), before, `${mode}: nothing bought again`);
+    if (mode === 'lostReply') {
+      // DataPlug has it: found in its list and tracked.
+      assert.equal(r.status, 409, JSON.stringify(r.body));
+      assert.match(r.body.error.message, /already has this order/);
+      assert.equal(order(id).providerOrderId, cloud.dataplug.orders.at(-1)!.order_id);
+    } else {
+      assert.equal(r.status, 409, JSON.stringify(r.body));
+      assert.match(r.body.error.message, /never sent again/);
+      assert.equal(bulk.body.results[0].ok, false);
+    }
+    assert.equal(order(id).provider, 'dataplug', `${mode}: never moved to another provider`);
+  }
+});
+
+await step('DataPlug card: orders delivered this week against the 10,000 target (information only)', async () => {
+  const card = async () => (await call('GET', '/admin/providers/data/routing/providers', { token: viewer })).body.providers.find((p: { id: string }) => p.id === 'dataplug').weeklyTarget;
+  const before = await card();
+  assert.equal(before.target, 10000);
+  assert.match(before.weekStart, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(new Date(`${before.weekStart}T00:00:00Z`).getUTCDay(), 1, 'weeks start on Monday');
+  const id = await buyAndPay('mtn_5gb', '0241234523');
+  const dpo = cloud.dataplug.orders.at(-1)!;
+  dpo.status = 'delivered';
+  await dpEvent({ order_id: dpo.order_id, status: 'delivered', previous_status: 'processing', phone: dpo.phone, network: 'mtn', size_gb: 5, amount: dpo.amount, refunded: false });
+  assert.equal(order(id).orderStatus, 'delivered');
+  assert.equal((await card()).delivered, before.delivered + 1);
+  const om = (await call('GET', '/admin/providers/data/routing/providers', { token: viewer })).body.providers.find((p: { id: string }) => p.id === 'ordermart');
+  assert.equal(om.weeklyTarget, null);
+});
+
 await step('DataPlug: the 65-second same-number refusal is treated as unknown, not handed over', async () => {
   cloud.dataplug.mode = 'sameNumber65s';
   const before = cloud.ordermart.purchases.length;
@@ -1465,6 +1514,8 @@ section('Unverified MTN numbers: send to DataPlug and wait for MTN verification'
 // =====================================================================
 {
   const { resetAlertsCache } = await import('../src/services/alerts');
+  (await import('../src/lib/rateLimit')).resetMemoryLimits();
+  for (const d of cloud.list('rateLimits')) if (String(d.data.key ?? '').startsWith('dataorder:')) cloud.put(`rateLimits/${d.id}`, { ...d.data, count: 0 });
   const { VERIFY_SMS } = await import('../src/services/mtnVerification');
   const NOT_VERIFIED = 'This number isn\'t verified by MTN for data bundles yet. MTN verifies numbers in batches, so delivery can take several weeks. Your order will be delivered once your number is verified, or you\'ll get a full refund if it can\'t be delivered. Please don\'t place another order for this number while it\'s waiting.';
   const omPurchases = () => cloud.ordermart.requests.filter((r) => r.startsWith('POST /orders')).length;

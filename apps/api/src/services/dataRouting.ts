@@ -14,7 +14,7 @@ import {
 } from '@profjero/shared';
 import { DATA_PROVIDERS } from '../providers/data';
 import { sizeToGb } from '../providers/data/http';
-import { firestoreCreateDoc, firestoreGetDoc, firestoreQuery, firestoreUpdateDoc } from '../lib/firestore';
+import { firestoreCount, firestoreCreateDoc, firestoreGetDoc, firestoreQuery, firestoreUpdateDoc } from '../lib/firestore';
 import { getBundle, listAllBundles } from '../repositories/dataBundles';
 import { getSettings } from './settings';
 import { getProviderGuardState, logProviderCall, setCachedBalance, acquireProviderSlot } from './dataProviderGuard';
@@ -246,8 +246,25 @@ export async function createAttempt(env: Env, a: Omit<DataOrderAttempt, 'created
   await firestoreCreateDoc(env, 'dataOrderAttempts', { ...rest, createdAt: now, updatedAt: now }, { docId: id });
 }
 
+/** Monday (Ghana time = UTC) of the week `at` falls in, as YYYY-MM-DD. */
+export function weekOf(at: string | number | Date = Date.now()): string {
+  const d = new Date(at);
+  const day = (d.getUTCDay() + 6) % 7; // Monday = 0
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day)).toISOString().slice(0, 10);
+}
+
+/** Deliveries through a provider this week (Monday to Sunday). Equality filters only: no extra index. */
+export async function deliveredThisWeek(env: Env, provider: DataProviderId): Promise<number> {
+  return firestoreCount(env, 'dataOrderAttempts', [
+    { field: 'provider', op: 'EQUAL', value: provider },
+    { field: 'deliveredWeek', op: 'EQUAL', value: weekOf() },
+  ]);
+}
+
 export async function updateAttempt(env: Env, id: string, patch: Partial<DataOrderAttempt>): Promise<void> {
-  await firestoreUpdateDoc(env, 'dataOrderAttempts', id, { ...patch, updatedAt: new Date().toISOString() })
+  // Delivered attempts carry their week, for the weekly delivery count.
+  const extra = patch.status === 'delivered' ? { deliveredWeek: weekOf(patch.deliveredAt ?? Date.now()) } : {};
+  await firestoreUpdateDoc(env, 'dataOrderAttempts', id, { ...patch, ...extra, updatedAt: new Date().toISOString() })
     .catch((err) => console.error(`[routing] attempt ${id} not updated:`, err));
 }
 

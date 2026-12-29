@@ -154,6 +154,8 @@ export const DataOrderAttemptSchema = z.object({
   sentAt: z.string(),
   acceptedAt: z.string().nullable(),
   deliveredAt: z.string().nullable(),
+  /** Monday of the delivery week (YYYY-MM-DD), for the weekly count. */
+  deliveredWeek: z.string().optional(),
   failedAt: z.string().nullable(),
   /** Time of the newest provider event applied (older ones are ignored). */
   lastEventAt: z.string().nullable(),

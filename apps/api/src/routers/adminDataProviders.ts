@@ -1,4 +1,5 @@
 import { getTrialCounts } from '../services/dataOrders';
+import { deliveredThisWeek, weekOf } from '../services/dataRouting';
 import { Hono } from 'hono';
 import { feesFor } from '../services/dataCost';
 import { effectiveCost, getObservedCharges } from '../services/routingPerformance';
@@ -73,6 +74,8 @@ async function overview(env: Env) {
   const attempts = await firestoreQuery(env, 'dataOrderAttempts', [{ field: 'sentAt', op: 'GREATER_THAN_OR_EQUAL', value: dayAgo }], { limit: 1000 }).catch(() => []);
   const perf = await getProviderPerformance(env).catch(() => ({ rows: [], computedAt: null, windowDays: null }));
   const trialCounts = await getTrialCounts(env).catch(() => null);
+  // DataPlug's weekly discount target (information only: routing ignores it).
+  const dpWeek = await deliveredThisWeek(env, 'dataplug').catch(() => null);
   const providers = await Promise.all(DATA_PROVIDER_IDS.map(async (id) => {
     const a = DATA_PROVIDERS[id];
     const [guard, pk, minute] = await Promise.all([getProviderGuardState(env, id), getProviderPackages(env, id), providerCallsThisMinute(env, id)]);
@@ -123,6 +126,7 @@ async function overview(env: Env) {
       trials: id === 'dataplug' || id === 'elitedata'
         ? { hour: trialCounts?.[id].hour ?? 0, day: trialCounts?.[id].day ?? 0, maxPerHour: dataRouting.trialMaxPerHour, maxPerDay: dataRouting.trialMaxPerDay }
         : null,
+      weeklyTarget: id === 'dataplug' ? { delivered: dpWeek, target: 10_000, weekStart: weekOf() } : null,
       keyInfo: id === 'elitedata' ? { ...keyFingerprint(env.ELITEDATA_API_KEY), baseHost: (() => { try { return new URL(env.ELITEDATA_BASE_URL ?? 'https://elitedatagh.com').host; } catch { return 'invalid address'; } })() } : null,
       status: !a.configured(env) ? 'no_key' : guard.open ? 'circuit_open' : !cfg.enabled ? 'off' : 'active',
     };

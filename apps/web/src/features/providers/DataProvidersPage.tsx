@@ -46,6 +46,7 @@ interface ProviderRow {
   maxPerMinute: number;
   usedThisMinute: number;
   trials?: { hour: number; day: number; maxPerHour: number; maxPerDay: number } | null;
+  weeklyTarget?: { delivered: number | null; target: number; weekStart: string } | null;
   guard: { open: boolean; openReason: string | null; openedAt: string | null; consecutiveFailures: number };
   balance: number | null;
   balanceAt: string | null;
@@ -278,6 +279,20 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
                       {p.trials.hour} of {p.trials.maxPerHour} this hour · {p.trials.day} of {p.trials.maxPerDay} today
                       {(p.trials.hour >= p.trials.maxPerHour || p.trials.day >= p.trials.maxPerDay) && ' (limit reached: new trials wait)'}
                     </dd>
+                  </div>
+                )}
+                {p.weeklyTarget && (
+                  <div className="col-span-2" data-testid="weekly-target">
+                    <dt className="text-slate-600 font-semibold">Delivered this week (discount target)</dt>
+                    <dd className="text-slate-900">
+                      {p.weeklyTarget.delivered === null ? 'Not available right now' : `${p.weeklyTarget.delivered.toLocaleString('en-GB')} of ${p.weeklyTarget.target.toLocaleString('en-GB')}`}
+                      <span className="text-slate-600"> · since Monday {new Date(`${p.weeklyTarget.weekStart}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}. For information only; routing ignores it.</span>
+                    </dd>
+                    {p.weeklyTarget.delivered !== null && (
+                      <div className="mt-1 h-1.5 rounded-full bg-slate-200 overflow-hidden" aria-hidden="true">
+                        <div className="h-full rounded-full bg-violet-600" style={{ width: `${Math.min(100, (p.weeklyTarget.delivered / p.weeklyTarget.target) * 100)}%` }} />
+                      </div>
+                    )}
                   </div>
                 )}
               </dl>
