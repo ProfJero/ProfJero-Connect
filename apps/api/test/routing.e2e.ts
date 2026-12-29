@@ -1402,4 +1402,62 @@ section('Hold until MTN approves the number');
   });
 }
 
+// =====================================================================
+section('Low-balance alerts: every provider');
+// =====================================================================
+
+await step('one email when a balance drops below its threshold, a reminder at most every 24 hours, "back to normal" after a top-up; no threshold, no email', async () => {
+  const { noteLowBalance } = await import('../src/services/lowBalance');
+  await section_('notifications', { adminAlertEmails: ['ops@profjero.example'], emailOnProviderLowBalance: true });
+  const sent = () => cloud.emails.filter((e) => /balance/i.test(e.subject));
+  const base = sent().length;
+  const t0 = new Date('2026-12-29T08:00:00Z');
+  const at = (h: number) => new Date(t0.getTime() + h * 3600_000);
+  for (const key of ['elitedata', 'ordermart', 'dataplug', 'arkesel', 'idatagh'] as const) {
+    const unit = key === 'arkesel' ? 'units' as const : 'ghs' as const;
+    const n0 = sent().length;
+    const input = (balance: number, threshold: number | null = 50) => ({ key, name: key, balance, threshold, unit, link: '/providers', impact: 'x' });
+    assert.equal(await noteLowBalance(h.env, input(80), at(0)), 'none');
+    assert.equal(await noteLowBalance(h.env, input(40), at(1)), 'low');
+    assert.equal(await noteLowBalance(h.env, input(30), at(2)), 'none', 'no repeat within 24 h');
+    assert.equal(await noteLowBalance(h.env, input(20), at(25)), 'reminder');
+    assert.equal(await noteLowBalance(h.env, input(20), at(30)), 'none');
+    assert.equal(await noteLowBalance(h.env, input(120), at(31)), 'normal');
+    assert.equal(await noteLowBalance(h.env, input(10, null), at(32)), 'none', 'no threshold: no alert');
+    const mine = sent().slice(n0);
+    assert.equal(mine.length, 3, `${key}: ${mine.map((e) => e.subject).join(' | ')}`);
+    assert.match(mine[0].subject, /is low/);
+    assert.match(mine[1].subject, /still low.*reminder/);
+    assert.match(mine[2].subject, /back to normal/);
+    assert.match(mine[0].text, /alert level/);
+    assert.match(mine[0].text, /\/providers/, 'links to the provider card');
+  }
+  assert.equal(sent().length - base, 15);
+});
+
+await step('OrderMart and DataPlug balances are checked hourly by the 15-minute job, even while paused, and email when low', async () => {
+  await routing({ providers: { ...providersCfg(true, true), ordermart: { enabled: true, lowBalanceGhs: 100, maxPerMinute: 300 }, dataplug: { enabled: true, lowBalanceGhs: 100, maxPerMinute: 50 } } });
+  cloud.ordermart.balance = 60;
+  cloud.dataplug.balance = 70;
+  // OrderMart is paused (its automatic stop is open): a balance read still runs.
+  cloud.put('systemStatus/dataProvider_ordermart', { ...(cloud.get('systemStatus/dataProvider_ordermart') ?? {}), open: true, openReason: 'test pause' });
+  const before = cloud.emails.length;
+  const { runQuarterHourSlot } = await import('../src/services/cron');
+  await runQuarterHourSlot(h.env, 2);
+  await runQuarterHourSlot(h.env, 10);
+  const subjects = cloud.emails.slice(before).map((e) => e.subject);
+  assert.ok(subjects.some((s) => /OrderMart balance is low: GH₵60\.00/.test(s)), subjects.join(' | '));
+  assert.ok(subjects.some((s) => /DataPlug balance is low: GH₵70\.00/.test(s)), subjects.join(' | '));
+  assert.equal(cloud.get('systemStatus/dataProvider_ordermart')!.cachedBalance, 60);
+  // Topped up: one "back to normal" each.
+  cloud.ordermart.balance = 500;
+  cloud.dataplug.balance = 300;
+  await runQuarterHourSlot(h.env, 2);
+  await runQuarterHourSlot(h.env, 10);
+  const later = cloud.emails.slice(before).map((e) => e.subject);
+  assert.equal(later.filter((s) => /back to normal/.test(s)).length, 2);
+  freshGuards();
+  await routing({ providers: providersCfg(true, true) });
+});
+
 finish('Routing suite');

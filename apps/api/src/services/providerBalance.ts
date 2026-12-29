@@ -19,7 +19,7 @@ export async function refreshProviderBalances(env: Env): Promise<string> {
     // Through the provider guard like every other request: skipped while paused,
     // counted against its per-minute limit, logged, low-wallet alert from its card.
     try {
-      const bal = await refreshProviderBalance(env, 'elitedata');
+      const bal = await refreshProviderBalance(env, 'elitedata', { readOnlyWhilePaused: true, trigger: 'cron:balance' });
       if (bal === null) {
         parts.push(`${data.id}: skipped (paused or request limit)`);
       } else {
@@ -47,16 +47,12 @@ export async function refreshProviderBalances(env: Env): Promise<string> {
       'system:cron',
     );
     parts.push(`${p.id}: ${balance.smsCredits} credits`);
-    const limit = notifications.providerLowBalanceCredits;
-    const before = p.credits;
-    if (limit !== null && balance.smsCredits < limit && (before === null || before >= limit)) {
-      await notifyAdmins(
-        env,
-        'emailOnProviderLowBalance',
-        `Provider ${p.id} credits are low`,
-        `${p.id} has ${balance.smsCredits} SMS credits left (alert level ${limit}). Top up with the provider to avoid failed customer sends.`,
-      );
-    }
+    const { noteLowBalance } = await import('./lowBalance');
+    await noteLowBalance(env, {
+      key: 'arkesel', name: providers.length > 1 ? `Arkesel (${p.id})` : 'Arkesel', balance: balance.smsCredits,
+      threshold: notifications.providerLowBalanceCredits, unit: 'units', link: '/providers',
+      impact: 'Customer SMS sends fail when it runs out.',
+    });
   }
   return parts.join('; ') || 'no live providers';
 }
