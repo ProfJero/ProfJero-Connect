@@ -68,7 +68,8 @@ export async function noteLowBalance(env: Env, i: LowBalanceInput, now = new Dat
   if (!low && wasLow) {
     await save({ low: false, since: null, lastEmailAt: at });
     await notifyAdmins(env, 'emailOnProviderLowBalance', `${i.name} balance is back to normal: ${fmt(i.balance, i.unit)}`,
-      `${i.name} has ${fmt(i.balance, i.unit)} again, above your alert level of ${fmt(i.threshold, i.unit)}. No action needed.${tail}`);
+      `${i.name} has ${fmt(i.balance, i.unit)} again, above your alert level of ${fmt(i.threshold, i.unit)}. No action needed.${tail}`,
+      { push: 'recovered' });
     return 'normal';
   }
   return 'none';

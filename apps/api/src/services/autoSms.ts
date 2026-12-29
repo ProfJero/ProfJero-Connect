@@ -123,10 +123,12 @@ export interface SmsContentStatus {
 }
 
 async function recordContentRefusal(env: Env, template: AutoSmsTemplate, error: string): Promise<void> {
+  let pushNow = false;
   await withReserve(async () => {
     const cur = await getSmsContentStatus(env).catch(() => null);
     const now = new Date().toISOString();
     const fresh = !cur?.windowStart || Date.now() - Date.parse(cur.windowStart) > 24 * 3600_000;
+    pushNow = !cur?.lastAt || Date.now() - Date.parse(cur.lastAt) > 6 * 3600_000;
     await firestoreUpdateDoc(env, 'systemStatus', 'smsContent', {
       lastAt: now,
       lastTemplate: template,
@@ -138,6 +140,11 @@ async function recordContentRefusal(env: Env, template: AutoSmsTemplate, error: 
   // Show it in the bell straight away (alerts imports this file, hence the late import).
   const { resetAlertsCache } = await import('./alerts');
   resetAlertsCache();
+  // A refusal after a quiet spell (6 hours) is pushed; repeats only show in the bell.
+  if (pushNow) {
+    const { pushToAdmins } = await import('./adminPush');
+    await pushToAdmins(env, 'textRefused', { title: 'Automatic text refused by the SMS filter', body: `"${AUTO_SMS_LABELS[template]}" wasn't sent: the provider's content filter refused it. Open Alerts for the details.` });
+  }
 }
 
 export async function getSmsContentStatus(env: Env): Promise<SmsContentStatus> {

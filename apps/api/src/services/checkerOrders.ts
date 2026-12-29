@@ -739,7 +739,8 @@ async function alertHeld(env: Env, order: CheckerOrder, reason: string, holdUnti
   const when = new Date(holdUntil).toISOString().replace('T', ' ').slice(0, 16);
   await notifyAdmins(env, 'emailOnIncidents', `Checker order on hold: ${order.examName}, ${ghs(order.amountPesewas)}`,
     `Results checker order ${adminOrderLabel(order)} was paid but not bought yet.\n\nReason: ${reason}\n\n`
-      + `It's retried every few minutes and refunded automatically at ${when} UTC if it still can't be bought. Open Admin → Checkers to retry or refund it now.`);
+      + `It's retried every few minutes and refunded automatically at ${when} UTC if it still can't be bought. Open Admin → Checkers to retry or refund it now.`,
+    { push: 'heldOrders', link: '/checkers' });
   await notifyAdminsBySms(env, `ProfJero: ${order.examName} checker ${adminOrderLabel(order)} on hold: ${reason.slice(0, 80)}`);
   await tellBuyer(env, order, {
     id: `checker_held__${order.id}`,
@@ -900,7 +901,8 @@ export async function refundCheckerOrder(env: Env, orderId: string, actor: strin
         `The payment gateway refused the refund for results checker order ${orderId}.\n\n`
           + `Item: ${order.examName} results checker\nCustomer phone: ${displayNumber(order.phone)}${order.customerEmail ? ` · ${order.customerEmail}` : ''}\n`
           + `Amount: ${ghs(order.chargePesewas)} (payment ${order.paymentReference})\nGateway reply: ${err}\n\n`
-          + 'In Admin → Checkers, click Refund to try again, or Mark refunded if you paid them back another way.');
+          + 'In Admin → Checkers, click Refund to try again, or Mark refunded if you paid them back another way.',
+        { push: 'refundFailed', link: '/checkers' });
     }
     return (await getCheckerOrder(env, orderId))!;
   }

@@ -78,6 +78,11 @@ export interface Env {
   CUSTOMER_APP_URL?: string;
   /** Admin site, linked from operator alert emails. */
   ADMIN_APP_URL?: string;
+  /** Web Push (VAPID) keys for admin push notifications, base64url. Secrets. */
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  /** VAPID contact (https URL or mailto:), sent to push services. */
+  VAPID_SUBJECT?: string;
   /** The API's own public address, for webhook URLs (default: the workers.dev address). */
   API_PUBLIC_URL?: string;
   /** Outside requests allowed per invocation (default 50, the Workers Free limit; e.g. 10000 on Workers Paid). */

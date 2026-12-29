@@ -1,6 +1,7 @@
 import { smtpSend } from '../lib/smtp';
 import { cleanSubject, composeEmail } from './emailTemplate';
 import { firestoreGetDoc, firestoreUpdateDoc, runTransaction } from '../lib/firestore';
+import { pushToAdmins } from './adminPush';
 import type { Env } from '../types/env';
 
 /**
@@ -67,11 +68,13 @@ async function record(env: Env, r: EmailResult): Promise<void> {
     return;
   }
   lastOkWrite = 0;
+  let failures = 0;
   try {
     // Transaction so concurrent sends count failures correctly.
     await runTransaction(env, async (txn) => {
       const doc = await txn.get('systemStatus', 'email');
       const prev = Number(doc?.data.consecutiveFailures ?? 0);
+      failures = prev + 1;
       const fields: Record<string, unknown> = { lastErrorAt: now, lastError: r.error.slice(0, 300), lastVia: r.via, consecutiveFailures: prev + 1 };
       txn.write({
         path: 'systemStatus/email',
@@ -83,6 +86,13 @@ async function record(env: Env, r: EmailResult): Promise<void> {
   } catch {
     // Fall back to a plain write; the alert also fires on any failure in the last hour.
     await firestoreUpdateDoc(env, 'systemStatus', 'email', { lastErrorAt: now, lastError: r.error.slice(0, 300), lastVia: r.via }).catch(() => undefined);
+  }
+  // Email can't report its own failure: push it, once, when the third in a row fails.
+  if (failures === 3) {
+    await pushToAdmins(env, 'emailFailing', {
+      title: 'Outgoing email is failing',
+      body: `The last 3 emails failed (${r.via}): ${r.error.slice(0, 100)}. Customers aren't getting receipts or alerts until it's fixed.`,
+    });
   }
 }
 

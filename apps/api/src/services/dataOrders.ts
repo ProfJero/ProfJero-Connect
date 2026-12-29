@@ -1024,6 +1024,7 @@ export async function refundOrder(env: Env, orderId: string): Promise<DataOrder>
           + `Amount: ${amount} (payment ${order.paymentReference})\n`
           + `Gateway reply: ${res.status.slice(0, 300)}\n\n`
           + 'The customer has not been refunded yet. In admin → Data Orders → Refunds needing action, click Refund to try again (for example after topping up your Paystack balance), or Mark refunded if you paid them back another way.',
+        { push: 'refundFailed' },
       );
     }
     await tellBuyer(env, order, {
@@ -1693,7 +1694,8 @@ async function disputeManualDelivery(env: Env, order: DataOrder, providerStatus:
   await logOrderEvent(env, order.id, 'delivery_disputed', `Marked delivered by an operator, but the provider now reports "${providerStatus}". Order left as delivered; check with the customer and the provider.`);
   resetAlertsCache();
   await notifyAdmins(env, 'emailOnIncidents', `Check order ${displayOrderRef(order)}: provider reports "${providerStatus}"`,
-    `Order ${adminOrderLabel(order)} (${order.bundleLabel} to ${displayNumber(order.recipientNumber)}) was marked delivered on the customer's word, but the provider now reports "${providerStatus}".\n\nThe order was not changed. Check with the customer and the provider, then refund from the payment gateway if the bundle really didn't arrive.`);
+    `Order ${adminOrderLabel(order)} (${order.bundleLabel} to ${displayNumber(order.recipientNumber)}) was marked delivered on the customer's word, but the provider now reports "${providerStatus}".\n\nThe order was not changed. Check with the customer and the provider, then refund from the payment gateway if the bundle really didn't arrive.`,
+    { push: 'stuckOrders', link: '/providers/data/orders?filter=disputed' });
 }
 
 /** An operator checked a disputed manual delivery (refunded at the gateway, or confirmed with the customer). */

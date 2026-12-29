@@ -17,7 +17,7 @@ import type { AuditLog } from '@profjero/shared';
 const COLLECTION = 'auditLogs';
 
 /** Body fields never copied into the log. */
-const REDACT = /pass|secret|token|key|authorization|plaintext/i;
+const REDACT = /pass|secret|token|key|authorization|plaintext|endpoint/i;
 
 interface ActionRule {
   method: string;
@@ -47,6 +47,10 @@ const RULES: ActionRule[] = [
   { method: 'POST', pattern: /^\/admin\/checkers\/webhook\/register$/, action: 'Registered iDataGH webhook', category: 'providers' },
   { method: 'POST', pattern: /^\/admin\/checkers\/recovery\/pins$/, action: 'Ran results checker PIN recovery', category: 'checkers' },
   { method: 'PUT', pattern: /^\/admin\/settings\/(\w+)$/, action: 'Updated settings', category: 'settings' },
+  { method: 'POST', pattern: /^\/admin\/push\/devices$/, action: 'Turned on push notifications for a device', category: 'settings' },
+  { method: 'PATCH', pattern: /^\/admin\/push\/devices\/([^/]+)$/, action: 'Changed push notification types', category: 'settings' },
+  { method: 'DELETE', pattern: /^\/admin\/push\/devices\/([^/]+)$/, action: 'Removed a push notification device', category: 'settings' },
+  { method: 'POST', pattern: /^\/admin\/push\/test$/, action: 'Sent a test push notification', category: 'settings' },
   { method: 'POST', pattern: /^\/admin\/announcements$/, action: 'Published an announcement', category: 'settings' },
   { method: 'PUT', pattern: /^\/admin\/announcements\/(ann_\w+)$/, action: 'Edited an announcement', category: 'settings' },
   { method: 'POST', pattern: /^\/admin\/announcements\/(ann_\w+)\/end$/, action: 'Ended an announcement', category: 'settings' },

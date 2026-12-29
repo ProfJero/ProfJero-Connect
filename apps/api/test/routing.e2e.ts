@@ -31,6 +31,9 @@ const h = await createHarness({
   DATAPLUG_WEBHOOK_SECRET: DP_SECRET,
   DATAPLUG_WEBHOOK_TOKEN: DP_TOKEN,
   DATAPLUG_PROGRESS_KEY: 'dpk_test_123',
+  // Push on (no devices): the request caps below must hold with it.
+  VAPID_PUBLIC_KEY: 'BPushTestPublicKeyOnlyNeedsToBePresentForTheRequestCapChecks0000000000000000000000000',
+  VAPID_PRIVATE_KEY: 'push-test-private',
 });
 const { cloud, call } = h;
 await h.seedAdmin('root', 'super_admin');
