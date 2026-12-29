@@ -563,7 +563,7 @@ await step('admin wallet history pages in batches: no row skipped or repeated, e
   const seen: string[] = [];
   let cursor: string | null = null;
   for (let guard = 0; guard < 500; guard++) {
-    const r = await call('GET', `/admin/wallets/transactions?limit=3${cursor ? `&before=${encodeURIComponent(cursor)}` : ''}`, { token: FINANCE });
+    const r: { status: number; body: any } = await call('GET', `/admin/wallets/transactions?limit=3${cursor ? `&before=${encodeURIComponent(cursor)}` : ''}`, { token: FINANCE });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     seen.push(...r.body.transactions.map((t: { id: string }) => t.id));
     cursor = r.body.nextCursor;
