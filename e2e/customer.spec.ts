@@ -623,7 +623,26 @@ test.describe('customer app', () => {
     await p2.goto(`${CUSTOMER_URL}/checkers/orders/${orderId}`);
     await expect(p2.getByText('Your checker is ready')).toBeVisible({ timeout: 15_000 });
     await expect(p2.getByText(pin)).toHaveCount(0);
+    // ...the phone number used at purchase opens it on that device.
+    await p2.getByLabel('Phone number used at purchase').fill('024 000 0000');
+    await p2.getByRole('button', { name: 'Show my PIN' }).click();
+    await expect(p2.getByRole('alert')).toContainText("doesn't match");
+    await p2.getByLabel('Phone number used at purchase').fill('024 123 4567');
+    await p2.getByRole('button', { name: 'Show my PIN' }).click();
+    await expect(p2.getByText(pin)).toBeVisible();
+    await expect(p2.getByText('Save or screenshot this page')).toBeVisible();
     await other.close();
+
+    // A third device: "Find my checker" with the order ID and phone.
+    const third = await browser.newContext();
+    const p3 = await third.newPage();
+    await p3.goto(`${CUSTOMER_URL}/checkers/track`);
+    await p3.getByLabel('Order ID', { exact: true }).fill(orderId);
+    await p3.getByLabel('Phone number', { exact: true }).fill('0241234567');
+    await p3.getByRole('button', { name: 'Show my PIN' }).click();
+    await p3.waitForURL(new RegExp(`/checkers/orders/${orderId}`));
+    await expect(p3.getByText(pin)).toBeVisible({ timeout: 15_000 });
+    await third.close();
 
     await page.getByRole('link', { name: 'Find my checker' }).first().click();
     await page.getByLabel('Order ID or phone number').fill('0241234567');

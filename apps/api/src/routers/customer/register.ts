@@ -1,3 +1,4 @@
+import { linkGuestCheckerOrders } from '../../services/checkerOrders';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { RegisterCustomerRequestSchema } from '@profjero/shared';
@@ -103,6 +104,16 @@ router.post('/register', async (c) => {
     starterUnits: settings.sms.starterUnits,
     lowBalanceThreshold: settings.sms.defaultLowBalanceThreshold,
   });
+
+  if (result.isNew && verified.email) {
+    // Guest checkers bought with this (now verified) email join the account.
+    try {
+      const linked = await linkGuestCheckerOrders(c.env, verified.email, result.projectId, verified.uid);
+      if (linked) console.log(`[register] linked ${linked} guest checker order(s) to ${result.projectId}`);
+    } catch (err) {
+      console.error('linking guest checker orders failed:', err);
+    }
+  }
 
   if (result.isNew) {
     await notifyAdmins(

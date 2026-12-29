@@ -281,6 +281,45 @@ export async function checkerOrderLink(env: Env, orderId: string): Promise<strin
  * Check a guest's access key. Wrong keys count towards a lock on the
  * order (10 → locked for an hour); callers also rate-limit by IP.
  */
+/**
+ * "Find my checker": the order ID plus the phone number used at purchase
+ * opens the serial and PIN on a new device. A wrong number counts towards
+ * the order's lock (10 wrong tries locks it for an hour), like a wrong link.
+ * Returns the order's private key so the device keeps access.
+ */
+export async function findCheckerWithPhone(env: Env, order: CheckerOrder, phoneInput: string): Promise<string> {
+  if (order.accessLockedUntil && Date.parse(order.accessLockedUntil) > Date.now()) {
+    throw new DomainError('Too many wrong attempts for this order. Try again in an hour, or contact support.', 429);
+  }
+  const phone = normalizePhone(phoneInput);
+  if (constantTimeEqual(phone, order.phone)) {
+    if (order.accessFailures > 0) await update(env, order.id, { accessFailures: 0, accessLockedUntil: null });
+    return checkerAccessKey(env, order.id);
+  }
+  const failures = order.accessFailures + 1;
+  await update(env, order.id, {
+    accessFailures: failures,
+    ...(failures >= ACCESS_LOCK_AFTER ? { accessLockedUntil: ms(ACCESS_LOCK_MS) } : {}),
+  });
+  throw new DomainError("That phone number doesn't match this order. Use the number the checker was bought for.", 403);
+}
+
+/**
+ * On sign-up: guest checkers bought with this (verified) email join the new
+ * account, so they show under My checkers. Placeholder guest emails never
+ * match a real address. Payment records are not changed.
+ */
+export async function linkGuestCheckerOrders(env: Env, email: string, projectId: string, customerUid: string): Promise<number> {
+  const clean = email.trim().toLowerCase();
+  if (!clean) return 0;
+  const docs = await firestoreQuery(env, ORDERS, [{ field: 'customerEmail', op: 'EQUAL', value: clean }], { limit: 50 });
+  const mine = docs.map((d) => fromDoc(d.id, d.data)).filter((o) => o.projectId === GUEST_PROJECT_ID && o.paymentStatus === 'paid');
+  for (const o of mine) {
+    await update(env, o.id, { projectId, customerUid, linkedFromGuestAt: nowIso() } as Partial<CheckerOrder>);
+  }
+  return mine.length;
+}
+
 export async function verifyCheckerAccess(env: Env, order: CheckerOrder, key: string): Promise<void> {
   if (order.accessLockedUntil && Date.parse(order.accessLockedUntil) > Date.now()) {
     throw new DomainError('Too many wrong attempts for this order. Try again in an hour, or contact support.', 429);
