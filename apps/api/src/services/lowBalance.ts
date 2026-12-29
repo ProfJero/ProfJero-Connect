@@ -22,7 +22,7 @@ export interface LowBalanceInput {
   balance: number;
   threshold: number | null;
   unit: 'ghs' | 'units';
-  /** Admin page with the provider's card, e.g. /providers/data/providers. */
+  /** Admin page with the provider's card, e.g. /providers/data. */
   link: string;
   /** One line on what happens when it runs out. */
   impact: string;

@@ -1,6 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowDown, ArrowUp, ArrowLeft, Loader2, Network, PauseCircle, PlayCircle, RefreshCw, Save, Wallet } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowLeft, Loader2, PauseCircle, PlayCircle, RefreshCw, Save, Wallet } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { TableScroll } from '../../components/ui/TableScroll';
 import { useApi } from '../../lib/useApi';
@@ -8,6 +8,7 @@ import { apiFetch } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, timeAgo } from '../../lib/datetime';
 import { cn } from '../../lib/utils';
+import { ProviderHeader, ProvidersLayout, type PillTone } from './ProviderShell';
 
 type ProviderId = 'elitedata' | 'ordermart' | 'dataplug';
 interface ProviderCfg { enabled: boolean; lowBalanceGhs: number | null; maxPerMinute: number; depositFeePercent?: number | null }
@@ -64,9 +65,10 @@ const ghs = (n: number | null | undefined) => (n == null ? '—' : `GH₵${n.toF
 const STATUS: Record<ProviderRow['status'], { label: string; cls: string }> = {
   active: { label: 'Active', cls: 'bg-emerald-100 text-emerald-900' },
   off: { label: 'Switched off', cls: 'bg-slate-200 text-slate-800' },
-  circuit_open: { label: 'Stopped (circuit open)', cls: 'bg-rose-100 text-rose-900' },
+  circuit_open: { label: 'Paused', cls: 'bg-rose-100 text-rose-900' },
   no_key: { label: 'No API key', cls: 'bg-amber-100 text-amber-900' },
 };
+const STATUS_TONE: Record<ProviderRow['status'], PillTone> = { active: 'ok', off: 'off', circuit_open: 'bad', no_key: 'warn' };
 const TABS = [
   { id: 'providers', label: 'Providers & routing' },
   { id: 'prices', label: 'Prices & mapping' },
@@ -90,22 +92,11 @@ export function DataProvidersPage() {
   const tab = (TABS.find((t) => t.id === params.get('tab'))?.id ?? 'providers') as (typeof TABS)[number]['id'];
 
   return (
-    <main className="p-4 sm:p-6 lg:p-7 space-y-5 flex-1">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5">
-          <div className="w-11 h-11 rounded-xl bg-[#1976d2] flex items-center justify-center text-white shadow-sm shrink-0">
-            <Network className="w-6 h-6" strokeWidth={2} />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold text-slate-900 tracking-tight">Data providers</h1>
-            <p className="text-xs text-slate-600 mt-0.5">Who delivers data bundles, in what order, at what cost. Customers never see provider names.</p>
-          </div>
-        </div>
-        <Link to="/providers/data/orders" className={cn(btn, 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50')}>
-          <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2.5} /> Data Orders
-        </Link>
-      </div>
-
+    <ProvidersLayout actions={
+      <Link to="/providers/data/orders" className={cn(btn, 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50')}>
+        <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2.5} /> Data Orders
+      </Link>
+    }>
       <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Data provider sections">
         {TABS.map((t) => (
           <button
@@ -114,7 +105,7 @@ export function DataProvidersPage() {
             role="tab"
             aria-selected={tab === t.id}
             onClick={() => setParams({ tab: t.id }, { replace: true })}
-            className={cn('px-3.5 py-2 rounded-lg text-xs font-semibold border transition', tab === t.id ? 'bg-[#1565c0] border-[#1565c0] text-white' : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50')}
+            className={cn('px-3.5 py-2 rounded-lg text-xs font-semibold border transition', tab === t.id ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50')}
           >
             {t.label}
           </button>
@@ -125,7 +116,7 @@ export function DataProvidersPage() {
       {tab === 'prices' && <PricesTab canOperate={canOperate} />}
       {tab === 'smart' && <SmartTab canOperate={canOperate} />}
       {tab === 'refunds' && <RefundsTab canSettle={canSettle} />}
-    </main>
+    </ProvidersLayout>
   );
 }
 
@@ -206,22 +197,22 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
           const cfg = settings.providers[p.id];
           return (
             <Card key={p.id} className="p-4 space-y-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="text-[11px] font-semibold text-slate-600">Priority {idx + 1}</p>
-                  <h2 className="text-base font-bold text-slate-900">{p.name}</h2>
-                  <div className="mt-1 flex flex-wrap gap-1.5">
-                    <span className={cn('px-2 py-0.5 rounded-full text-[11px] font-semibold', st.cls)}>{st.label}</span>
-                    {p.testMode && <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-violet-100 text-violet-900">Test key</span>}
-                  </div>
-                </div>
-                {canOperate && (
+              <ProviderHeader
+                id={p.id}
+                name={p.name}
+                subtitle={`Priority ${idx + 1}${p.trials ? ' · approval trials' : ''}`}
+                pills={[
+                  { label: st.label, tone: STATUS_TONE[p.status] },
+                  ...(p.lowBalance ? [{ label: 'Low balance', tone: 'warn' as PillTone }] : []),
+                  ...(p.testMode ? [{ label: 'Test key', tone: 'info' as PillTone }] : []),
+                ]}
+                right={canOperate ? (
                   <div className="flex flex-col gap-1">
                     <button type="button" aria-label={`Move ${p.name} up`} disabled={idx === 0} onClick={() => move(p.id, -1)} className="p-1 rounded border border-slate-300 bg-white text-slate-800 disabled:opacity-40"><ArrowUp className="w-3.5 h-3.5" /></button>
                     <button type="button" aria-label={`Move ${p.name} down`} disabled={idx === ordered.length - 1} onClick={() => move(p.id, 1)} className="p-1 rounded border border-slate-300 bg-white text-slate-800 disabled:opacity-40"><ArrowDown className="w-3.5 h-3.5" /></button>
                   </div>
-                )}
-              </div>
+                ) : undefined}
+              />
               {p.guard.open && <p className="text-xs text-rose-900 bg-rose-50 border border-rose-200 rounded-md px-2.5 py-2">{p.guard.openReason ?? 'Stopped.'}</p>}
               <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
                 <div>

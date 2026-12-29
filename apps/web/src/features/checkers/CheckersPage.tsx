@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  AlertTriangle, CheckCircle2, Copy, Eye, GraduationCap, KeyRound, Link2, Loader2, MessageSquare, PauseCircle,
-  PlayCircle, RefreshCw, RotateCcw, Save, Search, Send, Wallet, XCircle,
+  AlertTriangle, ArrowRight, CheckCircle2, Eye, GraduationCap, Loader2, MessageSquare,
+  RefreshCw, RotateCcw, Save, Search, Send, Wallet,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { TableScroll } from '../../components/ui/TableScroll';
@@ -131,7 +131,7 @@ export function CheckersPage() {
           <span className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center"><GraduationCap className="w-5 h-5" /></span>
           <div>
             <h1 className="text-xl font-extrabold text-slate-900">Results checkers</h1>
-            <p className="text-sm text-slate-600">BECE and WASSCE checkers from iDataGH. PINs are encrypted and never shown here unless you reveal one.</p>
+            <p className="text-sm text-slate-600">BECE and WASSCE checkers: prices, orders and texts. PINs are encrypted and never shown here unless you reveal one. Supplier setup is under Providers.</p>
           </div>
         </div>
         <button type="button" onClick={() => run('refresh', () => post('/admin/checkers/supplier/refresh'), () => 'Stock and balance refreshed.')}
@@ -148,9 +148,8 @@ export function CheckersPage() {
 
       {ov && (
         <>
-          <SetupCard ov={ov} can={can} busy={busy} run={run} post={post} />
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <SupplierCard ov={ov} can={can} busy={busy} run={run} post={post} />
+            <SupplierLink ov={ov} />
             <Stat icon={AlertTriangle} label="On hold / needs attention" value={`${ov.counts.held} / ${ov.counts.review}`} tone={ov.counts.held + ov.counts.review > 0 ? 'warn' : 'ok'} />
             <Stat icon={RotateCcw} label="Refunds needing action" value={String(ov.counts.refundsFailed)} tone={ov.counts.refundsFailed > 0 ? 'bad' : 'ok'} />
           </div>
@@ -249,8 +248,6 @@ export function CheckersPage() {
   );
 }
 
-type Run = <T>(key: string, fn: () => Promise<T>, ok: (r: T) => string) => Promise<void>;
-type Post = <T>(path: string, body?: unknown) => Promise<T>;
 
 function Btn({ onClick, busy, icon: Icon, children }: { onClick: () => void; busy: boolean; icon: typeof Send; children: React.ReactNode }) {
   return (
@@ -270,94 +267,16 @@ function Stat({ icon: Icon, label, value, tone }: { icon: typeof Send; label: st
   );
 }
 
-function SupplierCard({ ov, can, busy, run, post }: { ov: Overview; can: { operate: boolean }; busy: string | null; run: Run; post: Post }) {
+/** iDataGH's wallet and setup live under Providers → Results checkers & airtime. */
+function SupplierLink({ ov }: { ov: Overview }) {
   const s = ov.supplier;
+  const ready = s.configured && ov.setup.pinKey.keySet && ov.setup.webhook.ok && ov.setup.pinKey.unreadable === 0 && !s.paused;
   return (
-    <Card className="p-4">
+    <Card className={cn('p-4', !ready && 'border-amber-300')}>
       <div className="flex items-center gap-2 text-xs font-semibold text-slate-700"><Wallet className="w-4 h-4" />iDataGH wallet</div>
       <div className={cn('mt-2 text-2xl font-extrabold tabular-nums', s.lowBalance ? 'text-rose-700' : 'text-slate-900')}>{ghs(s.balanceGhs)}</div>
-      <div className="text-[11px] text-slate-600">{s.balanceAt ? `Checked ${timeAgo(s.balanceAt)}` : 'Not checked yet'}{s.lowBalance ? ' · below your alert level' : ''}</div>
-      {s.infoError && <div className="mt-1 text-[11px] text-rose-700">{s.infoError}</div>}
-      {s.paused && (
-        <div className="mt-2 p-2 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900">
-          <div className="flex items-center gap-1.5 font-semibold"><PauseCircle className="w-4 h-4" />Requests stopped</div>
-          <div className="mt-0.5">{s.pauseReason}</div>
-          {can.operate && (
-            <button type="button" onClick={() => run('resume', () => post('/admin/checkers/supplier/resume'), () => 'iDataGH requests resumed.')}
-              className="mt-2 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-rose-700 text-white text-xs font-semibold">
-              {busy === 'resume' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PlayCircle className="w-3.5 h-3.5" />} Resume
-            </button>
-          )}
-        </div>
-      )}
-    </Card>
-  );
-}
-
-function SetupCard({ ov, can, busy, run, post }: { ov: Overview; can: { operate: boolean }; busy: string | null; run: Run; post: Post }) {
-  const w = ov.setup.webhook;
-  const k = ov.setup.pinKey;
-  const [recovery, setRecovery] = useState<{ scanned: number; recovered: number; failed: number } | null>(null);
-  const items = [
-    { ok: ov.supplier.configured, label: 'iDataGH API key', hint: ov.supplier.configured ? 'Set on the API.' : 'Add IDATAGH_API_KEY to the API Worker (Cloudflare → Variables and secrets).' },
-    { ok: k.keySet, label: 'PIN encryption key', hint: k.keySet ? `Set (key ${k.keyId}).` : 'Add CHECKER_PIN_KEY to the API Worker. Nothing can be sold until it is set.' },
-    { ok: w.ok, label: 'Webhook', hint: w.ok ? `Registered${w.registeredAt ? ` ${timeAgo(w.registeredAt)}` : ''}${w.lastWebhookAt ? ` · last event ${timeAgo(w.lastWebhookAt)}` : ''}.` : w.problems.join(' ') || 'Not registered.' },
-  ];
-  const allOk = items.every((i) => i.ok) && k.unreadable === 0;
-  const recover = async () => {
-    if (!window.confirm('Fetch every PIN that the current key can\'t read again from iDataGH, and store it with the current key?\n\nUse this only if CHECKER_PIN_KEY was lost or changed.')) return;
-    let cursor: string | null = null;
-    const total = { scanned: 0, recovered: 0, failed: 0 };
-    await run('recover', async () => {
-      for (let i = 0; i < 200; i++) {
-        const r: { scanned: number; recovered: number; failed: number; nextCursor: string | null } = await post('/admin/checkers/recovery/pins', { cursor });
-        total.scanned += r.scanned; total.recovered += r.recovered; total.failed += r.failed;
-        setRecovery({ ...total });
-        cursor = r.nextCursor;
-        if (!cursor) break;
-      }
-      return total;
-    }, (t) => `Recovery done: ${t.recovered} PIN${t.recovered === 1 ? '' : 's'} re-stored${t.failed ? `, ${t.failed} couldn't be fetched` : ''}.`);
-  };
-  return (
-    <Card className={cn('p-5', !allOk && 'border-amber-300')}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2"><KeyRound className="w-4 h-4" />Setup</h2>
-        {allOk && <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1"><CheckCircle2 className="w-4 h-4" />Ready</span>}
-      </div>
-      <ul className="mt-3 grid gap-2 sm:grid-cols-3">
-        {items.map((i) => (
-          <li key={i.label} className="flex items-start gap-2 text-sm">
-            {i.ok ? <CheckCircle2 className="w-4 h-4 mt-0.5 text-emerald-600 shrink-0" /> : <XCircle className="w-4 h-4 mt-0.5 text-rose-600 shrink-0" />}
-            <span><span className="font-semibold text-slate-900">{i.label}</span><span className="block text-xs text-slate-600">{i.hint}</span></span>
-          </li>
-        ))}
-      </ul>
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        {w.expectedUrl && (
-          <button type="button" onClick={() => void navigator.clipboard.writeText(w.expectedUrl!)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50">
-            <Copy className="w-3.5 h-3.5" /> Copy webhook address
-          </button>
-        )}
-        {can.operate && w.tokenSet && (
-          <button type="button" onClick={() => run('register', () => post<WebhookStatus>('/admin/checkers/webhook/register'), (r) => (r.ok ? 'Webhook registered with iDataGH. Its signing secret is stored encrypted.' : `Registered, but: ${r.problems.join(' ')}`))}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-900 text-white text-xs font-semibold">
-            {busy === 'register' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Link2 className="w-3.5 h-3.5" />} {w.registeredAt ? 'Register again' : 'Register webhook with iDataGH'}
-          </button>
-        )}
-      </div>
-      {k.keySet && k.unreadable > 0 && (
-        <div className="mt-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-900">
-          <p className="font-semibold">{k.unreadable} of the last {k.sampled} PINs can't be read with the current key.</p>
-          <p className="text-xs mt-0.5">This happens if CHECKER_PIN_KEY was changed or lost. Recovery fetches them again from iDataGH and stores them with the current key.</p>
-          {can.operate && (
-            <button type="button" onClick={recover} disabled={busy === 'recover'} className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-rose-700 text-white text-xs font-semibold disabled:opacity-60">
-              {busy === 'recover' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} Re-fetch PINs from iDataGH
-            </button>
-          )}
-          {recovery && <p className="mt-1 text-xs">Checked {recovery.scanned} · re-stored {recovery.recovered} · failed {recovery.failed}</p>}
-        </div>
-      )}
+      <div className="text-[11px] text-slate-600">{s.paused ? 'Requests stopped' : ready ? 'Ready to sell' : 'Setup needs attention'}{s.balanceAt ? ` · checked ${timeAgo(s.balanceAt)}` : ''}</div>
+      <Link to="/providers/checkers" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline">Supplier setup, webhook and alert in Providers <ArrowRight className="w-3.5 h-3.5" /></Link>
     </Card>
   );
 }
@@ -432,9 +351,6 @@ function ProductsCard({ ov, canEdit, onSaved, onError }: { ov: Overview; canEdit
         <label className="text-xs font-semibold text-slate-700">SMS Sender ID
           <input value={form.smsSenderId ?? ''} maxLength={11} disabled={!canEdit} onChange={(e) => setForm({ ...form, smsSenderId: e.target.value })} className={cn(field, 'mt-1 w-full')} />
           <span className="mt-1 block text-[11px] font-normal text-slate-600">Must be approved at Arkesel. If a text fails, the order still completes and you get an alert.</span>
-        </label>
-        <label className="text-xs font-semibold text-slate-700">Low-balance alert (GH₵)
-          <input type="number" min="0" step="1" value={form.lowBalanceGhs ?? ''} disabled={!canEdit} onChange={(e) => setForm({ ...form, lowBalanceGhs: e.target.value === '' ? null : Number(e.target.value) })} className={cn(field, 'mt-1 w-full')} />
         </label>
         <label className="flex items-start gap-2 text-xs font-semibold text-slate-700 sm:mt-5">
           <input type="checkbox" checked={form.sendPhoneToSupplier} disabled={!canEdit} onChange={(e) => setForm({ ...form, sendPhoneToSupplier: e.target.checked })} className="w-4 h-4 mt-0.5" />

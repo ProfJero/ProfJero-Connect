@@ -252,7 +252,7 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       body: settings.dataRouting.mode === 'legacy'
         ? `${dataGuard.openReason ?? 'Stopped.'} New data purchases are paused and nothing is sent to the provider. Fix the provider problem, then click "Resume provider" in Data Orders.`
         : `${dataGuard.openReason ?? 'Stopped.'} Nothing is sent to EliteDataGH; orders go to the other enabled providers. Fix the problem, then click Resume on its card in Data providers.`,
-      link: settings.dataRouting.mode === 'legacy' ? '/providers/data/orders' : '/providers/data/providers',
+      link: settings.dataRouting.mode === 'legacy' ? '/providers/data/orders' : '/providers/data',
       count: 1,
       latestAt: dataGuard.openedAt ?? new Date().toISOString(),
     });
@@ -284,7 +284,7 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
         severity: 'error',
         title: `${name} requests are stopped`,
         body: `${g.openReason ?? 'Stopped.'} Orders go to the other enabled providers. Fix the problem, then click Resume in Data providers.`,
-        link: '/providers/data/providers',
+        link: '/providers/data',
         count: 1,
         latestAt: g.openedAt ?? new Date().toISOString(),
       });
@@ -297,7 +297,7 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
         severity: 'warning',
         title: `${name} wallet is low (GH₵${g.cachedBalance.toFixed(2)})`,
         body: `Below your alert level of GH₵${low.toFixed(2)}. Orders that don't fit go to the next provider or wait on hold. Top up, then refresh the balance.`,
-        link: '/providers/data/providers',
+        link: '/providers/data',
         count: 1,
         latestAt: g.balanceAt ?? new Date().toISOString(),
       });
@@ -315,7 +315,7 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       severity: 'error',
       title: `Providers owe us GH₵${total.toFixed(2)} for ${plural(overdue.length, 'failed order')}`,
       body: `Not refunded to our provider wallet after ${settings.dataRouting.providerRefundAlertHours} hours. Ask the provider, or mark them settled in Data providers → Provider refunds due.`,
-      link: '/providers/data/providers?tab=refunds',
+      link: '/providers/data?tab=refunds',
       count: overdue.length,
       latestAt: newest(overdue.map((a) => a.failedAt ?? a.sentAt)),
     });
@@ -567,7 +567,7 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       severity: 'error',
       title: 'iDataGH requests are stopped',
       body: `${supplier.pauseReason ?? 'Stopped.'} Checker purchases are on hold. Fix the API key, then click Resume in Checkers.`,
-      link: '/checkers',
+      link: '/providers/checkers',
       count: 1,
       latestAt: supplier.pausedAt ?? new Date().toISOString(),
     });
@@ -580,7 +580,7 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       severity: 'warning',
       title: `iDataGH wallet is low (GH₵${supplier.cachedBalance.toFixed(2)})`,
       body: `Below your alert level of GH₵${chkLow.toFixed(2)}. Checker orders go on hold when it runs out. Top up iDataGH.`,
-      link: '/checkers',
+      link: '/providers/checkers',
       count: 1,
       latestAt: supplier.balanceAt ?? new Date().toISOString(),
     });
