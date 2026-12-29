@@ -47,7 +47,7 @@ import { availableProviders, getProviderGuardState as guardOf, setCachedBalance 
 import { firestoreUpdateDoc } from '../lib/firestore';
 import { notifyAdmins } from './adminNotify';
 import { resetAlertsCache } from './alerts';
-import { getSmsProvider } from '../providers';
+import { sendAutoSms, mtnApprovedSms, mtnNotApprovedSms, type AutoSmsTemplate } from './autoSms';
 import { isVerificationWait, noteVerifyNumber, sendVerifySms, VERIFY_SMS } from './mtnVerification';
 import type { Env } from '../types/env';
 
@@ -1892,7 +1892,7 @@ export async function holdOrder(
       const who = order.guest ? `guest${order.customerEmail ? ` (${order.customerEmail})` : ''}` : `project ${order.projectId}`;
       const text = `A paid data order is ON HOLD (not delivered yet).\n\nOrder: ${order.id}\nBundle: ${order.bundleLabel} (${order.network})\nTo: ${displayNumber(order.recipientNumber)}\nAmount: GH₵${amount}\nCustomer: ${who}\nReason: ${HOLD_LABEL[reason]} — ${detail}\n\nIt will be refunded automatically at ${new Date(result.holdUntil).toUTCString()} unless delivered first. Retry or refund it in admin → Data Orders → On hold.`;
       await notifyAdmins(env, 'emailOnDataOrderHeld', `Data order on hold: ${order.bundleLabel} to ${displayNumber(order.recipientNumber)}`, text);
-      await notifyAdminsBySms(env, `ProfJero: data order on hold - ${order.bundleLabel} to ${displayNumber(order.recipientNumber)}, GHS ${amount}. ${HOLD_LABEL[reason]}. Auto-refund in ${payments.dataHoldHours}h.`);
+      await notifyAdminsBySms(env, `ProfJero: bundle order ${order.id} on hold, ${order.network} to ${displayNumber(order.recipientNumber)}, GHS ${amount}. ${HOLD_LABEL[reason]}. Paid back automatically in ${payments.dataHoldHours}h unless delivered.`);
     }
     await withReserve(() => tellBuyer(env, order, {
       id: `data_held__${orderId}`,
@@ -2107,14 +2107,10 @@ async function releaseApprovalLock(env: Env, order: DataOrder): Promise<void> {
   }
 }
 
-/** Short text to the number the bundle is for (best effort). */
-async function textRecipient(env: Env, order: DataOrder, message: string): Promise<void> {
-  try {
-    const { checkers } = await getSettings(env);
-    await withReserve(() => getSmsProvider(env).send({ recipients: [order.recipientNumber], message, senderId: checkers.smsSenderId }));
-  } catch (err) {
-    console.error(`[data] text to ${order.id} recipient failed:`, err instanceof Error ? err.message : err);
-  }
+/** Short text to the number the bundle is for (best effort, never throws). */
+async function textRecipient(env: Env, order: DataOrder, message: string, template: AutoSmsTemplate): Promise<void> {
+  const { checkers } = await getSettings(env);
+  await sendAutoSms(env, { to: order.recipientNumber, message, senderId: checkers.smsSenderId, template });
 }
 
 /**
@@ -2305,7 +2301,7 @@ async function sendApprovedOrder(env: Env, order: DataOrder): Promise<DataOrder>
     body: `MTN approved ${displayNumber(order.recipientNumber)}, so your ${order.bundleLabel} is on its way.`,
     link: `/services/data/orders/${order.id}`,
   });
-  await textRecipient(env, order, `ProfJero Connect: MTN has approved this number. Your ${order.bundleLabel} is on its way. Order ${order.id}.`);
+  await textRecipient(env, order, mtnApprovedSms(order.id), 'mtn_approved');
   return { ...order, orderStatus: 'processing', approvalWait: claimed };
 }
 
@@ -2313,7 +2309,7 @@ async function sendApprovedOrder(env: Env, order: DataOrder): Promise<DataOrder>
 async function refundUnapproved(env: Env, order: DataOrder, hours: number): Promise<DataOrder> {
   await updateOrder(env, order.id, { rejectionReason: `MTN didn't approve this number for data bundles within ${hours} hours, so the bundle wasn't sent.` });
   const out = await failAndRefund(env, order.id, `Not approved by MTN within ${hours} hours (hold until approved).`);
-  await textRecipient(env, order, `ProfJero Connect: MTN didn't approve this number for data bundles in time, so order ${order.id} was refunded in full.`);
+  await textRecipient(env, order, mtnNotApprovedSms(order.id), 'mtn_not_approved');
   return out;
 }
 

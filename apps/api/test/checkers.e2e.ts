@@ -328,6 +328,44 @@ await step('the text fails: the order still completes, serial and PIN on the pag
   assert.ok(!after.body.alerts.some((x: { type: string }) => x.type === 'checker_sms_failed'));
 });
 
+await step('automatic text refused by the content filter: order still completes, bell names which text, no PIN in the alert', async () => {
+  resetSupplier();
+  const b = await guestBuy('bece', '0241234598');
+  cloud.provider.mode = 'prohibited';
+  try {
+    assert.equal((await paidWebhook(b.order.id)).status, 200);
+  } finally {
+    cloud.provider.mode = 'ok';
+  }
+  const o = order(b.order.id);
+  assert.equal(o.orderStatus, 'delivered');
+  assert.match(String(o.smsError), /prohibited content/);
+  const pin = cloud.idatagh.orders.get(`${b.order.id}-1`)!.pin;
+  const alerts = await call('GET', '/admin/alerts', { token: root });
+  const a = alerts.body.alerts.find((x: { type: string }) => x.type === 'sms_content_refused');
+  assert.ok(a, 'content-refusal bell alert');
+  assert.match(a.body, /Results checker PIN/);
+  assert.ok(!JSON.stringify(a).includes(pin), 'no PIN in the alert');
+  assert.equal(cloud.get('systemStatus/smsContent')?.lastTemplate, 'checker_pin');
+});
+
+await step('every automatic text avoids the words the content filter has refused (data, money, refund, bundle sizes)', async () => {
+  const sms = await import('../src/services/autoSms');
+  const { VERIFY_SMS } = await import('../src/services/mtnVerification');
+  const texts = [
+    VERIFY_SMS,
+    sms.checkerPinSms({ examName: 'WASSCE', serial: 'WAS123', pin: '1234567890', site: 'ghana.waecdirect.org', orderId: 'pjc_abc' }),
+    sms.checkerReturnedSms({ examName: 'BECE', orderId: 'pjc_abc', amount: 'GH₵20.40' }),
+    sms.mtnApprovedSms('pjd_abc'),
+    sms.mtnNotApprovedSms('pjd_abc'),
+  ];
+  for (const t of texts) assert.deepEqual(sms.smsWordingRisks(t), [], t);
+  // Admin alert texts carry provider details we don't control: they are cleaned before sending.
+  const raw = 'ProfJero: bundle order pjd_1 on hold, MTN 1GB data. Data provider refused the order: refund pending, money held. Paid back automatically in 24h.';
+  assert.deepEqual(sms.smsWordingRisks(sms.smsSafe(raw)), [], sms.smsSafe(raw));
+  assert.ok(sms.smsWordingRisks(raw).length >= 3, 'the check itself spots them');
+});
+
 let custToken = '';
 let custOrder = '';
 await step('signed-in customer: order history shows the PIN for their own order only', async () => {

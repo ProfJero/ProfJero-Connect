@@ -97,9 +97,9 @@ async function sendAdminSms(env: Env, text: string): Promise<void> {
     if (env.SMS_PROVIDER !== 'arkesel' || !env.ARKESEL_API_KEY) return;
     const { notifications } = await getSettings(env);
     if (!notifications.adminAlertPhone || !notifications.adminAlertSenderId) return;
-    const { createArkeselSmsProvider } = await import('../providers/arkeselSms');
-    const provider = createArkeselSmsProvider(env, env.DEFAULT_SMS_PROVIDER_ID ?? 'sms_gw_01');
-    await provider.send({ recipients: [notifications.adminAlertPhone], message: text.slice(0, 300), senderId: notifications.adminAlertSenderId });
+    // Details come from provider errors we don't control: swap filter-prone words first.
+    const { sendAutoSms, smsSafe } = await import('./autoSms');
+    await sendAutoSms(env, { to: notifications.adminAlertPhone, message: smsSafe(text).slice(0, 300), senderId: notifications.adminAlertSenderId, template: 'admin_alert' });
   } catch (err) {
     console.error('[adminNotify] SMS alert failed:', err);
   }

@@ -48,7 +48,7 @@ import { currentKeyId, open, pinKeyConfigured, seal, sha256Hex, type Sealed } fr
 import { subrequestsLeft, withReserve } from '../lib/subrequests';
 import { constantTimeEqual, hmacSha256Hex } from '../providers/data/http';
 import { initializeTransaction, refundTransaction, verifyTransaction } from '../providers/paystackClient';
-import { getSmsProvider } from '../providers';
+import { sendAutoSms, checkerPinSms, checkerReturnedSms } from './autoSms';
 import { buyChecker, getChecker, idataghConfigured, type CheckerPurchaseResult } from '../providers/vas/idatagh';
 import { notifyAdmins, notifyAdminsBySms } from './adminNotify';
 import { resetAlertsCache } from './alerts';
@@ -771,7 +771,7 @@ export async function readCheckerPins(env: Env, order: CheckerOrder): Promise<Ch
 function smsText(order: CheckerOrder, pins: CheckerPin[]): string {
   const p = pins[0];
   const site = hostOf(p.website ?? order.website ?? CHECKER_DEFAULT_WEBSITES[order.exam]);
-  return `ProfJero Connect: your ${order.examName} results checker. Serial: ${p.serial} Code: ${p.pin} Check results at ${site} Order ${order.id}`;
+  return checkerPinSms({ examName: order.examName, serial: p.serial, pin: p.pin, site, orderId: order.id });
 }
 
 /** Send the checker by SMS (our sender ID) and by email if one was given. Best-effort. */
@@ -787,14 +787,9 @@ async function deliverToBuyer(env: Env, order: CheckerOrder, why: 'first' | 'res
   if (pins.length === 0) return { sms: false, email: false };
   const fields: Partial<CheckerOrder> = {};
   let smsOk = false;
-  try {
-    const res = await withReserve(() => getSmsProvider(env).send({ recipients: [order.phone], message: smsText(order, pins), senderId: checkers.smsSenderId }));
-    const r = res.results[0];
-    smsOk = r?.status === 'submitted';
-    if (smsOk) { fields.smsSentAt = nowIso(); fields.smsError = null; } else fields.smsError = (r?.error ?? 'Not accepted').slice(0, 200);
-  } catch (err) {
-    fields.smsError = (err instanceof Error ? err.message : 'SMS failed').slice(0, 200);
-  }
+  const sms = await sendAutoSms(env, { to: order.phone, message: smsText(order, pins), senderId: checkers.smsSenderId, template: 'checker_pin' });
+  smsOk = sms.ok;
+  if (smsOk) { fields.smsSentAt = nowIso(); fields.smsError = null; } else fields.smsError = sms.error;
   fields.smsFailed = !smsOk;
   let emailOk = false;
   if (why === 'first' && order.customerEmail) {
@@ -918,9 +913,8 @@ export async function refundCheckerOrder(env: Env, orderId: string, actor: strin
 
 async function tellBuyerRefunded(env: Env, order: CheckerOrder): Promise<void> {
   // SMS filters block some words ("refund" among them), so the text avoids them.
-  const text = `ProfJero Connect: we couldn't get your ${order.examName} results checker (order ${order.id}), so your payment of ${ghs(order.chargePesewas)} has been returned to you in full. Sorry for the trouble.`;
   const { checkers } = await getSettings(env);
-  await withReserve(() => getSmsProvider(env).send({ recipients: [order.phone], message: text, senderId: checkers.smsSenderId })).catch(() => undefined);
+  await sendAutoSms(env, { to: order.phone, message: checkerReturnedSms({ examName: order.examName, orderId: order.id, amount: ghs(order.chargePesewas) }), senderId: checkers.smsSenderId, template: 'checker_returned' });
   if (order.customerEmail) {
     const content = composeEmail({
       heading: `${order.examName} checker refunded`,

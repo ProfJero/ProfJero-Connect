@@ -3,7 +3,7 @@ import type { Env } from '../types/env';
 import { firestoreGetDoc, firestoreQuery, firestoreUpdateDoc } from '../lib/firestore';
 import { subrequestsLeft, withReserve } from '../lib/subrequests';
 import { getSettings } from './settings';
-import { getSmsProvider } from '../providers';
+import { sendAutoSms } from './autoSms';
 import { notifyAdmins } from './adminNotify';
 
 /**
@@ -101,17 +101,18 @@ export async function sendVerifySms(env: Env, order: DataOrder): Promise<boolean
   if (order.verifySms?.sentAt) return true;
   if (subrequestsLeft() < 3) return false;
   const now = new Date().toISOString();
-  try {
-    const { checkers } = await getSettings(env);
-    await withReserve(() => getSmsProvider(env).send({ recipients: [order.recipientNumber], message: VERIFY_SMS, senderId: checkers.smsSenderId }));
+  const { checkers } = await getSettings(env);
+  const r = await sendAutoSms(env, { to: order.recipientNumber, message: VERIFY_SMS, senderId: checkers.smsSenderId, template: 'mtn_verification' });
+  if (r.ok) {
     await firestoreUpdateDoc(env, 'dataOrders', order.id, { verifySms: { pendingAt: order.verifySms?.pendingAt ?? now, sentAt: now, error: null }, verifySmsPending: false });
     return true;
-  } catch (err) {
-    const msg = (err instanceof Error ? err.message : String(err)).slice(0, 200);
-    console.error(`[mtn verify] text for ${order.id} not sent:`, msg);
-    await firestoreUpdateDoc(env, 'dataOrders', order.id, { verifySms: { pendingAt: order.verifySms?.pendingAt ?? now, sentAt: null, error: msg } }).catch(() => null);
-    return false;
   }
+  // A content refusal won't pass on a retry: stop trying (the admin bell shows it).
+  await firestoreUpdateDoc(env, 'dataOrders', order.id, {
+    verifySms: { pendingAt: order.verifySms?.pendingAt ?? now, sentAt: null, error: r.error },
+    ...(r.refused ? { verifySmsPending: false } : {}),
+  }).catch(() => null);
+  return r.refused;
 }
 
 /** Hourly: texts that couldn't be sent at the time (1 read when there are none). */
