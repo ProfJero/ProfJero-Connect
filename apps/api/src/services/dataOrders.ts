@@ -1491,27 +1491,6 @@ export async function retryDataOrder(env: Env, orderId: string, actor = 'admin')
 }
 
 /**
- * "Mark delivered (customer confirmed)": for a paid order stuck in
- * processing that the customer says arrived. Needs a note; never on failed,
- * refunded or refund-claimed orders. The provider is still asked until it
- * confirms; a later failure or refund report raises an alert, never a change.
- */
-export async function markDataOrderDelivered(env: Env, orderId: string, note = '', actor = 'admin'): Promise<DataOrder> {
-  const order = await getOrder(env, orderId);
-  if (!order) throw new DomainError('Order not found.', 404);
-  if (note.trim().length < 5) throw new DomainError('Add a note (at least 5 characters): who confirmed it and how.', 400);
-  if (order.paymentStatus !== 'paid') throw new DomainError('This order has not been paid.', 409);
-  if (order.orderStatus === 'refunded' || order.orderStatus === 'failed' || order.refundClaimedAt) {
-    throw new DomainError('This order failed or was refunded, so it cannot be marked delivered.', 409);
-  }
-  if (order.orderStatus === 'delivered') return order;
-  if (order.orderStatus !== 'processing') throw new DomainError(`Only orders still processing can be marked delivered (this one is ${order.orderStatus.replace('_', ' ')}).`, 409);
-  const done = await finishDelivered(env, orderId, { note: note.trim(), actor });
-  await invalidateReportMonth(env, order.createdAt);
-  return done;
-}
-
-/**
  * A provider reported failure or refund for an order an operator marked
  * delivered: the order is left as it is and an operator is alerted.
  */

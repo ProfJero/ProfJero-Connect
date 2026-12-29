@@ -49,7 +49,6 @@ import { listAllOrders, listDisputedDeliveries, listRefundsNeedingAction } from 
 import {
   DATA_ORDER_STATUSES,
   GUEST_PROJECT_ID,
-  markDataOrderDelivered,
   resolveDeliveryDispute,
   refreshDataOrder,
   refundDataOrderByAdmin,
@@ -533,13 +532,6 @@ adminProvidersRouter.post('/data/orders/:orderId/mark-replaced', requireRole('su
   const cost = body?.costGhs === undefined || body?.costGhs === null || body?.costGhs === '' ? null : Number(body.costGhs);
   const admin = c.get('admin');
   return orderAction(c, (env, id) => markDataOrderReplacedManually(env, id, note, cost, `admin:${admin.email ?? admin.uid}`));
-});
-// "Mark delivered (customer confirmed)": stuck in processing, the customer says it arrived. Note required.
-adminProvidersRouter.post('/data/orders/:orderId/mark-delivered', requireRole('super_admin', 'admin'), async (c) => {
-  const body = (await c.req.json().catch(() => null)) as { note?: unknown } | null;
-  const note = typeof body?.note === 'string' ? body.note : '';
-  const admin = c.get('admin');
-  return orderAction(c, (env, id) => markDataOrderDelivered(env, id, note, `admin:${admin.email ?? admin.uid}`));
 });
 // A provider reported failure after a manual delivery: the operator checked it.
 adminProvidersRouter.post('/data/orders/:orderId/resolve-dispute', requireRole('super_admin', 'admin'), async (c) => {

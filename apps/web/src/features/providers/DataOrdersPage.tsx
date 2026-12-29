@@ -128,7 +128,7 @@ const phone = (n: string) => {
 };
 const profitOf = (o: AdminDataOrder) => o.profitGhs ?? o.marginGhs;
 
-type Action = 'refresh' | 'retry' | 'mark-delivered' | 'refund' | 'resolve-dispute';
+type Action = 'refresh' | 'retry' | 'refund' | 'resolve-dispute';
 
 /** Provider rejections are final: never offered for retry (refund only). */
 function isRejected(o: AdminDataOrder): boolean {
@@ -191,14 +191,6 @@ export function DataOrdersPage() {
     setNote(null);
     try {
       let body = '{}';
-      if (action === 'mark-delivered') {
-        const note = window.prompt(
-          `Mark ${o.bundleLabel} to ${phone(o.recipientNumber)} as delivered (customer confirmed)?\n\nUse this only when the provider still says "processing" but the customer confirms the data arrived. We keep asking the provider; if it later reports a failure or refund, you get an alert and the order is not changed.\n\nNote (required): who confirmed it and how.`,
-          '',
-        );
-        if (note === null) return;
-        body = JSON.stringify({ note });
-      }
       if (action === 'resolve-dispute') {
         const note = window.prompt(`What did you find for ${o.bundleLabel} to ${phone(o.recipientNumber)}, and what did you do? (Kept in the order history and the audit log.)`, '');
         if (note === null) return;
@@ -467,11 +459,6 @@ export function DataOrdersPage() {
                             {can.retry && paid && ((o.needsReview && !o.providerOrderId) || o.orderStatus === 'on_hold') && !closed && !isRejected(o) && (
                               <button type="button" disabled={busy !== null} onClick={() => act(o, 'retry')} className={cn(btn, 'border-blue-300 bg-white text-blue-800 hover:bg-blue-50')}>
                                 {isBusy('retry') ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />} {o.orderStatus === 'on_hold' ? 'Retry' : 'Resend'}
-                              </button>
-                            )}
-                            {can.deliver && paid && o.orderStatus === 'processing' && (
-                              <button type="button" disabled={busy !== null} onClick={() => act(o, 'mark-delivered')} title="The provider still says processing, but the customer confirms the data arrived." className={cn(btn, 'border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50')}>
-                                {isBusy('mark-delivered') ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3" />} Mark delivered (customer confirmed)
                               </button>
                             )}
                             {can.deliver && o.deliveryDisputeOpen && (

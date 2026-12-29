@@ -286,21 +286,21 @@ async function gatedCall<T>(env: Env, provider: DataProviderId, kind: 'packages'
   }
 }
 
-/** Refresh one provider's balance (and alert once when it drops below its threshold). */
-export async function refreshProviderBalance(env: Env, provider: DataProviderId, opts: { readOnlyWhilePaused?: boolean } = {}): Promise<number | null> {
+/** Refresh one provider's balance and run its low-balance alert (email on the drop, a reminder every 24 h, "back to normal"). */
+export async function refreshProviderBalance(env: Env, provider: DataProviderId, opts: { readOnlyWhilePaused?: boolean; trigger?: string } = {}): Promise<number | null> {
   const { dataRouting: s } = await getSettings(env);
-  const bal = await gatedCall(env, provider, 'balance', () => DATA_PROVIDERS[provider].balance(env), { ...opts, trigger: opts.readOnlyWhilePaused ? 'admin:key-check' : undefined });
+  const bal = await gatedCall(env, provider, 'balance', () => DATA_PROVIDERS[provider].balance(env), { ...opts, trigger: opts.trigger ?? (opts.readOnlyWhilePaused ? 'admin:key-check' : undefined) });
   if (bal === null) return null;
-  const guard = await getProviderGuardState(env, provider);
   const threshold = s.providers[provider].lowBalanceGhs;
   const low = threshold !== null && bal < threshold;
-  await setCachedBalance(env, provider, bal, { lowBalanceAlertedAt: low ? (guard.lowBalanceAlertedAt ?? new Date().toISOString()) : null });
-  if (low && !guard.lowBalanceAlertedAt) {
-    const name = DATA_PROVIDER_NAMES[provider];
-    await notifyAdmins(env, 'emailOnProviderLowBalance', `${name} wallet is low: GH₵${bal.toFixed(2)}`,
-      `The ${name} data wallet has GH₵${bal.toFixed(2)}, below your alert level of GH₵${threshold!.toFixed(2)}.\n\nOrders that don't fit go to the next provider, or wait on hold. Top up ${name}, then refresh its balance in admin → Data providers.`);
-    resetAlertsCache();
-  }
+  await setCachedBalance(env, provider, bal, { lowBalanceAlertedAt: low ? new Date().toISOString() : null });
+  const { noteLowBalance } = await import('./lowBalance');
+  const name = DATA_PROVIDER_NAMES[provider];
+  const outcome = await noteLowBalance(env, {
+    key: provider, name, balance: bal, threshold, unit: 'ghs', link: '/providers/data/providers',
+    impact: `Orders that don't fit go to the next provider, or wait on hold.`,
+  });
+  if (outcome !== 'none') resetAlertsCache();
   return bal;
 }
 

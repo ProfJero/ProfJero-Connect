@@ -167,7 +167,9 @@ export async function runQuarterHourSlot(env: Env, slot: number, opts: { low?: b
     case 1: case 5: case 9:
       await runDeliveryPoll(env, DELIVERY_POLL_BATCH, slot === 1);
       break;
-    case 2: case 10: await runSenderIdRegistrations(env); break;
+    // Sender IDs, plus one data provider's balance (hourly each, even while paused or in low-usage mode: a balance read places no order).
+    case 2: await runSenderIdRegistrations(env); await runDataBalanceCheck(env, 'ordermart'); break;
+    case 10: await runSenderIdRegistrations(env); await runDataBalanceCheck(env, 'dataplug'); break;
     case 3:
       if (opts.low) skip('provider refund checks'); else await runProviderRefundChecks(env);
       break;
@@ -197,6 +199,19 @@ export async function runQuarterHourSlot(env: Env, slot: number, opts: { low?: b
       await emailSubrequestHits(env).catch((err) => console.error('[cron] request-limit alert email failed:', jobErrorSummary(err), err));
       break;
     }
+  }
+}
+
+/** One data provider's wallet balance and its low-balance alert. Skipped without an API key. */
+async function runDataBalanceCheck(env: Env, id: 'ordermart' | 'dataplug'): Promise<void> {
+  try {
+    const { DATA_PROVIDERS } = await import('../providers/data');
+    if (!DATA_PROVIDERS[id].configured(env)) return;
+    const { refreshProviderBalance } = await import('./dataRouting');
+    const bal = await refreshProviderBalance(env, id, { readOnlyWhilePaused: true, trigger: 'cron:balance' });
+    if (bal !== null) console.log(`[cron] ${id} balance: GH₵${bal.toFixed(2)}`);
+  } catch (err) {
+    console.error(`[cron] ${id} balance check failed:`, jobErrorSummary(err));
   }
 }
 

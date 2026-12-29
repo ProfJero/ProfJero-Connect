@@ -149,20 +149,14 @@ export async function supplierCheckerInfo(env: Env, opts: { fresh?: boolean } = 
 
 export async function noteBalance(env: Env, balance: number): Promise<void> {
   const { checkers } = await getSettings(env);
-  const st = await getSupplierState(env);
   const now = new Date().toISOString();
   const low = checkers.lowBalanceGhs !== null && balance < checkers.lowBalanceGhs;
-  const alertDue = low && (!st.lowBalanceAlertedAt || Date.now() - Date.parse(st.lowBalanceAlertedAt) > 12 * 3600_000);
-  await firestoreUpdateDoc(env, STATE, STATE_ID, {
-    cachedBalance: balance,
-    balanceAt: now,
-    ...(alertDue ? { lowBalanceAlertedAt: now } : {}),
-    ...(!low && st.lowBalanceAlertedAt ? { lowBalanceAlertedAt: null } : {}),
+  await firestoreUpdateDoc(env, STATE, STATE_ID, { cachedBalance: balance, balanceAt: now, lowBalanceAlertedAt: low ? now : null });
+  const { noteLowBalance } = await import('./lowBalance');
+  await noteLowBalance(env, {
+    key: 'idatagh', name: 'iDataGH', balance, threshold: checkers.lowBalanceGhs, unit: 'ghs', link: '/checkers',
+    impact: 'Results checker orders go on hold when it runs out.',
   });
-  if (alertDue) {
-    await notifyAdmins(env, 'emailOnProviderLowBalance', 'iDataGH balance is low',
-      `The iDataGH wallet is at GH₵${balance.toFixed(2)}, below your alert level of GH₵${checkers.lowBalanceGhs!.toFixed(2)}.\n\nTop up iDataGH so results checker orders aren't put on hold.`);
-  }
 }
 
 export async function refreshSupplierBalance(env: Env, trigger: string): Promise<number | null> {
