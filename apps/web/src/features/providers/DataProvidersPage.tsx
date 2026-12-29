@@ -27,8 +27,10 @@ interface RoutingSettings {
   reconcileWindowMin: number;
   priceSyncMinutes: number;
   providerRefundAlertHours: number;
-  mtnNotApprovedPolicy: 'block' | 'allow_with_warning' | 'hold_until_approved';
+  mtnNotApprovedPolicy: 'block' | 'allow_with_warning' | 'hold_until_approved' | 'dataplug_verification';
   approvalWaitHours: number;
+  verificationAlertDays?: number;
+  verificationCancelEnabled?: boolean;
   trialMaxPerHour?: number;
   trialMaxPerDay?: number;
   mtnPrecheck: boolean;
@@ -44,6 +46,7 @@ interface ProviderRow {
   maxPerMinute: number;
   usedThisMinute: number;
   trials?: { hour: number; day: number; maxPerHour: number; maxPerDay: number } | null;
+  weeklyTarget?: { delivered: number | null; target: number; weekStart: string } | null;
   guard: { open: boolean; openReason: string | null; openedAt: string | null; consecutiveFailures: number };
   balance: number | null;
   balanceAt: string | null;
@@ -74,6 +77,7 @@ const TABS = [
   { id: 'prices', label: 'Prices & mapping' },
   { id: 'smart', label: 'Smart routing' },
   { id: 'refunds', label: 'Provider refunds due' },
+  { id: 'verification', label: 'MTN verification' },
 ] as const;
 const input = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500';
 const btn = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold disabled:opacity-50 transition whitespace-nowrap';
@@ -116,6 +120,7 @@ export function DataProvidersPage() {
       {tab === 'prices' && <PricesTab canOperate={canOperate} />}
       {tab === 'smart' && <SmartTab canOperate={canOperate} />}
       {tab === 'refunds' && <RefundsTab canSettle={canSettle} />}
+      {tab === 'verification' && <VerificationTab canOperate={canOperate} />}
     </ProvidersLayout>
   );
 }
@@ -276,6 +281,20 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
                     </dd>
                   </div>
                 )}
+                {p.weeklyTarget && (
+                  <div className="col-span-2" data-testid="weekly-target">
+                    <dt className="text-slate-600 font-semibold">Delivered this week (discount target)</dt>
+                    <dd className="text-slate-900">
+                      {p.weeklyTarget.delivered === null ? 'Not available right now' : `${p.weeklyTarget.delivered.toLocaleString('en-GB')} of ${p.weeklyTarget.target.toLocaleString('en-GB')}`}
+                      <span className="text-slate-600"> · since Monday {new Date(`${p.weeklyTarget.weekStart}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}. For information only; routing ignores it.</span>
+                    </dd>
+                    {p.weeklyTarget.delivered !== null && (
+                      <div className="mt-1 h-1.5 rounded-full bg-slate-200 overflow-hidden" aria-hidden="true">
+                        <div className="h-full rounded-full bg-violet-600" style={{ width: `${Math.min(100, (p.weeklyTarget.delivered / p.weeklyTarget.target) * 100)}%` }} />
+                      </div>
+                    )}
+                  </div>
+                )}
               </dl>
               {canOperate && (
                 <div className="space-y-2 pt-2 border-t border-slate-100">
@@ -367,9 +386,12 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
               <option value="block">Block at checkout</option>
               <option value="allow_with_warning">Allow, with a warning to the customer</option>
               <option value="hold_until_approved">Hold until approved (one trial, then wait)</option>
+              <option value="dataplug_verification">Send to DataPlug and wait for MTN verification</option>
             </select>
             <span className="block mt-1 text-[11px] font-normal text-slate-600">
-              {settings.mtnNotApprovedPolicy === 'hold_until_approved'
+              {settings.mtnNotApprovedPolicy === 'dataplug_verification'
+                ? 'The customer ticks the verification warning and pays. The order goes only to DataPlug (normal MTN, never OrderMart) and waits there until MTN verifies the number; it is never refunded on our own timer, only when DataPlug reports it failed, refunded or cancelled. If DataPlug refuses the number, the customer is refunded straight away and texted to try again in about 2 weeks. One waiting order per number.'
+                : settings.mtnNotApprovedPolicy === 'hold_until_approved'
                 ? 'The customer agrees to wait and pays. One trial is sent through DataPlug (EliteDataGH only while DataPlug is paused; never OrderMart), once only. If it fails, the order waits: the number is rechecked about every 30 minutes and the order is sent as soon as MTN approves it, or refunded in full after the waiting time. One waiting order per number.'
                 : 'With a warning, the customer must tick "I understand delivery may fail" before paying; failed orders are refunded automatically.'}
             </span>
@@ -387,6 +409,20 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
                 <input type="number" min={1} max={200} aria-label="Trials per day" className={input} disabled={!canOperate} value={settings.trialMaxPerDay ?? 20} onChange={(e) => edit({ trialMaxPerDay: Math.min(200, Math.max(1, Math.round(Number(e.target.value) || 20))) })} />
               </span>
               <span className="block mt-1 text-[11px] font-normal text-slate-600">Per hour, then per day. Default 5 and 20. Trials go to DataPlug; EliteDataGH only while DataPlug is paused. Over the limit, trials wait for the next window.</span>
+            </label>
+          )}
+          {settings.mtnNotApprovedPolicy === 'dataplug_verification' && (
+            <label className="text-xs font-semibold text-slate-800">Alert me after (days waiting)
+              <input type="number" min={1} max={90} className={input} disabled={!canOperate} value={settings.verificationAlertDays ?? 14} onChange={(e) => edit({ verificationAlertDays: Math.min(90, Math.max(1, Math.round(Number(e.target.value) || 14))) })} />
+              <span className="block mt-1 text-[11px] font-normal text-slate-600">Default 14. You get a bell alert and one email per order waiting longer.</span>
+            </label>
+          )}
+          {settings.mtnNotApprovedPolicy === 'dataplug_verification' && (
+            <label className="text-xs font-semibold text-slate-800 flex items-start gap-2">
+              <input type="checkbox" className="mt-0.5" disabled checked={false} readOnly />
+              <span>Let customers cancel waiting orders (Cancel and refund)
+                <span className="block mt-1 text-[11px] font-normal text-slate-600">Available once DataPlug releases cancellation in its API.</span>
+              </span>
             </label>
           )}
           <label className="text-xs font-semibold text-slate-800">DataPlug MTN network
@@ -902,6 +938,119 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
       <p className="text-[11px] font-semibold text-slate-700">{label}</p>
       <p className="text-lg font-bold text-slate-900">{value}</p>
       {hint && <p className="text-[11px] text-slate-700">{hint}</p>}
+    </div>
+  );
+}
+
+interface VerifyNumber {
+  phone: string;
+  state: 'refused' | 'waiting';
+  firstSeenAt: string;
+  lastSeenAt: string;
+  orderCount: number;
+  waitingSince: string | null;
+  sentToProviderAt: string | null;
+}
+
+/** Local format for emailing to DataPlug support: 0241234567. */
+const localNumber = (p: string) => (p.startsWith('233') ? `0${p.slice(3)}` : p);
+
+function VerificationTab({ canOperate }: { canOperate: boolean }) {
+  const [days, setDays] = useState(30);
+  const { data, loading, error, reload } = useApi<{ days: number; alertDays: number; numbers: VerifyNumber[]; longWaits: Array<{ orderId: string; phone: string; bundleLabel: string; since: string | null }> }>(`/admin/providers/data/routing/verification?days=${days}`);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const numbers = data?.numbers ?? [];
+  const unsent = numbers.filter((n) => !n.sentToProviderAt);
+  const copy = async () => {
+    const text = (unsent.length ? unsent : numbers).map((n) => localNumber(n.phone)).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setNote(`Copied ${unsent.length || numbers.length} number${(unsent.length || numbers.length) === 1 ? '' : 's'}, one per line.`);
+    } catch {
+      setNote('Copy failed: select the numbers in the table instead.');
+    }
+  };
+  const markSent = async () => {
+    if (!unsent.length) return;
+    if (!window.confirm(`Mark ${unsent.length} number${unsent.length === 1 ? '' : 's'} as sent to DataPlug support?`)) return;
+    setBusy(true);
+    try {
+      const r = await apiFetch<{ marked: number }>('/admin/providers/data/routing/verification/mark-sent', { method: 'POST', body: JSON.stringify({ phones: unsent.map((n) => n.phone) }) });
+      setNote(`Marked ${r.marked} as sent.`);
+      reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-4">
+      <Card>
+        <div className="p-4 flex flex-wrap items-center gap-3 justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">Numbers waiting for MTN verification</h2>
+            <p className="text-xs text-slate-700 mt-0.5">Numbers DataPlug refused, or is holding until MTN verifies them. Copy them into an email to DataPlug support.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">Seen in
+              <select className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+                <option value={7}>Last 7 days</option>
+                <option value={30}>Last 30 days</option>
+                <option value={90}>Last 90 days</option>
+              </select>
+            </label>
+            <button type="button" className={cn(btn, 'bg-slate-900 border-slate-900 text-white hover:bg-slate-800')} disabled={!numbers.length} onClick={copy}>Copy numbers{unsent.length ? ` (${unsent.length} not sent)` : ''}</button>
+            {canOperate && <button type="button" className={cn(btn, 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50')} disabled={!unsent.length || busy} onClick={markSent}>Mark as sent to DataPlug</button>}
+          </div>
+        </div>
+        {note && <p role="status" className="px-4 pb-3 text-xs text-slate-800">{note}</p>}
+      </Card>
+      {data && data.longWaits.length > 0 && (
+        <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          {data.longWaits.length} paid order{data.longWaits.length === 1 ? ' has' : 's have'} waited over {data.alertDays} days: {data.longWaits.slice(0, 5).map((w) => w.orderId).join(', ')}{data.longWaits.length > 5 ? '…' : ''}
+        </div>
+      )}
+      {loading && !data && <p className="text-sm text-slate-700">Loading…</p>}
+      {error && <ErrorNote text={error.message} />}
+      {data && (
+        <Card>
+          <TableScroll>
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-700">
+                <tr>
+                  <th className="px-4 py-2">Number</th>
+                  <th className="px-4 py-2">State</th>
+                  <th className="px-4 py-2">Orders</th>
+                  <th className="px-4 py-2">First seen</th>
+                  <th className="px-4 py-2">Last seen</th>
+                  <th className="px-4 py-2">Sent to DataPlug</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {numbers.length === 0 && (
+                  <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-700">No numbers waiting in this period.</td></tr>
+                )}
+                {numbers.map((n) => (
+                  <tr key={n.phone}>
+                    <td className="px-4 py-2 font-mono text-slate-900">{localNumber(n.phone)}</td>
+                    <td className="px-4 py-2">
+                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-xs font-semibold', n.state === 'waiting' ? 'bg-amber-100 text-amber-900' : 'bg-rose-100 text-rose-900')}>
+                        {n.state === 'waiting' ? `Waiting${n.waitingSince ? ` since ${formatDateTime(n.waitingSince)}` : ''}` : 'Refused (refunded)'}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2 text-slate-900">{n.orderCount}</td>
+                    <td className="px-4 py-2 text-slate-800">{formatDateTime(n.firstSeenAt)}</td>
+                    <td className="px-4 py-2 text-slate-800">{timeAgo(n.lastSeenAt)}</td>
+                    <td className="px-4 py-2 text-slate-800">{n.sentToProviderAt ? formatDateTime(n.sentToProviderAt) : 'Not yet'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableScroll>
+        </Card>
+      )}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { toCustomerPromo } from '@profjero/shared';
 import { promoUseWrites, quoteCheckout, rejectBadCode, toOrderPromo } from './promotions';
 import { invalidateReportMonth } from './profitReport';
-import { subrequestsLeft, withReserve } from '../lib/subrequests';
+import { currentBudget, subrequestsLeft, withReserve } from '../lib/subrequests';
 import { gatewayAmountPesewas, type CustomerDataOrder, type DataOrder, type DataOrderStatus, type EliteDataOrder, type EliteDataWebhook } from '@profjero/shared';
 import { elitedata, EliteDataError } from '../providers/elitedataClient';
 import { initializeTransaction, refundTransaction, verifyTransaction } from '../providers/paystackClient';
@@ -48,6 +48,7 @@ import { firestoreUpdateDoc } from '../lib/firestore';
 import { notifyAdmins } from './adminNotify';
 import { resetAlertsCache } from './alerts';
 import { getSmsProvider } from '../providers';
+import { isVerificationWait, noteVerifyNumber, sendVerifySms, VERIFY_SMS } from './mtnVerification';
 import type { Env } from '../types/env';
 
 /**
@@ -118,6 +119,7 @@ export function toCustomerOrder(o: DataOrder): CustomerDataOrder {
     refundedAt: o.refundedAt ?? null,
     holdUntil: o.orderStatus === 'on_hold' ? (o.holdUntil ?? null) : null,
     approvalDeadline: o.orderStatus === 'awaiting_approval' ? (o.approvalWait?.deadline ?? null) : null,
+    verificationSince: o.orderStatus === 'processing' && o.mtnVerification ? o.mtnVerification.since : null,
     paidAt: o.paymentConfirmedAt,
     completedAt: o.completedAt,
     createdAt: o.createdAt,
@@ -136,6 +138,9 @@ function customerMessage(o: DataOrder): string | null {
         : null;
     case 'payment_confirmed':
     case 'processing':
+      if (o.orderStatus === 'processing' && o.mtnVerification && !o.needsReview) {
+        return 'Waiting for MTN verification. MTN verifies numbers in batches, so this can take several weeks. Your bundle will be delivered once the number is verified, or you\'ll get a full refund if it can\'t be delivered.';
+      }
       return o.needsReview
         ? 'Payment received and your order is pending. We are confirming delivery with the network — this can take a little longer than usual.'
         : null;
@@ -326,16 +331,35 @@ export async function confirmDataPayment(
     const expected = order.chargePesewas ?? order.amountPesewas ?? Math.round(order.sellPriceGhs * 100);
     if (paid.amountPesewas !== expected || paid.currency.toUpperCase() !== 'GHS') return { kind: 'mismatch', order };
     const now = new Date().toISOString();
+    const waitsForMtn = order.numberCheck?.hold || order.numberCheck?.verify;
+    let lockTaken = false;
+    if (waitsForMtn) {
+      // One active order per number while MTN approves / verifies it.
+      const lock = await txn.get('approvalWaits', order.recipientNumber);
+      const holder = lock?.data.orderId as string | undefined;
+      if (holder && holder !== orderId) {
+        const other = await txn.get('dataOrders', holder);
+        lockTaken = !!other && !['delivered', 'refunded', 'failed'].includes(String(other.data.orderStatus));
+      }
+    }
+    if (order.numberCheck?.verify && lockTaken) {
+      txn.write({
+        path: `dataOrders/${orderId}`,
+        fields: { paymentStatus: 'paid', paymentConfirmedAt: now, orderStatus: 'payment_confirmed', updatedAt: now },
+        updateFieldPaths: ['paymentStatus', 'paymentConfirmedAt', 'orderStatus', 'updatedAt'],
+        precondition: doc.updateTime ? { updateTime: doc.updateTime } : { exists: true },
+      });
+      return { kind: 'wait_taken', order };
+    }
+    if (order.numberCheck?.verify) {
+      // Sent to DataPlug now. The lock is never deleted: once this order is
+      // final it no longer counts (checkout and this claim read its status).
+      txn.write({ path: `approvalWaits/${order.recipientNumber}`, fields: { orderId, phone: order.recipientNumber, since: now, kind: 'verification' } });
+    }
     if (order.numberCheck?.hold) {
       // Hold until approved: paid, then waiting (never sent before the trial
       // or a fresh "approved" check). One waiting order per number.
-      const lock = await txn.get('approvalWaits', order.recipientNumber);
-      const holder = lock?.data.orderId as string | undefined;
-      let taken = false;
-      if (holder && holder !== orderId) {
-        const other = await txn.get('dataOrders', holder);
-        taken = !!other && !['delivered', 'refunded', 'failed'].includes(String(other.data.orderStatus));
-      }
+      const taken = lockTaken;
       if (taken) {
         txn.write({
           path: `dataOrders/${orderId}`,
@@ -376,8 +400,9 @@ export async function confirmDataPayment(
     return startApprovalTrial(env, orderId, 'checkout', order);
   }
   if (claim.kind === 'wait_taken') {
-    await updateOrder(env, orderId, { rejectionReason: 'Another order for this number is already waiting for MTN\'s approval, so this one was not needed.' });
-    return failAndRefund(env, orderId, 'Another order for this number is already waiting for MTN approval.');
+    const verify = !!order.numberCheck?.verify;
+    await updateOrder(env, orderId, { rejectionReason: verify ? 'Another order for this number is already waiting for MTN to verify the number, so this one was not needed.' : 'Another order for this number is already waiting for MTN\'s approval, so this one was not needed.' });
+    return failAndRefund(env, orderId, verify ? 'Another order for this number is already waiting for MTN verification.' : 'Another order for this number is already waiting for MTN approval.');
   }
   if (claim.kind === 'mismatch') {
     const expected = order.chargePesewas ?? order.amountPesewas ?? Math.round(order.sellPriceGhs * 100);
@@ -736,6 +761,7 @@ async function purchaseAttempt(
           refusal: { kind: 'not_accepted', reason: 'invalid_request', httpStatus: res.httpStatus, message: numberProblemMessage('not_approved', res.message) },
         };
       }
+      if (res.reason === 'blocked' && provider === 'dataplug') return { order: await refusedForVerification(env, orderId, res.message) };
       return { order: await rejectOrder(env, orderId, numberProblemMessage(res.reason, res.message), true, { attemptSettled: true }) };
     case 'rejected':
       return { order: await rejectOrder(env, orderId, res.message, res.blameNumber, { attemptSettled: true }) };
@@ -772,20 +798,46 @@ export function customerRejectionReason(providerMessage: string): string {
  * The provider rejected the order: final. Blocks the number for 24 h,
  * refunds in full straight away and shows the reason. Never retried.
  */
-async function rejectOrder(env: Env, orderId: string, providerMessage: string, blameNumber: boolean, opts: { attemptSettled?: boolean } = {}): Promise<DataOrder> {
-  const order = (await getOrder(env, orderId))!;
+async function rejectOrder(env: Env, orderId: string, providerMessage: string, blameNumber: boolean, opts: { attemptSettled?: boolean; customerReason?: string; extra?: Record<string, unknown>; order?: DataOrder } = {}): Promise<DataOrder> {
+  const order = opts.order ?? (await getOrder(env, orderId))!;
   // The one trial for a number MTN hasn't approved: no refund, back to waiting. Never tried again.
   if (inApprovalTrial(order)) return endApprovalTrial(env, order, 'rejected', providerMessage, { blameNumber, attemptSettled: opts.attemptSettled });
-  const reason = customerRejectionReason(providerMessage);
+  const reason = opts.customerReason ?? customerRejectionReason(providerMessage);
   if (blameNumber) await markRejectedNumber(env, order.recipientNumber, orderId, providerMessage);
   // attemptSettled: the caller has just recorded this attempt as rejected.
   if (order.activeAttemptId && !opts.attemptSettled) {
     const a = await getAttempt(env, order.activeAttemptId);
     if (a && !['failed', 'delivered'].includes(a.status)) await updateAttempt(env, a.id, { status: 'rejected', failedAt: new Date().toISOString(), message: providerMessage.slice(0, 300) });
   }
-  await updateOrder(env, orderId, { rejectedAt: new Date().toISOString(), rejectionReason: reason, nextRetryAt: null });
+  await updateOrder(env, orderId, { rejectedAt: new Date().toISOString(), rejectionReason: reason, nextRetryAt: null, ...opts.extra });
   await logOrderEvent(env, orderId, 'rejected', `Provider rejected: ${providerMessage}`);
   return failAndRefund(env, orderId, `Provider rejected: ${providerMessage}`);
+}
+
+/**
+ * DataPlug refused the number (NUMBER_BLOCKED) and has sent it to MTN for
+ * verification: refund in full now, note the number for the verification
+ * list, and text the buyer to try again in about 2 weeks. The text goes now
+ * if this run can afford it, otherwise from the hourly job.
+ */
+async function refusedForVerification(env: Env, orderId: string, providerMessage: string): Promise<DataOrder> {
+  const order = (await getOrder(env, orderId))!;
+  if (inApprovalTrial(order)) return rejectOrder(env, orderId, numberProblemMessage('blocked', providerMessage), true, { attemptSettled: true });
+  const verifySms = { pendingAt: new Date().toISOString(), sentAt: null, error: null };
+  // The refund comes first; the note and text are written in the same update.
+  const after = await rejectOrder(env, orderId, numberProblemMessage('blocked', providerMessage), true, {
+    attemptSettled: true,
+    customerReason: VERIFY_SMS,
+    extra: { verifySms, verifySmsPending: true },
+    order,
+  });
+  // Payment confirmation stays within 35 requests: with no room, the hourly job notes the number and sends the text.
+  const used = currentBudget()?.count ?? 0;
+  if (used + 5 <= 35) {
+    await noteVerifyNumber(env, order.recipientNumber, 'refused', orderId);
+    await sendVerifySms(env, { ...after, verifySms });
+  }
+  return after;
 }
 
 /** The number was rejected in the last 24 h: refund without asking the provider again. */
@@ -1155,8 +1207,29 @@ export async function handleProviderWebhook(
  * including ones whose submission reply was lost. Stops as soon as the
  * provider is paused or the per-minute budget is spent.
  */
+/** Orders waiting for MTN verification can take weeks: DataPlug's webhook is primary, so ask about every 6 hours. */
+const VERIFICATION_CHECK_MS = 6 * 3600_000;
+
+function verificationCheckDue(o: DataOrder, now = Date.now()): boolean {
+  const at = o.mtnVerification?.checkedAt;
+  return !o.mtnVerification || !at || now - Date.parse(at) >= VERIFICATION_CHECK_MS;
+}
+
+/** Processing orders to check, skipping waiting-for-verification ones checked recently (at most 3 pages, so they never crowd out the rest). */
+async function ordersDueForCheck(env: Env, limit: number): Promise<DataOrder[]> {
+  const due: DataOrder[] = [];
+  let after: string | undefined;
+  for (let page = 0; page < 3 && due.length < limit; page++) {
+    const batch = await listOrdersPendingReconciliation(env, 2, limit, after);
+    due.push(...batch.filter((o) => verificationCheckDue(o)));
+    if (batch.length < limit) break;
+    after = batch[batch.length - 1].updatedAt;
+  }
+  return due.slice(0, limit);
+}
+
 export async function reconcileDataOrders(env: Env, limit = 25): Promise<{ checked: number; delivered: number; failed: number }> {
-  const pending = await listOrdersPendingReconciliation(env, 2, limit);
+  const pending = await ordersDueForCheck(env, limit);
   const openGuard = new Map<string, boolean>();
   let delivered = 0;
   let failed = 0;
@@ -1289,6 +1362,7 @@ async function applyAttemptStatus(env: Env, order: DataOrder, attempt: Attempt, 
     await updateAttempt(env, attempt.id, { ...patch, status: 'delivered', deliveredAt: new Date().toISOString() });
     await updateOrder(env, order.id, { providerStatus: st.providerStatus ?? order.providerStatus });
     await finishDelivered(env, order.id);
+    if (order.mtnVerification) await noteVerifyNumber(env, order.recipientNumber, 'verified', order.id);
     return 'delivered';
   }
   if (st.state === 'failed') {
@@ -1300,6 +1374,20 @@ async function applyAttemptStatus(env: Env, order: DataOrder, attempt: Attempt, 
   if (st.state === 'needs_attention') {
     await updateOrder(env, order.id, { providerStatus: st.providerStatus, needsReview: true, providerError: `${DATA_PROVIDER_NAMES[attempt.provider]} reports a status we don't recognise ("${st.providerStatus}"). Check it before acting.` });
     return null;
+  }
+  if (attempt.provider === 'dataplug' && isVerificationWait(st.providerStatus)) {
+    // Waiting for MTN to verify the number: not final, and never refunded on our own timer.
+    const now = new Date().toISOString();
+    const first = !order.mtnVerification;
+    await updateOrder(env, order.id, {
+      providerStatus: st.providerStatus,
+      mtnVerification: { since: order.mtnVerification?.since ?? now, providerStatus: st.providerStatus!, checkedAt: now, alertedAt: order.mtnVerification?.alertedAt ?? null },
+    });
+    if (first) {
+      await logOrderEvent(env, order.id, 'mtn_verification', `${DATA_PROVIDER_NAMES[attempt.provider]} reports "${st.providerStatus}": waiting for MTN to verify the number.`);
+      await noteVerifyNumber(env, order.recipientNumber, 'waiting', order.id);
+    }
+    return 'processing';
   }
   await updateOrder(env, order.id, { providerStatus: st.providerStatus ?? order.providerStatus });
   return 'processing';
@@ -1326,7 +1414,7 @@ async function attemptFailed(env: Env, order: DataOrder, attempt: Attempt, st: P
   // The approval trial failed: back to waiting, never handed to another provider.
   if (inApprovalTrial(order)) return endApprovalTrial(env, order, 'failed', why, { blameNumber: st.blameNumber, attemptSettled: true });
   const { dataRouting } = await getSettings(env);
-  if (!st.handover || dataRouting.mode === 'legacy') {
+  if (!st.handover || dataRouting.mode === 'legacy' || order.numberCheck?.verify || order.mtnVerification) {
     return rejectOrder(env, order.id, st.blameNumber ? `Invalid or ineligible number: ${why}` : `Network reported "${st.providerStatus}"`, st.blameNumber);
   }
   const claimed = await runTransaction(env, async (txn) => {
@@ -1459,6 +1547,33 @@ async function retryBlocker(env: Env, order: DataOrder): Promise<{ message: stri
  * submission outcome was unknown (operator checked it wasn't delivered).
  * Rejected orders are never re-sent.
  */
+/**
+ * Never buy twice after a lost or unclear reply at OrderMart or DataPlug.
+ * Each such attempt is looked up first: found → it is tracked, not re-sent.
+ * DataPlug can't be looked up by our reference (no idempotency), so "not
+ * found" doesn't prove it was never created: it is never re-sent; refund
+ * it instead if it wasn't delivered.
+ */
+async function refuseIfUnclearAttempt(env: Env, order: DataOrder, actor: string): Promise<void> {
+  const unclear = (await listAttemptsForOrder(env, order.id)).filter((a) => a.provider !== 'elitedata' && ['unknown', 'sending', 'needs_attention'].includes(a.status));
+  for (const a of unclear) {
+    const name = DATA_PROVIDER_NAMES[a.provider];
+    let st: ProviderOrderStatus | null;
+    try {
+      st = await lookUpAttempt(env, order, a as Attempt, actor);
+    } catch {
+      throw new DomainError(`Could not check with ${name} whether it already has this order, so it was not sent again. Try again shortly.`, 503);
+    }
+    if (st) {
+      if (order.activeAttemptId === a.id) await checkAttempt(env, order, actor).catch(() => null);
+      throw new DomainError(`${name} already has this order, so it was not sent again. Its status has been updated.`, 409);
+    }
+    if (!adapterFor(a.provider).caps.lookupByRef) {
+      throw new DomainError(`${name}'s reply to this order was lost and it can't be looked up by our reference, so it may still have the order. It is never sent again: check ${name}'s dashboard, then refund it if it wasn't delivered.`, 409);
+    }
+  }
+}
+
 export async function retryDataOrder(env: Env, orderId: string, actor = 'admin'): Promise<DataOrder> {
   const order = await getOrder(env, orderId);
   if (!order) throw new DomainError('Order not found.', 404);
@@ -1473,8 +1588,9 @@ export async function retryDataOrder(env: Env, orderId: string, actor = 'admin')
   }
   const blocker = await retryBlocker(env, order);
   if (blocker) throw new DomainError(blocker.message, blocker.status);
+  await refuseIfUnclearAttempt(env, order, actor);
   // Never buy twice: if the provider turns out to have it, follow that.
-  if (order.providerSubmittedAt) {
+  if (order.providerSubmittedAt && (order.provider ?? 'elitedata') === 'elitedata') {
     let found: EliteDataOrder | null;
     try {
       found = await findOnProvider(env, order, actor);
@@ -1828,6 +1944,7 @@ export async function retryHeldOrder(env: Env, orderId: string, actor = 'system'
   if (order.orderStatus !== 'on_hold') throw new DomainError(`This order is ${order.orderStatus}, not on hold.`, 409);
   const blocker = await retryBlocker(env, order);
   if (blocker) throw new DomainError(blocker.message, blocker.status);
+  await refuseIfUnclearAttempt(env, order, actor);
   if (lastAttemptMayDeliver(order)) {
     let st: Awaited<ReturnType<typeof deliveredOnProvider>>;
     try {

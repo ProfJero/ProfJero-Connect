@@ -1,4 +1,5 @@
 import { getTrialCounts } from '../services/dataOrders';
+import { deliveredThisWeek, weekOf } from '../services/dataRouting';
 import { Hono } from 'hono';
 import { feesFor } from '../services/dataCost';
 import { effectiveCost, getObservedCharges } from '../services/routingPerformance';
@@ -26,6 +27,7 @@ import {
 } from '../services/dataRouting';
 import { resetAlertsCache } from '../services/alerts';
 import { adminNumberCheck } from '../services/numberCheck';
+import { listLongVerificationWaits, listVerifyNumbers, markVerifyNumbersSent } from '../services/mtnVerification';
 import { checkProviderWebhook, webhookSetup } from '../services/webhookCheck';
 import { getProviderPerformance, refreshProviderPerformance, shadowReport } from '../services/routingPerformance';
 import type { AuthVariables, Env } from '../types/env';
@@ -72,6 +74,8 @@ async function overview(env: Env) {
   const attempts = await firestoreQuery(env, 'dataOrderAttempts', [{ field: 'sentAt', op: 'GREATER_THAN_OR_EQUAL', value: dayAgo }], { limit: 1000 }).catch(() => []);
   const perf = await getProviderPerformance(env).catch(() => ({ rows: [], computedAt: null, windowDays: null }));
   const trialCounts = await getTrialCounts(env).catch(() => null);
+  // DataPlug's weekly discount target (information only: routing ignores it).
+  const dpWeek = await deliveredThisWeek(env, 'dataplug').catch(() => null);
   const providers = await Promise.all(DATA_PROVIDER_IDS.map(async (id) => {
     const a = DATA_PROVIDERS[id];
     const [guard, pk, minute] = await Promise.all([getProviderGuardState(env, id), getProviderPackages(env, id), providerCallsThisMinute(env, id)]);
@@ -122,6 +126,7 @@ async function overview(env: Env) {
       trials: id === 'dataplug' || id === 'elitedata'
         ? { hour: trialCounts?.[id].hour ?? 0, day: trialCounts?.[id].day ?? 0, maxPerHour: dataRouting.trialMaxPerHour, maxPerDay: dataRouting.trialMaxPerDay }
         : null,
+      weeklyTarget: id === 'dataplug' ? { delivered: dpWeek, target: 10_000, weekStart: weekOf() } : null,
       keyInfo: id === 'elitedata' ? { ...keyFingerprint(env.ELITEDATA_API_KEY), baseHost: (() => { try { return new URL(env.ELITEDATA_BASE_URL ?? 'https://elitedatagh.com').host; } catch { return 'invalid address'; } })() } : null,
       status: !a.configured(env) ? 'no_key' : guard.open ? 'circuit_open' : !cfg.enabled ? 'off' : 'active',
     };
@@ -285,6 +290,33 @@ adminDataProvidersRouter.post('/refunds-due/:attemptId/settle', requireRole('sup
   if (note.length < 3) throw new HTTPException(400, { message: 'Add a note (e.g. "OrderMart refunded to wallet on 23 Dec").' });
   await markProviderRefundSettled(c.env, id, note.slice(0, 200), actorOf(c));
   return c.json({ ok: true });
+});
+
+/**
+ * Numbers awaiting MTN verification: refused by DataPlug (NUMBER_BLOCKED) or
+ * held "waiting" / "unverified". For "Copy numbers" → email DataPlug support.
+ */
+adminDataProvidersRouter.get('/verification', READERS, async (c) => {
+  const days = Math.min(90, Math.max(1, Number(c.req.query('days')) || 30));
+  const { dataRouting } = await getSettings(c.env);
+  const [numbers, long] = await Promise.all([
+    listVerifyNumbers(c.env, days),
+    listLongVerificationWaits(c.env, dataRouting.verificationAlertDays ?? 14).catch(() => []),
+  ]);
+  return c.json({
+    days,
+    alertDays: dataRouting.verificationAlertDays ?? 14,
+    numbers,
+    longWaits: long.map((o) => ({ orderId: o.id, phone: o.recipientNumber, bundleLabel: o.bundleLabel, since: o.mtnVerification?.since ?? null })),
+  });
+});
+
+adminDataProvidersRouter.post('/verification/mark-sent', OPERATORS, async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { phones?: unknown } | null;
+  const phones = Array.isArray(body?.phones) ? body!.phones.filter((p): p is string => typeof p === 'string' && /^233\d{9}$/.test(p)) : [];
+  if (phones.length === 0) throw new HTTPException(400, { message: 'No numbers to mark.' });
+  const marked = await markVerifyNumbersSent(c.env, phones, actorOf(c));
+  return c.json({ marked });
 });
 
 /** One order's routing decision, provider attempts and history (admin timeline). */

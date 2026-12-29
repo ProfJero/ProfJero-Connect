@@ -71,6 +71,13 @@ export async function handleScheduled(
     await runMonitorEventCleanup(env);
     // Once a day: these read every data order and attempt of the last 30 days.
     await runProviderPerformance(env);
+    try {
+      const { emailLongVerificationWaits } = await import('./mtnVerification');
+      const n = await emailLongVerificationWaits(env);
+      if (n) console.log(`[cron] ${n} order(s) newly waiting for MTN verification past the alert age`);
+    } catch (err) {
+      console.error('[cron] verification-wait email failed:', jobErrorSummary(err));
+    }
     return;
   }
 
@@ -195,6 +202,14 @@ export async function runQuarterHourSlot(env: Env, slot: number, opts: { low?: b
         if (h.held || h.retried || h.refunded) console.log(`[cron] held orders: held=${h.held} retried=${h.retried} delivered=${h.delivered} refunded=${h.refunded}`);
       } catch (err) {
         console.error('[cron] held orders failed:', jobErrorSummary(err));
+      }
+      try {
+        // "Sent for MTN verification" texts that couldn't go out at the time (1 read when none).
+        const { sendPendingVerifySms } = await import('./mtnVerification');
+        const n = await sendPendingVerifySms(env);
+        if (n) console.log(`[cron] sent ${n} MTN verification text(s)`);
+      } catch (err) {
+        console.error('[cron] verification texts failed:', jobErrorSummary(err));
       }
       await emailSubrequestHits(env).catch((err) => console.error('[cron] request-limit alert email failed:', jobErrorSummary(err), err));
       break;

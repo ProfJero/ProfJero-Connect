@@ -63,6 +63,7 @@ interface AdminDataOrder {
   rejectedAt?: string | null;
   holdUntil?: string | null;
   heldAt?: string | null;
+  mtnVerification?: { since: string; providerStatus: string; checkedAt: string | null } | null;
   approvalWait?: { startedAt: string; deadline: string; trialAt: string | null; trialProvider: string | null; trialOutcome: string | null; lastCheckAt: string | null; checks: number; approvedAt: string | null } | null;
   attempts?: number;
   createdAt: string;
@@ -392,7 +393,7 @@ export function DataOrdersPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {orders.map((o) => {
-                  const st = o.resolution === 'replaced_manually' ? { ...STATUS.delivered, label: 'Replaced manually' } : STATUS[o.orderStatus];
+                  const st = o.resolution === 'replaced_manually' ? { ...STATUS.delivered, label: 'Replaced manually' } : o.orderStatus === 'processing' && o.mtnVerification ? { ...STATUS.awaiting_approval, label: 'Waiting for MTN verification' } : STATUS[o.orderStatus];
                   const paid = o.paymentStatus === 'paid';
                   const isBusy = (a: Action) => busy === `${o.id}:${a}`;
                   const p = profitOf(o);

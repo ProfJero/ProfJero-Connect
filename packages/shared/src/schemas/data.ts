@@ -149,7 +149,20 @@ export const DataOrderSchema = z.object({
   /** Why the router chose the provider (admin only). */
   routing: z.record(z.unknown()).nullable().optional(),
   /** MTN number check at checkout: what was found and whether the buyer accepted the risk. */
-  numberCheck: z.object({ status: z.string(), checkedAt: z.string().nullable(), acceptedRisk: z.boolean(), hold: z.boolean().optional() }).nullable().optional(),
+  numberCheck: z.object({ status: z.string(), checkedAt: z.string().nullable(), acceptedRisk: z.boolean(), hold: z.boolean().optional(), verify: z.boolean().optional() }).nullable().optional(),
+  /**
+   * DataPlug holds the order while MTN verifies the number ("waiting" /
+   * "unverified"). Not final: only DataPlug's delivered / failed / refunded /
+   * cancelled close it. Checked about every 6 hours; the webhook is primary.
+   */
+  mtnVerification: z
+    .object({ since: z.string(), providerStatus: z.string(), checkedAt: z.string().nullable(), alertedAt: z.string().nullable().optional() })
+    .nullable()
+    .optional(),
+  /** NUMBER_BLOCKED: the "sent for MTN verification" text to the buyer. */
+  verifySms: z.object({ pendingAt: z.string().nullable(), sentAt: z.string().nullable(), error: z.string().nullable().optional() }).nullable().optional(),
+  /** The text above still has to go out (the hourly job sends it). */
+  verifySmsPending: z.boolean().optional(),
   /**
    * Waiting for MTN to approve the number ("hold until approved"). One
    * trial purchase is allowed, through one provider, once only; after that
@@ -200,6 +213,8 @@ export const CustomerDataOrderSchema = z.object({
   holdUntil: z.string().nullable().optional(),
   /** Waiting for MTN approval: when it will be refunded automatically if still not approved. */
   approvalDeadline: z.string().nullable().optional(),
+  /** Waiting for MTN to verify the number (since when). */
+  verificationSince: z.string().nullable().optional(),
   refundedAt: z.string().nullable(),
   paidAt: z.string().nullable(),
   completedAt: z.string().nullable(),

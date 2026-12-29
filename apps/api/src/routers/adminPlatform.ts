@@ -79,6 +79,10 @@ adminPlatformRouter.put('/settings/:section', async (c) => {
     throw new HTTPException(403, { message: `Requires one of: ${SECTION_WRITERS[section].join(', ')}` });
   }
   const values = await parseBody(c, SettingsSchemas[section]);
+  if (section === 'dataRouting' && (values as { verificationCancelEnabled?: boolean }).verificationCancelEnabled) {
+    // Needs DataPlug's cancellation API, which isn't published yet.
+    throw new HTTPException(400, { message: 'Cancelling waiting orders needs DataPlug\'s cancellation API, which isn\'t available yet.' });
+  }
   if (section === 'notifications') {
     const n = values as { adminAlertEmails: string[] };
     n.adminAlertEmails = [...new Set(n.adminAlertEmails.map((e) => e.toLowerCase()))];

@@ -599,6 +599,38 @@ test.describe('admin dashboard', () => {
     await expect(page.getByRole('status')).toHaveText('Saved.');
   });
 
+  test('MTN verification: the policy option, and the list with Copy numbers and Mark as sent', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ADMIN_URL });
+    await page.request.get(`${API}/__test/mtn?number=0245550107&status=not_approved&policy=dataplug_verification`);
+    const r = await page.request.post(`${API}/public/data/orders`, { headers: { 'Idempotency-Key': `verify-admin-${Date.now()}-abcd` }, data: { bundleId: 'mtn_1gb', recipientNumber: '0245550107', acceptDeliveryRisk: true } });
+    expect(r.status()).toBe(201);
+    const id = (await r.json()).order.id as string;
+    await page.request.get(`${API}/__test/verifying?order=${id}`);
+    await adminLogin(page);
+    await page.goto(`${ADMIN_URL}/providers/data`);
+    await expect(page.getByLabel('MTN numbers not approved for data')).toHaveValue('dataplug_verification');
+    await expect(page.getByText(/never refunded on our own timer/)).toBeVisible();
+    await expect(page.getByLabel('Alert me after (days waiting)')).toHaveValue('14');
+    await expect(page.getByLabel(/Let customers cancel waiting orders/)).toBeDisabled();
+    await page.getByRole('tab', { name: 'MTN verification' }).click();
+    await expect(page.getByRole('heading', { name: 'Numbers waiting for MTN verification' })).toBeVisible();
+    await expect(page.getByRole('row', { name: /0245550107/ })).toContainText('Waiting since');
+    await expect(page.getByRole('row', { name: /0245550199/ })).toContainText('Refused (refunded)');
+    await page.getByRole('button', { name: /^Copy numbers/ }).click();
+    await expect(page.getByRole('status').filter({ hasText: /Copied/ })).toBeVisible();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied.split('\n')).toEqual(expect.arrayContaining(['0245550107', '0245550199']));
+    page.once('dialog', (d) => d.accept());
+    await page.getByRole('button', { name: 'Mark as sent to DataPlug' }).click();
+    await expect(page.getByRole('status').filter({ hasText: /Marked \d+ as sent/ })).toBeVisible();
+    await expect(page.getByRole('row', { name: /0245550107/ }).getByRole('cell').last()).not.toHaveText('Not yet');
+    expect(await axeViolations(page, 'verification list')).toEqual([]);
+    // Orders list shows the wait.
+    await page.goto(`${ADMIN_URL}/providers/data/orders`);
+    await expect(page.getByText('Waiting for MTN verification').first()).toBeVisible();
+    await page.request.get(`${API}/__test/mtn?number=0245550107&status=approved&policy=block`);
+  });
+
   test('data providers: a viewer can look but not change anything', async ({ page }) => {
     await adminLogin(page, VIEWER);
     await page.goto(`${ADMIN_URL}/providers/data`);

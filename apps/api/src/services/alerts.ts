@@ -6,6 +6,7 @@ import { listRefundsNeedingAction } from '../repositories/dataOrders';
 import { detectIncidents } from './monitoring';
 import type { AdminAlert } from '@profjero/shared';
 import { firestoreQuery } from '../lib/firestore';
+import { listLongVerificationWaits } from './mtnVerification';
 import { lowUsageMode } from '../lib/usage';
 import { sharedMemo } from '../lib/sharedCache';
 import { getUsageSummary } from './usageGuard';
@@ -130,9 +131,10 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       getProviderGuardState(env),
       listRefundsNeedingAction(env, 50),
     ]);
-  const [otherGuards, providerRefundsDue] = await Promise.all([
+  const [otherGuards, providerRefundsDue, longWaits] = await Promise.all([
     Promise.all((['ordermart', 'dataplug'] as const).map(async (id) => ({ id, g: await getProviderGuardState(env, id) }))),
     listProviderRefundsDue(env).catch(() => []),
+    listLongVerificationWaits(env, settings.dataRouting.verificationAlertDays ?? 14).catch(() => []),
   ]);
   // Results checkers: paid but not delivered, needing a person, failed refunds; the supplier's state.
   const [checkersHeld, checkersReview, supplier, checkersSmsFailed] = await Promise.all([
@@ -412,6 +414,20 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       link: '/providers/data/orders?filter=on_hold',
       count: heldOrders.length,
       latestAt: newest(heldOrders.map((d) => String(d.data.heldAt ?? d.data.updatedAt))),
+    });
+  }
+
+  if (longWaits.length > 0) {
+    const days = settings.dataRouting.verificationAlertDays ?? 14;
+    alerts.push({
+      id: 'data_verification_long',
+      type: 'data_verification_long',
+      severity: 'warning',
+      title: `${plural(longWaits.length, 'paid data order')} waiting for MTN verification over ${days} days`,
+      body: 'DataPlug still holds them, so they are not refunded on our own timer. Send the numbers to DataPlug support from the verification list.',
+      link: '/providers/data?tab=verification',
+      count: longWaits.length,
+      latestAt: newest(longWaits.map((o) => o.mtnVerification?.since ?? o.updatedAt)),
     });
   }
 

@@ -82,9 +82,16 @@ export const DataRoutingSettingsSchema = z.object({
    * checkout: block the sale, allow it with a warning that delivery may
    * fail (refunded automatically), or take payment and hold the order until
    * MTN approves the number (refunded after approvalWaitHours).
-   * OrderMart is always sent approved_only.
+   * OrderMart is always sent approved_only. dataplug_verification: pay,
+   * then send only to DataPlug's normal "mtn" network, which holds the
+   * order (waiting / unverified) until MTN verifies the number; refunded
+   * only when DataPlug reports failed, refunded or cancelled.
    */
-  mtnNotApprovedPolicy: z.enum(['block', 'allow_with_warning', 'hold_until_approved']).default('block'),
+  mtnNotApprovedPolicy: z.enum(['block', 'allow_with_warning', 'hold_until_approved', 'dataplug_verification']).default('block'),
+  /** Alert admins about orders waiting for MTN verification longer than this. */
+  verificationAlertDays: z.number().int().min(1).max(90).default(14),
+  /** Customers and admins may cancel a waiting order (needs DataPlug's cancel API; off until it exists). */
+  verificationCancelEnabled: z.boolean().default(false),
   /** Hold until approved: refund automatically if MTN hasn't approved the number by then. */
   approvalWaitHours: z.number().int().min(6).max(240).default(72),
   /** Trial attempts for waiting numbers, per provider (DataPlug first; EliteDataGH only while DataPlug is paused). Over the cap, trials wait for the next window. */
@@ -147,6 +154,8 @@ export const DataOrderAttemptSchema = z.object({
   sentAt: z.string(),
   acceptedAt: z.string().nullable(),
   deliveredAt: z.string().nullable(),
+  /** Monday of the delivery week (YYYY-MM-DD), for the weekly count. */
+  deliveredWeek: z.string().optional(),
   failedAt: z.string().nullable(),
   /** Time of the newest provider event applied (older ones are ignored). */
   lastEventAt: z.string().nullable(),
