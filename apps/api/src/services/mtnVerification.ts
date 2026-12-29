@@ -1,7 +1,7 @@
 import type { DataOrder } from '@profjero/shared';
 import type { Env } from '../types/env';
 import { firestoreGetDoc, firestoreQuery, firestoreUpdateDoc } from '../lib/firestore';
-import { subrequestsLeft, withReserve } from '../lib/subrequests';
+import { subrequestsLeft } from '../lib/subrequests';
 import { getSettings } from './settings';
 import { sendAutoSms } from './autoSms';
 import { notifyAdmins } from './adminNotify';
