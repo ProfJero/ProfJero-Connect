@@ -323,6 +323,7 @@ export const AdminAlertSchema = z.object({
     'client_errors',
     'data_orders_review',
     'data_orders_held',
+    'data_verification_long',
     'email_failing',
     'subrequest_limit',
     'data_provider_paused',

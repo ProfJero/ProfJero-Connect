@@ -775,6 +775,41 @@ test.describe('customer app', () => {
     await page.request.get(`${API}/__test/mtn?number=0245550104&status=approved&policy=block`);
   });
 
+  test('wait for MTN verification: the exact warning and tick at checkout, then "Waiting for MTN verification" on the order page', async ({ page }) => {
+    await page.request.get(`${API}/__test/mtn?number=0245550106&status=not_approved&policy=dataplug_verification`);
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0245550106');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    const warning = page.getByTestId('number-warning');
+    await expect(warning).toContainText("This number isn't verified by MTN for data bundles yet. MTN verifies numbers in batches, so delivery can take several weeks.");
+    await expect(warning).toContainText("Please don't place another order for this number while it's waiting.");
+    const pay = page.getByRole('button', { name: 'Pay GH₵4.60' });
+    await expect(pay).toBeDisabled();
+    await page.getByLabel(/delivery can take several weeks while MTN verifies/).check();
+    await expect(pay).toBeEnabled();
+    await expect(page.getByText(/ordermart|dataplug/i)).toHaveCount(0);
+    expect(await axeViolations(page, 'verification warning')).toEqual([]);
+
+    const r = await page.request.post(`${API}/public/data/orders`, { headers: { 'Idempotency-Key': `verify-${Date.now()}-abcd` }, data: { bundleId: 'mtn_1gb', recipientNumber: '0245550106', acceptDeliveryRisk: true } });
+    expect(r.status()).toBe(201);
+    const id = (await r.json()).order.id as string;
+    await page.request.get(`${API}/__test/verifying?order=${id}`);
+    await page.goto(`${CUSTOMER_URL}/data/orders/${id}`);
+    await expect(page.getByRole('heading', { name: 'Waiting for MTN verification' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/delivered once the number is verified, or you'll get a full refund/)).toBeVisible();
+    await expect(page.getByRole('button', { name: /Cancel and refund/ })).toHaveCount(0);
+    await expect(page.getByText(/ordermart|dataplug/i)).toHaveCount(0);
+    expect(await axeViolations(page, 'verification order')).toEqual([]);
+
+    // One waiting order per number.
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0245550106');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    await expect(page.getByText(/already waiting/).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Pay GH₵4.60' })).toBeDisabled();
+    await page.request.get(`${API}/__test/mtn?number=0245550106&status=approved&policy=block`);
+  });
+
   test('signed-out visitors to the in-app data shop land in the open shop', async ({ page }) => {
     await page.goto(`${CUSTOMER_URL}/services/data`);
     await page.waitForURL(/\/data$/);

@@ -28,6 +28,8 @@ interface NumberCheck {
   needsConfirm: boolean;
   /** "Hold until approved": the order waits for MTN's approval after payment. */
   hold?: boolean;
+  /** "Wait for MTN verification": the order waits at the provider until MTN verifies the number. */
+  verify?: boolean;
   message: string | null;
 }
 
@@ -178,7 +180,7 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
     } catch (err) {
       // The number's approval changed since the check: show the same notice the check would.
       if (err instanceof ApiError && checkSig && (err.code === 'number_not_approved' || err.code === 'number_not_approved_confirm')) {
-        setNumberCheck({ sig: checkSig, result: { status: 'not_approved', canBuy: err.code !== 'number_not_approved', needsConfirm: err.code === 'number_not_approved_confirm', hold: /hold your order/.test(err.message), message: err.message } });
+        setNumberCheck({ sig: checkSig, result: { status: 'not_approved', canBuy: err.code !== 'number_not_approved', needsConfirm: err.code === 'number_not_approved_confirm', hold: /hold your order/.test(err.message), verify: /isn't verified by MTN/.test(err.message), message: err.message } });
       } else if (err instanceof ApiError && checkSig && err.code === 'number_already_waiting') {
         setNumberCheck({ sig: checkSig, result: { status: 'not_approved', canBuy: false, needsConfirm: false, message: err.message } });
       } else {
@@ -260,7 +262,7 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
               </p>
               {(numberBlocked || needsRisk) && (
                 <p className={cn('mt-1 text-[11px] font-semibold', numberBlocked ? 'text-rose-600 dark:text-rose-400' : 'text-amber-700 dark:text-amber-300')}>
-                  {numberBlocked ? 'MTN hasn\'t approved this number for data yet. See the order summary.' : check?.hold ? 'MTN hasn\'t approved this number yet: we can hold your order until it does. See the order summary.' : 'MTN hasn\'t confirmed this number for data yet. See the order summary before paying.'}
+                  {numberBlocked ? 'MTN hasn\'t approved this number for data yet. See the order summary.' : check?.verify ? 'This number isn\'t verified by MTN for data bundles yet. See the order summary before paying.' : check?.hold ? 'MTN hasn\'t approved this number yet: we can hold your order until it does. See the order summary.' : 'MTN hasn\'t confirmed this number for data yet. See the order summary before paying.'}
                 </p>
               )}
             </section>
@@ -393,7 +395,9 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
                     </p>
                     <label className="mt-2 flex items-start gap-2 text-[11px] font-semibold text-amber-900 dark:text-amber-100">
                       <input type="checkbox" checked={riskOk} onChange={(e) => setRiskOk(e.target.checked)} className="mt-0.5" />
-                      {check.hold
+                      {check.verify
+                        ? 'I understand delivery can take several weeks while MTN verifies this number, and I\'ll get a full refund if it can\'t be delivered'
+                        : check.hold
                         ? 'I agree to wait for MTN\'s approval. If it isn\'t approved in time, I\'ll be refunded in full automatically'
                         : 'I understand delivery may fail and I\'ll be refunded automatically'}
                     </label>

@@ -21,6 +21,7 @@
  *   GET  /__test/seed-year           sample sales over this year and last (yearly report screenshots)
  *   GET  /__test/mtn?number=&status=&policy=  MTN number approval (not_approved|approved) and checkout policy
  *   GET  /__test/awaiting?order=     mark an order paid and waiting for MTN's approval (trial rejected)
+ *   GET  /__test/verifying?order=    mark an order paid, at DataPlug, waiting for MTN verification (also lists two numbers)
  *   GET  /__test/stuck-sms?email=    a customer's (default Kofi's) send whose 4 results were lost ("unknown", no provider ID); returns its batch ID
  */
 import { createServer } from 'node:http';
@@ -179,6 +180,27 @@ createServer(async (req, res) => {
         cloud.put('settings/dataRouting', { ...cur, mtnNotApprovedPolicy: policy });
         resetSettingsCache();
       }
+      res.writeHead(200, cors).end('ok');
+      return;
+    }
+    if (url.pathname === '/__test/verifying') {
+      const id = url.searchParams.get('order') ?? '';
+      const o = cloud.get(`dataOrders/${id}`);
+      if (!o) { res.writeHead(404, cors).end('no order'); return; }
+      const now = Date.now();
+      const since = new Date(now - 3 * 86400_000).toISOString();
+      cloud.put(`dataOrders/${id}`, {
+        ...o,
+        paymentStatus: 'paid',
+        paymentConfirmedAt: since,
+        orderStatus: 'processing',
+        provider: 'dataplug',
+        mtnVerification: { since, providerStatus: 'waiting', checkedAt: new Date(now - 60 * 60_000).toISOString(), alertedAt: null },
+      });
+      cloud.put(`approvalWaits/${o.recipientNumber}`, { orderId: id, phone: o.recipientNumber, since, kind: 'verification' });
+      cloud.put(`mtnVerifyNumbers/${o.recipientNumber}`, { phone: o.recipientNumber, state: 'waiting', firstSeenAt: since, lastSeenAt: since, lastOrderId: id, orderCount: 1, waitingSince: since, sentToProviderAt: null, sentToProviderBy: null });
+      cloud.put('mtnVerifyNumbers/233245550199', { phone: '233245550199', state: 'refused', firstSeenAt: new Date(now - 86400_000).toISOString(), lastSeenAt: new Date(now - 86400_000).toISOString(), lastOrderId: 'pjd_x', orderCount: 1, waitingSince: null, sentToProviderAt: null, sentToProviderBy: null });
+      resetAlertsCache();
       res.writeHead(200, cors).end('ok');
       return;
     }

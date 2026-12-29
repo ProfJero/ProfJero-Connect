@@ -14,8 +14,10 @@ export function dataOrderStatus(o: DataOrder): { label: string; tone: BadgeTone 
       return { label: 'Waiting for MTN approval', tone: 'warning' };
     case 'failed':
       return { label: 'Refund in progress', tone: 'danger' };
-    case 'payment_confirmed':
     case 'processing':
+      if ((o as { verificationSince?: string | null }).verificationSince) return { label: 'Waiting for MTN verification', tone: 'warning' };
+      return { label: 'Pending', tone: 'warning' };
+    case 'payment_confirmed':
       // Paid and handed to the network: nothing for the buyer to wait on.
       return { label: 'Pending', tone: 'warning' };
     case 'pending_payment':

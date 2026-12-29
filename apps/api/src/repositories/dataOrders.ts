@@ -80,6 +80,9 @@ function parse(id: string, d: Record<string, unknown>): DataOrder {
     routing: (d.routing as Record<string, unknown> | null) ?? null,
     numberCheck: (d.numberCheck as DataOrder['numberCheck']) ?? null,
     approvalWait: (d.approvalWait as DataOrder['approvalWait']) ?? null,
+    mtnVerification: (d.mtnVerification as DataOrder['mtnVerification']) ?? null,
+    verifySms: (d.verifySms as DataOrder['verifySms']) ?? null,
+    verifySmsPending: d.verifySmsPending === true,
     manualDelivery: (d.manualDelivery as { by: string; at: string; note: string } | null) ?? null,
     providerConfirmPending: d.providerConfirmPending === true,
     providerConfirmedAt: (d.providerConfirmedAt as string | null) ?? null,
@@ -190,6 +193,8 @@ export async function listOrdersPendingReconciliation(
   env: Env,
   olderThanMinutes: number,
   limit: number,
+  /** Page on from this updatedAt (exclusive). */
+  after?: string,
 ): Promise<DataOrder[]> {
   const cutoff = new Date(Date.now() - olderThanMinutes * 60 * 1000).toISOString();
   const docs = await firestoreQuery(
@@ -198,6 +203,7 @@ export async function listOrdersPendingReconciliation(
     [
       { field: 'orderStatus', op: 'EQUAL', value: 'processing' },
       { field: 'updatedAt', op: 'LESS_THAN', value: cutoff },
+      ...(after ? [{ field: 'updatedAt', op: 'GREATER_THAN' as const, value: after }] : []),
     ],
     {
       orderBy: { field: 'updatedAt', direction: 'ASCENDING' },

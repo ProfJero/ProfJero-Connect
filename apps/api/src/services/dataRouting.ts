@@ -173,9 +173,13 @@ export async function chooseProviders(env: Env, order: DataOrder, skip: Set<Data
   const candidates: RoutingCandidate[] = [];
   const eligible: EligibleProvider[] = [];
   let charges: Map<string, ObservedCharge> | undefined;
+  // An MTN number not verified yet: only DataPlug's normal "mtn" network holds the order until MTN verifies it.
+  const verify = order.numberCheck?.verify === true;
+  const rs: DataRoutingSettings = verify ? { ...s, dataplugMtnNetwork: 'mtn' } : s;
   for (const id of s.priority) {
     const c: RoutingCandidate = { provider: id, eligible: false, reason: '', packageCode: null, costGhs: null };
     candidates.push(c);
+    if (verify && id !== 'dataplug') { c.reason = 'MTN number not verified yet: DataPlug only'; continue; }
     if (skip.has(id)) { c.reason = 'Did not take the order just now'; continue; }
     if (!s.providers[id].enabled) { c.reason = 'Switched off'; continue; }
     if (!DATA_PROVIDERS[id].configured(env)) { c.reason = 'No API key configured'; continue; }
@@ -185,7 +189,10 @@ export async function chooseProviders(env: Env, order: DataOrder, skip: Set<Data
     if (guard.open) { c.reason = `Circuit open: ${guard.openReason ?? 'paused'}`; continue; }
     if (!tried.includes(id) && tried.length >= s.maxProvidersPerOrder) { c.reason = `Already tried ${tried.length} provider(s) (limit ${s.maxProvidersPerOrder})`; continue; }
     if (!bundle) { c.reason = 'Bundle not found'; continue; }
-    const pkg = resolvePackage(bundle, id, (await getProviderPackages(env, id)).packages, overrides[id], s);
+    const pkgs = (await getProviderPackages(env, id)).packages;
+    // A hand-picked package on another network (e.g. MTN Express) isn't used for verification orders.
+    const ov = verify && overrides[id] && overrides[id] !== 'none' && pkgs.find((x) => x.code === overrides[id])?.network.toLowerCase() !== 'mtn' ? undefined : overrides[id];
+    const pkg = resolvePackage(bundle, id, pkgs, ov, rs);
     if (!pkg) { c.reason = 'Bundle not offered (no package mapped)'; continue; }
     c.packageCode = pkg.code;
     // Route on what the provider really charges for this package lately; its list price until there are orders.

@@ -85,6 +85,7 @@ const RULES: ActionRule[] = [
   { method: 'POST', pattern: /^\/admin\/pricing\/(\w+)\/packages$/, action: 'Created package', category: 'pricing' },
   { method: 'PATCH', pattern: /^\/admin\/pricing\/packages\/([^/]+)$/, action: 'Updated package', category: 'pricing' },
   { method: 'POST', pattern: /^\/admin\/pricing\/bootstrap\/(\w+)$/, action: 'Bootstrapped pricing', category: 'pricing' },
+  { method: 'POST', pattern: /^\/admin\/providers\/data\/routing\/verification\/mark-sent$/, action: 'Marked MTN verification numbers sent to DataPlug', category: 'providers' },
   { method: 'POST', pattern: /^\/admin\/providers\/data\/orders\/([^/]+)\/mark-refunded$/, action: 'Marked data order refunded manually', category: 'payments' },
   { method: 'POST', pattern: /^\/admin\/providers\/data\/orders\/([^/]+)\/mark-replaced$/, action: 'Resolved data order: replaced manually (no refund)', category: 'payments' },
   { method: 'POST', pattern: /^\/admin\/providers\/data\/orders\/([^/]+)\/refund$/, action: 'Refunded data order', category: 'payments' },

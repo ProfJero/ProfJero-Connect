@@ -308,8 +308,11 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     f.unaryFilter ? { field: f.unaryFilter.field, op: f.unaryFilter.op, value: { nullValue: null } } : f.fieldFilter!;
   const whereFilters = (w: (RawFilter & { compositeFilter?: { filters: RawFilter[] } }) | undefined): FieldFilter[] =>
     !w ? [] : w.compositeFilter ? w.compositeFilter.filters.map(unwrap) : [unwrap(w)];
+  /** Like Firestore, "a.b" reads a field inside a map. */
+  const fieldAt = (data: Record<string, unknown>, path: string): unknown =>
+    path.split('.').reduce<unknown>((v, k) => (v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined), data);
   const matches = (data: Record<string, unknown>, f: FieldFilter) => {
-    const actual = data[f.field.fieldPath];
+    const actual = fieldAt(data, f.field.fieldPath);
     const expected = decodeValue(f.value);
     if (f.op === 'IS_NULL') return actual === null;
     // Like Firestore: range filters only match values of the same type (a null never matches a string range).

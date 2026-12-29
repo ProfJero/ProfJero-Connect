@@ -1,6 +1,6 @@
 import { publicMemo } from '../lib/publicMemo';
 import { gatewayStatusOf } from '../providers/paystackClient';
-import { checkNumberForNetwork, waitingOrderFor } from '../services/numberCheck';
+import { checkNumberForNetwork, NUMBER_ALREADY_WAITING_MESSAGE, waitingOrderFor } from '../services/numberCheck';
 import { getBundle } from '../repositories/dataBundles';
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
@@ -251,10 +251,16 @@ router.post('/data/check-number', async (c) => {
   const r = await checkNumberForNetwork(c.env, phone, bundle.network, { trigger: 'number-check' });
   c.header('Cache-Control', 'no-store');
   // Hold until approved: one waiting order per number.
-  if (r.status === 'not_approved' && r.policy === 'hold_until_approved' && (await waitingOrderFor(c.env, normalizePhone(phone)))) {
-    return c.json({ status: r.status, canBuy: false, needsConfirm: false, hold: false, message: 'An order for this number is already waiting for MTN\'s approval. We\'ll send it as soon as the number is approved, so there\'s no need to buy again.' });
+  const waits = r.status === 'not_approved' && (r.policy === 'hold_until_approved' || r.policy === 'dataplug_verification');
+  if (waits && (await waitingOrderFor(c.env, normalizePhone(phone)))) {
+    return c.json({ status: r.status, canBuy: false, needsConfirm: false, hold: false, verify: false, message: r.policy === 'dataplug_verification' ? NUMBER_ALREADY_WAITING_MESSAGE : 'An order for this number is already waiting for MTN\'s approval. We\'ll send it as soon as the number is approved, so there\'s no need to buy again.' });
   }
-  return c.json({ status: r.status, canBuy: r.canBuy, needsConfirm: r.needsConfirm, hold: r.status === 'not_approved' && r.policy === 'hold_until_approved', message: r.message });
+  return c.json({
+    status: r.status, canBuy: r.canBuy, needsConfirm: r.needsConfirm,
+    hold: r.status === 'not_approved' && r.policy === 'hold_until_approved',
+    verify: r.status === 'not_approved' && r.policy === 'dataplug_verification',
+    message: r.message,
+  });
 });
 
 /**
@@ -284,7 +290,9 @@ router.post('/data/check-mtn-number', async (c) => {
     : r.status === 'not_approved'
       ? waiting
         ? 'Not approved yet. An order for this number is already waiting: we\'ll send it as soon as MTN approves the number.'
-        : r.policy === 'hold_until_approved'
+        : r.policy === 'dataplug_verification'
+          ? 'Not verified yet. MTN verifies numbers in batches, so it can take several weeks. You can still buy now: the order is delivered once MTN verifies the number, or you get a full refund if it can\'t be delivered.'
+          : r.policy === 'hold_until_approved'
           ? 'Not approved yet. This is common with new SIMs. You can still buy now: we\'ll hold the order and send it as soon as MTN approves the number, or refund you in full.'
           : r.policy === 'allow_with_warning'
             ? 'Not approved yet. This is common with new SIMs. You can still buy, but delivery may fail; you\'d be refunded in full automatically.'

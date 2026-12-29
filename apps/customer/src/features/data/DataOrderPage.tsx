@@ -145,6 +145,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
   const paid = order.paymentStatus === 'paid';
   const sending = paid && (order.orderStatus === 'payment_confirmed' || order.orderStatus === 'processing');
   const waiting = order.orderStatus === 'awaiting_approval';
+  const verifying = order.orderStatus === 'processing' && Boolean((order as { verificationSince?: string | null }).verificationSince);
   const delayed = order.orderStatus === 'on_hold' || waiting;
   const delivered = order.orderStatus === 'delivered';
   const failedOrRefunded = order.orderStatus === 'failed' || order.orderStatus === 'refunded';
@@ -158,6 +159,8 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
         ? 'Not delivered'
         : unpaidFinal
           ? 'Payment not completed'
+          : verifying
+            ? 'Waiting for MTN verification'
           : waiting
             ? 'Waiting for MTN approval'
             : delayed
@@ -168,7 +171,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
 
   const steps: Array<{ label: string; icon: typeof CreditCard; state: 'done' | 'active' | 'todo' | 'bad' }> = [
     { label: 'Paid', icon: CreditCard, state: paid ? 'done' : unpaidFinal ? 'bad' : 'active' },
-    { label: waiting ? 'Waiting for MTN' : delayed ? 'Delayed' : 'Pending', icon: Hourglass, state: delivered || failedOrRefunded ? (delivered ? 'done' : 'bad') : sending || delayed ? 'active' : 'todo' },
+    { label: waiting || verifying ? 'Waiting for MTN' : delayed ? 'Delayed' : 'Pending', icon: Hourglass, state: delivered || failedOrRefunded ? (delivered ? 'done' : 'bad') : sending || delayed ? 'active' : 'todo' },
     { label: order.orderStatus === 'refunded' ? 'Refunded' : 'Delivered', icon: order.orderStatus === 'refunded' ? RotateCcw : Wifi, state: delivered || order.orderStatus === 'refunded' ? 'done' : 'todo' },
   ];
 

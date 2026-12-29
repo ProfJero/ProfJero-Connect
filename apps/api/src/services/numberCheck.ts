@@ -24,7 +24,7 @@ export interface NumberCheck {
   /** What the buyer is told (no provider names). */
   message: string | null;
   /** Admin policy for not-approved numbers. */
-  policy: 'block' | 'allow_with_warning' | 'hold_until_approved';
+  policy: 'block' | 'allow_with_warning' | 'hold_until_approved' | 'dataplug_verification';
   /** May the buyer go ahead? (false only for invalid, or not approved when blocked) */
   canBuy: boolean;
   /** Must the buyer tick "I understand delivery may fail" first? */
@@ -42,6 +42,10 @@ export const NOT_APPROVED_BLOCK_MESSAGE =
   'MTN hasn\'t approved this number for data bundles yet, so a bundle can\'t be delivered to it right now. This usually happens with new SIMs. Please try again later or use another MTN number.';
 export const NOT_APPROVED_HOLD_MESSAGE =
   'MTN hasn\'t approved this number for data bundles yet (common with new SIMs). You can still pay now: we\'ll hold your order, keep checking, and send the bundle as soon as MTN approves the number. If it isn\'t approved within the waiting time, you\'ll be refunded in full automatically.';
+export const NOT_VERIFIED_WAIT_MESSAGE =
+  'This number isn\'t verified by MTN for data bundles yet. MTN verifies numbers in batches, so delivery can take several weeks. Your order will be delivered once your number is verified, or you\'ll get a full refund if it can\'t be delivered. Please don\'t place another order for this number while it\'s waiting.';
+export const NUMBER_ALREADY_WAITING_MESSAGE =
+  'An order for this number is already waiting for MTN to verify the number. It will be delivered once the number is verified, so please don\'t place another order for it.';
 export const NOT_APPROVED_WARNING_MESSAGE =
   'MTN hasn\'t confirmed this number for data bundles yet (common with new SIMs). You can still buy, but delivery may fail. If it does, you\'ll be refunded in full automatically.';
 
@@ -73,7 +77,10 @@ function shape(status: NumberCheckStatus, policy: NumberCheck['policy'], checked
     message: status === 'invalid'
       ? 'Enter a valid Ghana mobile number, e.g. 024 123 4567.'
       : notApproved
-        ? (policy === 'block' ? NOT_APPROVED_BLOCK_MESSAGE : policy === 'hold_until_approved' ? NOT_APPROVED_HOLD_MESSAGE : NOT_APPROVED_WARNING_MESSAGE)
+        ? (policy === 'block' ? NOT_APPROVED_BLOCK_MESSAGE
+          : policy === 'hold_until_approved' ? NOT_APPROVED_HOLD_MESSAGE
+          : policy === 'dataplug_verification' ? NOT_VERIFIED_WAIT_MESSAGE
+          : NOT_APPROVED_WARNING_MESSAGE)
         : null,
   };
 }
@@ -130,7 +137,7 @@ export async function requireNumberCanReceive(
   phone: string,
   network: string,
   acceptDeliveryRisk: boolean | undefined,
-): Promise<{ status: NumberCheckStatus; checkedAt: string | null; acceptedRisk: boolean; hold?: boolean }> {
+): Promise<{ status: NumberCheckStatus; checkedAt: string | null; acceptedRisk: boolean; hold?: boolean; verify?: boolean }> {
   const r = await checkNumberForNetwork(env, phone, network);
   if (r.status === 'not_approved') {
     if (r.policy === 'block') throw new DomainError(NOT_APPROVED_BLOCK_MESSAGE, 422, 'number_not_approved');
@@ -141,6 +148,12 @@ export async function requireNumberCanReceive(
       }
       if (!acceptDeliveryRisk) throw new DomainError(NOT_APPROVED_HOLD_MESSAGE, 409, 'number_not_approved_confirm');
       return { status: r.status, checkedAt: r.checkedAt, acceptedRisk: true, hold: true };
+    }
+    if (r.policy === 'dataplug_verification') {
+      // One active order per number: it is delivered once MTN verifies the number.
+      if (await waitingOrderFor(env, normalizePhone(phone))) throw new DomainError(NUMBER_ALREADY_WAITING_MESSAGE, 409, 'number_already_waiting');
+      if (!acceptDeliveryRisk) throw new DomainError(NOT_VERIFIED_WAIT_MESSAGE, 409, 'number_not_approved_confirm');
+      return { status: r.status, checkedAt: r.checkedAt, acceptedRisk: true, verify: true };
     }
     if (!acceptDeliveryRisk) throw new DomainError(NOT_APPROVED_WARNING_MESSAGE, 409, 'number_not_approved_confirm');
   }

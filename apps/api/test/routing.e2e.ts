@@ -1460,4 +1460,159 @@ await step('OrderMart and DataPlug balances are checked hourly by the 15-minute 
   await routing({ providers: providersCfg(true, true) });
 });
 
+// =====================================================================
+section('Unverified MTN numbers: send to DataPlug and wait for MTN verification');
+// =====================================================================
+{
+  const { resetAlertsCache } = await import('../src/services/alerts');
+  const { VERIFY_SMS } = await import('../src/services/mtnVerification');
+  const NOT_VERIFIED = 'This number isn\'t verified by MTN for data bundles yet. MTN verifies numbers in batches, so delivery can take several weeks. Your order will be delivered once your number is verified, or you\'ll get a full refund if it can\'t be delivered. Please don\'t place another order for this number while it\'s waiting.';
+  const omPurchases = () => cloud.ordermart.requests.filter((r) => r.startsWith('POST /orders')).length;
+  const lastDp = () => cloud.dataplug.orders[cloud.dataplug.orders.length - 1];
+  await routing({ mode: 'priority', priority: ['ordermart', 'dataplug', 'elitedata'], providers: providersCfg(true, true), mtnNotApprovedPolicy: 'dataplug_verification', dataplugMtnNetwork: 'mtn_express', smartShadow: false });
+  clearRoutingMemo();
+  cloud.ordermart.mode = 'processing';
+  cloud.dataplug.mode = 'processing';
+  let vid = '';
+
+  await step('verification policy: the exact warning, a tick before paying, and the order records it', async () => {
+    cloud.ordermart.approvals.set('0241239001', 'not_approved');
+    const chk = await checkNumber('0241239001', 'mtn_1gb', '10.9.9.1');
+    assert.deepEqual([chk.body.status, chk.body.canBuy, chk.body.needsConfirm, chk.body.verify], ['not_approved', true, true, true]);
+    assert.equal(chk.body.message, NOT_VERIFIED);
+    assert.ok(!/ordermart|dataplug|elitedata/i.test(JSON.stringify(chk.body)));
+    const no = await startOrder('mtn_1gb', '0241239001');
+    assert.equal(no.body.error.code, 'number_not_approved_confirm');
+    const yes = await startOrder('mtn_1gb', '0241239001', { acceptDeliveryRisk: true });
+    assert.equal(yes.status, 201, JSON.stringify(yes.body));
+    vid = yes.body.order.id;
+    assert.equal((order(vid).numberCheck as { verify: boolean }).verify, true);
+  });
+
+  await step('after payment: sent only to DataPlug\'s normal "mtn" network (never OrderMart or MTN Express); one active order per number', async () => {
+    const om = omPurchases();
+    const dp = cloud.dataplug.purchases.length;
+    await paidWebhook(vid);
+    assert.equal(omPurchases(), om, 'never OrderMart');
+    assert.equal(cloud.dataplug.purchases.length, dp + 1);
+    assert.equal(cloud.dataplug.purchases[cloud.dataplug.purchases.length - 1].network, 'mtn', 'normal MTN, not MTN Express');
+    assert.deepEqual([order(vid).orderStatus, order(vid).provider], ['processing', 'dataplug']);
+    assert.equal(cloud.get('approvalWaits/233241239001')?.orderId, vid);
+    const routingNote = JSON.stringify(order(vid).routing);
+    assert.match(routingNote, /DataPlug only/);
+    const second = await startOrder('mtn_1gb', '0241239001', { acceptDeliveryRisk: true });
+    assert.equal(second.status, 409, JSON.stringify(second.body));
+    assert.equal(second.body.error.code, 'number_already_waiting');
+  });
+
+  await step('DataPlug "waiting" / "unverified": Waiting for MTN verification, never refunded on our timer, checked about every 6 hours', async () => {
+    const dpo = lastDp();
+    dpo.status = 'waiting';
+    const w = await dpEvent({ order_id: dpo.order_id, status: 'waiting', previous_status: 'processing', phone: dpo.phone, network: 'mtn', size_gb: 1, amount: dpo.amount, refunded: false });
+    assert.equal(w.status, 200, JSON.stringify(w.body));
+    const o = order(vid);
+    assert.equal(o.orderStatus, 'processing');
+    assert.equal((o.mtnVerification as { providerStatus: string }).providerStatus, 'waiting');
+    const pub = await call('GET', '/admin/providers/data/routing/verification', { token: viewer });
+    assert.equal(pub.status, 200);
+    assert.ok(pub.body.numbers.some((n: { phone: string; state: string }) => n.phone === '233241239001' && n.state === 'waiting'));
+    // The 15-minute check skips it while recently checked...
+    const { reconcileDataOrders } = await import('../src/services/dataOrders');
+    age(vid, 30);
+    cloud.put(`dataOrders/${vid}`, { ...order(vid), mtnVerification: { ...(order(vid).mtnVerification as object), checkedAt: new Date(Date.now() - 60 * 60_000).toISOString() } });
+    const tracksOf = () => cloud.dataplug.requests.filter((r) => r.startsWith('GET /track-order') && r.endsWith(`reference=${dpo.order_id}`)).length;
+    let tracks = tracksOf();
+    freshGuards();
+    await reconcileDataOrders(h.env);
+    assert.equal(tracksOf(), tracks, 'not asked again within 6 hours');
+    // ...and asks again after 6 hours ("unverified" is still waiting).
+    dpo.status = 'unverified';
+    cloud.put(`dataOrders/${vid}`, { ...order(vid), mtnVerification: { ...(order(vid).mtnVerification as object), checkedAt: new Date(Date.now() - 7 * 3600_000).toISOString() } });
+    tracks = tracksOf();
+    freshGuards();
+    await reconcileDataOrders(h.env);
+    assert.equal(tracksOf(), tracks + 1);
+    assert.equal(order(vid).orderStatus, 'processing');
+    assert.equal((order(vid).mtnVerification as { providerStatus: string }).providerStatus, 'unverified');
+    // Held orders past any hold window are not refunded: it isn't on hold.
+    const { processHeldOrders } = await import('../src/services/dataOrders');
+    const refunds = cloud.refunds.length;
+    await processHeldOrders(h.env);
+    assert.equal(cloud.refunds.length, refunds);
+  });
+
+  await step('over 14 days: a bell alert, and one email from the daily job', async () => {
+    cloud.put(`dataOrders/${vid}`, { ...order(vid), mtnVerification: { ...(order(vid).mtnVerification as object), since: new Date(Date.now() - 15 * 86400_000).toISOString(), alertedAt: null } });
+    resetAlertsCache();
+    const bell = await call('GET', '/admin/alerts', { token: root });
+    const a = bell.body.alerts.find((x: { type: string }) => x.type === 'data_verification_long');
+    assert.ok(a, JSON.stringify(bell.body.alerts.map((x: { type: string }) => x.type)));
+    assert.equal(a.count, 1);
+    const { emailLongVerificationWaits } = await import('../src/services/mtnVerification');
+    const before = cloud.emails.length;
+    assert.equal(await emailLongVerificationWaits(h.env), 1);
+    assert.equal(await emailLongVerificationWaits(h.env), 0, 'once per order');
+    assert.ok(cloud.emails.slice(before).some((e) => /waiting for MTN verification over 14 days/.test(e.subject)));
+  });
+
+  await step('DataPlug reports failed: refunded in full, never handed to OrderMart; the number can be ordered again', async () => {
+    const dpo = lastDp();
+    dpo.status = 'failed';
+    const om = omPurchases();
+    await dpEvent({ order_id: dpo.order_id, status: 'failed', previous_status: 'unverified', phone: dpo.phone, network: 'mtn', size_gb: 1, amount: dpo.amount, refunded: true });
+    assert.equal(order(vid).orderStatus, 'refunded');
+    assert.equal(omPurchases(), om, 'no other provider');
+    const again = await startOrder('mtn_1gb', '0241239001', { acceptDeliveryRisk: true });
+    assert.equal(again.status, 201, `a final order no longer holds the number: ${JSON.stringify(again.body)}`);
+  });
+
+  await step('NUMBER_BLOCKED: refunded straight away, the exact text to the number (no filtered words), noted for verification; within 35 requests', async () => {
+    cloud.ordermart.approvals.set('0241239002', 'not_approved');
+    const r = await startOrder('mtn_1gb', '0241239002', { acceptDeliveryRisk: true });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const id = r.body.order.id;
+    cloud.dataplug.mode = 'blocked';
+    const sms = cloud.provider.messages.length;
+    const raw = JSON.stringify({ event: 'charge.success', data: { reference: id, amount: cloud.gatewayAmounts.get(id) ?? 0, currency: 'GHS', status: 'success' } });
+    const w = await call('POST', '/webhooks/paystack', { raw, env: { SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' }, headers: { 'x-paystack-signature': createHmac('sha512', PAYSTACK_SECRET).update(raw).digest('hex') } });
+    await drainHandoffs();
+    assert.ok(Number(w.headers.get('x-subrequests')) <= 35, `payment confirmation used ${w.headers.get('x-subrequests')} requests`);
+    cloud.dataplug.mode = 'processing';
+    const o = order(id);
+    assert.equal(o.orderStatus, 'refunded');
+    assert.equal(o.rejectionReason, VERIFY_SMS);
+    // The text goes in the same run when there's room; otherwise the hourly job sends it.
+    const { sendPendingVerifySms } = await import('../src/services/mtnVerification');
+    const inline = cloud.provider.messages.slice(sms).filter((m) => m.message === VERIFY_SMS).length;
+    const arkesel = { ...h.env, SMS_PROVIDER: 'arkesel', ARKESEL_API_KEY: 'k' } as Env;
+    const later = await sendPendingVerifySms(arkesel);
+    assert.equal(inline + later, 1, 'exactly one text');
+    assert.equal(await sendPendingVerifySms(arkesel), 0, 'never twice');
+    const texts = cloud.provider.messages.slice(sms).filter((m) => m.message === VERIFY_SMS);
+    assert.equal(texts.length, 1, JSON.stringify(cloud.provider.messages.slice(sms)));
+    assert.deepEqual(texts[0].to, ['233241239002']);
+    assert.ok(!/data|money|refund|\dGB/i.test(VERIFY_SMS));
+    assert.ok((order(id).verifySms as { sentAt: string | null }).sentAt);
+    assert.equal(order(id).verifySmsPending, false);
+    const list = await call('GET', '/admin/providers/data/routing/verification', { token: root });
+    assert.ok(list.body.numbers.some((n: { phone: string; state: string }) => n.phone === '233241239002' && n.state === 'refused'), JSON.stringify(list.body.numbers));
+  });
+
+  await step('verification list: "Mark as sent to DataPlug" (operators only, audited); cancelling can\'t be switched on yet', async () => {
+    const denied = await call('POST', '/admin/providers/data/routing/verification/mark-sent', { token: viewer, body: { phones: ['233241239002'] } });
+    assert.equal(denied.status, 403);
+    const ok = await call('POST', '/admin/providers/data/routing/verification/mark-sent', { token: root, body: { phones: ['233241239002', 'nope'] } });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.marked, 1);
+    assert.ok(cloud.get('mtnVerifyNumbers/233241239002')!.sentToProviderAt);
+    const cur = await call('GET', '/admin/settings', { token: root });
+    const bad = await call('PUT', '/admin/settings/dataRouting', { token: root, body: { ...cur.body.settings.dataRouting, verificationCancelEnabled: true } });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error.message, /cancellation API/);
+  });
+
+  await routing({ mtnNotApprovedPolicy: 'block', dataplugMtnNetwork: 'mtn', priority: ['ordermart', 'dataplug', 'elitedata'] });
+  clearRoutingMemo();
+}
+
 finish('Routing suite');
