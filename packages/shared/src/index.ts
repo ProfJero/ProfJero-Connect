@@ -8,6 +8,7 @@ export * from './schemas/dashboard';
 export * from './schemas/senderId';
 export * from './lib/smsSegments';
 export * from './lib/template';
+export * from './lib/orderRef';
 export * from './schemas/v1';
 export * from './schemas/pricing';
 export * from './schemas/payment';

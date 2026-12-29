@@ -1,3 +1,5 @@
+import { parseOrderRef } from '@profjero/shared';
+import { resolveOrderId } from '../services/orderRefs';
 import { publicMemo } from '../lib/publicMemo';
 import { gatewayStatusOf } from '../providers/paystackClient';
 import { checkNumberForNetwork, NUMBER_ALREADY_WAITING_MESSAGE, waitingOrderFor } from '../services/numberCheck';
@@ -362,6 +364,7 @@ router.post('/data/orders/:id/refresh', async (c) => {
 function toTracked(o: DataOrder): TrackedDataOrder {
   return {
     id: o.id,
+    ref: o.ref ?? null,
     bundleLabel: o.bundleLabel,
     network: o.network,
     size: o.size,
@@ -383,13 +386,27 @@ router.get('/data/track', async (c) => {
   if (!q) throw new HTTPException(400, { message: 'Enter an order ID or a phone number.' });
   await durableLimit(c.env, `track:${clientIp(c)}`, 30, 600, 'tracking lookups');
 
+  // A short reference (PJD-2612-0001) is easy to guess, so it only finds an
+  // order together with the phone number it was for. A wrong number and an
+  // unknown reference look the same.
+  const ref = parseOrderRef(q);
+  if (ref) {
+    if (!ref.startsWith('PJD-')) throw new HTTPException(400, { message: 'That reference isn\'t a data order. Data orders start with PJD-.' });
+    const phoneIn = normalizePhone((c.req.query('phone') ?? '').trim());
+    if (!phoneIn.startsWith('233') || phoneIn.length !== 12 || !isValidNormalizedPhone(phoneIn)) {
+      throw new HTTPException(400, { message: 'Enter the phone number the order was for, too.' });
+    }
+    const id = await resolveOrderId(c.env, 'dataOrders', ref);
+    const order = id ? await getOrder(c.env, id) : null;
+    return c.json({ orders: order && order.recipientNumber === phoneIn && order.paymentStatus === 'paid' ? [toTracked(order)] : [] });
+  }
   if (q.toLowerCase().startsWith('pjd_')) {
     const order = await getOrder(c.env, ORDER_ID_RE.test(q.toLowerCase()) ? q.toLowerCase() : '');
     return c.json({ orders: order ? [toTracked(order)] : [] });
   }
   const phone = normalizePhone(q);
   if (!phone.startsWith('233') || phone.length !== 12 || !isValidNormalizedPhone(phone)) {
-    throw new HTTPException(400, { message: 'Enter a valid Ghana number (e.g. 024 123 4567) or an order ID (starts with pjd_).' });
+    throw new HTTPException(400, { message: 'Enter a valid Ghana number (e.g. 024 123 4567) or your order reference (e.g. PJD-2612-0001).' });
   }
   const orders = (await listOrdersForRecipient(c.env, phone, 20))
     .filter((o) => o.paymentStatus === 'paid')

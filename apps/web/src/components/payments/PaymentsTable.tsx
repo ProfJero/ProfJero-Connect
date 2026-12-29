@@ -140,7 +140,7 @@ export function PaymentsTable({
                     className="py-3 px-3 font-mono text-[11px] text-slate-700 whitespace-nowrap"
                     title={p.reference}
                   >
-                    {shortRef(p.reference)}
+                    {p.ref ?? shortRef(p.reference)}
                   </td>
                   <td className="py-3 px-3 whitespace-nowrap">
                     <div className="font-medium text-slate-800">{date}</div>

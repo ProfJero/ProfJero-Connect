@@ -17,6 +17,8 @@ export type PaymentProvider = z.infer<typeof PaymentProviderSchema>;
 
 export const PaymentSchema = z.object({
   reference: z.string(),
+  /** Short reference shown to people (PJS-2612-0001); absent on older payments. */
+  ref: z.string().nullable().optional(),
   provider: PaymentProviderSchema,
   projectId: z.string(),
   /** Populated when the payment was created from a package. */

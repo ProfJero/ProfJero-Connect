@@ -95,6 +95,8 @@ export type CheckerHistoryEntry = z.infer<typeof CheckerHistorySchema>;
 
 export interface CheckerOrder {
   id: string;
+  /** Short reference shown to people (PJC-2612-0001); absent on older orders. */
+  ref?: string | null;
   projectId: string;
   customerUid: string;
   guest: boolean;
@@ -155,6 +157,8 @@ export interface CheckerOrder {
 /** What a buyer (or tracking) sees: no PINs, costs, keys or provider details. */
 export interface CustomerCheckerOrder {
   id: string;
+  /** Short reference shown to people (PJC-2612-0001); absent on older orders. */
+  ref?: string | null;
   exam: CheckerExam;
   examName: string;
   quantity: number;
@@ -213,6 +217,7 @@ export const CheckerAccessInputSchema = z.object({ key: z.string().min(16).max(1
 
 /** "Find my checker": the order ID plus the phone number used at purchase. */
 export const FindCheckerInputSchema = z.object({
-  orderId: z.string().trim().toLowerCase().max(40),
+  /** The long order ID or the short reference (PJC-2612-0001). */
+  orderId: z.string().trim().max(40),
   phone: z.string().trim().min(9).max(20),
 });

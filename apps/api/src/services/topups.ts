@@ -21,6 +21,7 @@ import type { Env } from '../types/env';
 export function toPublicPayment(p: Payment) {
   return {
     reference: p.reference,
+    ref: p.ref ?? null,
     packageId: p.packageId,
     units: p.units,
     amountGhs: p.amountPesewas / 100,
@@ -68,6 +69,7 @@ export async function listProjectPayments(env: Env, projectId: string) {
   const payments: PublicPayment[] = docs
     .map((d) => ({
       reference: d.id,
+      ref: typeof d.data.ref === 'string' ? d.data.ref : null,
       packageId: (d.data.packageId as string | null) ?? null,
       units: Number(d.data.units ?? 0),
       amountGhs: Number(d.data.amountPesewas ?? 0) / 100,

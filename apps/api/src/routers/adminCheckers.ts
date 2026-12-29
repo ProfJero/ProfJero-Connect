@@ -1,3 +1,4 @@
+import { resolveOrderId } from '../services/orderRefs';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
@@ -119,6 +120,13 @@ router.get('/', READERS, async (c) => {
 router.get('/orders', READERS, async (c) => {
   const status = c.req.query('status') ?? '';
   const { payments } = await getSettings(c.env);
+  // One order by short reference (PJC-2612-0001) or long ID, however old.
+  const lookup = (c.req.query('q') ?? '').trim();
+  if (lookup) {
+    const id = await resolveOrderId(c.env, 'checkerOrders', lookup);
+    const o = id ? await getCheckerOrder(c.env, id) : null;
+    return c.json({ orders: o ? [adminView(o, payments.gatewayFeePercent)] : [] });
+  }
   let orders = await listRecentCheckerOrders(c.env, 300);
   if (status === 'refunds') orders = orders.filter((o) => o.refundError && o.orderStatus !== 'refunded');
   else if (status === 'sms') orders = orders.filter((o) => o.smsFailed);

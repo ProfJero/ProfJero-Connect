@@ -67,6 +67,7 @@ export function PaymentsPage() {
       if (!needle) return true;
       return (
         p.reference.toLowerCase().includes(needle) ||
+        (p.ref ?? '').toLowerCase().replace(/-/g, '').includes(needle.replace(/[\s-]/g, '')) ||
         (p.customerEmail ?? '').toLowerCase().includes(needle)
       );
     });

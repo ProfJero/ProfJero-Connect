@@ -1590,4 +1590,49 @@ await step('this month: settled days come from a stored running total, only the 
   assert.ok(cloud.get(`reportMonths/${k}-sofar`)?.json, 'and stored again');
 });
 
+
+await step('short order references: PJD-YYMM-NNNN, never repeated (even at the same moment), tracked only with the phone, found by admin search', async () => {
+  cloud.dataProvider.mode = 'live';
+  const month = new Date().toISOString().slice(2, 7).replace('-', '');
+  // Six checkouts at the same moment: six different numbers, no gaps from clashes.
+  const nums = ['0249970001', '0249970002', '0249970003', '0249970004', '0249970005', '0249970006'];
+  const made = await Promise.all(nums.map((n, i) => guestBuy({ bundleId: 'mtn_1gb', recipientNumber: n }, ikey(), `10.9.7.${i + 1}`)));
+  for (const r of made) assert.equal(r.status, 201, JSON.stringify(r.body));
+  const refs = made.map((r) => String(r.body.order.ref));
+  for (const ref of refs) assert.match(ref, new RegExp(`^PJD-${month}-\\d{4}$`));
+  assert.equal(new Set(refs).size, refs.length, 'every order has its own number');
+  const ns = refs.map((r) => Number(r.slice(-4))).sort((a, b) => a - b);
+  assert.equal(ns[ns.length - 1] - ns[0], ns.length - 1, 'consecutive numbers');
+  // The long ID is still the key everywhere; the reference is stored beside it.
+  const first = made[0].body.order;
+  assert.ok(first.id.startsWith('pjd_'));
+  assert.equal(cloud.get(`dataOrders/${first.id}`)!.ref, first.ref);
+
+  // A next-month counter starts again at 0001.
+  const { allocateOrderRef } = await import('../src/services/orderRefs');
+  const next = await allocateOrderRef(h.env, 'data', new Date(Date.UTC(2031, 0, 15)));
+  assert.equal(next, 'PJD-3101-0001');
+
+  // Public tracking: a reference alone (easy to guess) shows nothing; it needs the right phone.
+  await paidWebhook(first.id);
+  const noPhone = await call('GET', `/public/data/track?q=${first.ref}`, {});
+  assert.equal(noPhone.status, 400);
+  const wrong = await call('GET', `/public/data/track?q=${first.ref}&phone=0249970002`, {});
+  assert.equal(wrong.status, 200);
+  assert.deepEqual(wrong.body.orders, [], 'wrong phone looks the same as no order');
+  const right = await call('GET', `/public/data/track?q=${first.ref.toLowerCase().replace(/-/g, ' ')}&phone=0249970001`, {});
+  assert.equal(right.body.orders.length, 1);
+  assert.equal(right.body.orders[0].id, first.id);
+  assert.equal(right.body.orders[0].ref, first.ref);
+
+  // Admin search finds it by either ID, even when it isn't on the loaded page.
+  for (const q of [first.ref, first.id]) {
+    const a = await call('GET', `/admin/providers/data/orders?q=${encodeURIComponent(q)}`, { token: root });
+    assert.equal(a.status, 200);
+    assert.equal(a.body.orders.length, 1, q);
+    assert.equal(a.body.orders[0].ref, first.ref);
+  }
+  assert.equal((await call('GET', '/admin/providers/data/orders?q=PJD-0001-9999', { token: root })).body.orders.length, 0);
+});
+
 finish('Data bundles suite');

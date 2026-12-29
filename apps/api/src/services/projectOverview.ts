@@ -183,6 +183,6 @@ function summariseData(orders: DataOrder[], fees: { serviceChargePercent: number
     refunded: orders.filter((o) => o.orderStatus === 'refunded').length,
     salesGhs: r2(sales),
     profitGhs: r2(profit),
-    recent: orders.slice(0, 8).map((o) => ({ id: o.id, bundleLabel: o.bundleLabel, recipientNumber: o.recipientNumber, orderStatus: o.orderStatus, amountGhs: (o.amountPesewas ?? 0) / 100, createdAt: o.createdAt })),
+    recent: orders.slice(0, 8).map((o) => ({ id: o.id, ref: o.ref ?? null, bundleLabel: o.bundleLabel, recipientNumber: o.recipientNumber, orderStatus: o.orderStatus, amountGhs: (o.amountPesewas ?? 0) / 100, createdAt: o.createdAt })),
   };
 }

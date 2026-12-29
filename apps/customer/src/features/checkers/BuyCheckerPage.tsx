@@ -37,6 +37,8 @@ export function BuyCheckerPage() {
   const [error, setError] = useState<string | null>(null);
   const [closedNote, setClosedNote] = useState<string | null>(null);
   const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
+  /** What the customer sees for that payment: the short reference when there is one. */
+  const [unconfirmedRef, setUnconfirmedRef] = useState<string | null>(null);
   /** Our server verifies this one payment with the gateway (same check as admin's). */
   const checkPayment = useCallback(async (orderId: string): Promise<PaymentCheck> => {
     const base = isAuthenticated ? '/customer/checkers/orders' : '/public/checkers/orders';
@@ -96,6 +98,7 @@ export function BuyCheckerPage() {
       else if (outcome === 'unconfirmed') {
         setBusy(false);
         setUnconfirmed(res.order.id);
+        setUnconfirmedRef(res.order.ref ?? null);
       } else if (outcome === 'closed') {
         setBusy(false);
         setClosedNote('Payment window closed. Nothing was charged — you can pay whenever you are ready.');
@@ -212,7 +215,7 @@ export function BuyCheckerPage() {
               {error && <p role="alert" className="flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300"><AlertTriangle className="w-4 h-4 shrink-0" />{error}</p>}
               {unconfirmed && (
                 <StillConfirming
-                  reference={unconfirmed}
+                  reference={unconfirmedRef ?? unconfirmed}
                   check={checkUnconfirmed}
                   onPaid={() => navigate(paths.order(unconfirmed))}
                   ordersHref={paths.inApp ? paths.mine : paths.order(unconfirmed)}

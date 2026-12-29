@@ -93,7 +93,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
 
   const copyId = async () => {
     try {
-      await navigator.clipboard.writeText(id);
+      await navigator.clipboard.writeText(order?.ref ?? id);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -254,10 +254,10 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
             <dd className="text-right text-slate-700 dark:text-slate-200">{formatDateTime(order.completedAt)}</dd>
           </>
         )}
-        <dt className="text-slate-500 dark:text-slate-400">Order ID</dt>
+        <dt className="text-slate-500 dark:text-slate-400">{order.ref ? 'Order reference' : 'Order ID'}</dt>
         <dd className="text-right">
-          <button type="button" onClick={copyId} className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-700 dark:text-slate-200 break-all hover:text-[#1764e0] dark:hover:text-blue-400" aria-label="Copy order ID">
-            {order.id}
+          <button type="button" onClick={copyId} className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-700 dark:text-slate-200 break-all hover:text-[#1764e0] dark:hover:text-blue-400" aria-label="Copy order reference">
+            {order.ref ?? order.id}
             {copied ? <Check className="w-3 h-3 text-emerald-600 shrink-0" strokeWidth={3} /> : <Copy className="w-3 h-3 shrink-0" strokeWidth={2} />}
           </button>
         </dd>

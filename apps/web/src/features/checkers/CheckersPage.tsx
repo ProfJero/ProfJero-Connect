@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { isExactOrderTerm } from '../../lib/orderTerms';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle, ArrowRight, CheckCircle2, Eye, GraduationCap, Loader2, MessageSquare,
@@ -37,7 +38,7 @@ interface Overview {
   counts: { held: number; review: number; refundsFailed: number; delivered: number };
 }
 interface AdminCheckerOrder {
-  id: string; exam: Exam; examName: string; quantity: number; phone: string; customerEmail: string | null; projectId: string | null;
+  id: string; ref?: string | null; exam: Exam; examName: string; quantity: number; phone: string; customerEmail: string | null; projectId: string | null;
   orderStatus: Status; paymentStatus: string; priceGhs: number; customerPaidGhs: number; costGhs: number; gatewayFeeGhs: number; profitGhs: number | null;
   holdReason: string | null; holdUntil: string | null; refundError: string | null; refundStatus: string | null; lastError: string | null;
   smsSentAt: string | null; smsError: string | null; createdAt: string; deliveredAt: string | null;
@@ -120,11 +121,17 @@ export function CheckersPage() {
       action === 'resend' ? (r.sent ? `Texted ${label} again.` : "Couldn't send the text.") : `${label}: ${r.order ? STATUS[r.order.orderStatus].label : 'done'}.`);
   };
 
+  // A full reference or order ID is looked up on the server too (older than the latest 300).
+  const exactTerm = isExactOrderTerm(q, 'pjk_', 'PJC') ? q.trim() : null;
+  const exact = useApi<{ orders: AdminCheckerOrder[] }>(exactTerm ? `/admin/checkers/orders?q=${encodeURIComponent(exactTerm)}` : null);
   const orders = useMemo(() => {
     const all = list.data?.orders ?? [];
     const t = q.trim().toLowerCase().replace(/\s+/g, '');
-    return t ? all.filter((o) => o.id.includes(t) || o.phone.includes(t) || (o.customerEmail ?? '').toLowerCase().includes(t)) : all;
-  }, [list.data, q]);
+    if (!t) return all;
+    const loaded = all.filter((o) => o.id.includes(t) || (o.ref ?? '').toLowerCase().replace(/-/g, '').includes(t.replace(/-/g, '')) || o.phone.includes(t) || (o.customerEmail ?? '').toLowerCase().includes(t));
+    const extra = (exact.data?.orders ?? []).filter((x) => !loaded.some((o) => o.id === x.id));
+    return [...extra, ...loaded];
+  }, [list.data, q, exact.data]);
   const { pageRows: pagedOrders, pager } = usePaged(orders, 'admin.checkerOrders', { resetKey: filter });
   const ov = overview.data;
 
@@ -201,7 +208,7 @@ export function CheckersPage() {
                   <tr key={o.id} className="align-top">
                     <td className="px-4 py-3">
                       <div className="font-semibold text-slate-900">{o.examName}{o.quantity > 1 ? ` × ${o.quantity}` : ''}</div>
-                      <div className="font-mono text-[11px] text-slate-600">{o.id}</div>
+                      <div className="font-mono text-[11px] text-slate-700" title={o.ref ? o.id : undefined}>{o.ref ?? o.id}</div>
                       <div className="text-[11px] text-slate-600">{formatDateTime(o.createdAt)}</div>
                     </td>
                     <td className="px-4 py-3 text-slate-800">

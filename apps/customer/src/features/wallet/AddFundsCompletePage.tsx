@@ -85,7 +85,7 @@ export function AddFundsCompletePage() {
               {view.payment.units.toLocaleString()} units have been added to your wallet.
             </p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-              {formatGhs(view.payment.amountGhs)} · Ref {view.payment.reference}
+              {formatGhs(view.payment.amountGhs)} · Ref {view.payment.ref ?? view.payment.reference}
             </p>
             {promoText(view.payment.promo) && <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 mt-1" data-testid="receipt-discount">{promoText(view.payment.promo)}</p>}
             <WhatsAppChannelRow className="text-left" />

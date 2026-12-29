@@ -58,6 +58,8 @@ export type DataPaymentStatus = z.infer<typeof DataPaymentStatusSchema>;
 
 export const DataOrderSchema = z.object({
   id: z.string(),
+  /** Short reference shown to people (PJD-2612-0001); absent on older orders. */
+  ref: z.string().nullable().optional(),
   projectId: z.string(),
   customerUid: z.string(),
   bundleId: z.string(),
@@ -197,6 +199,8 @@ export type DataOrder = z.infer<typeof DataOrderSchema>;
 /** What a customer sees about their order (no costs or provider details). */
 export const CustomerDataOrderSchema = z.object({
   id: z.string(),
+  /** Short reference shown to people (PJD-2612-0001); absent on older orders. */
+  ref: z.string().nullable().optional(),
   bundleId: z.string(),
   bundleLabel: z.string(),
   network: z.string(),
@@ -253,6 +257,8 @@ export type GuestDataOrderInput = z.infer<typeof GuestDataOrderInputSchema>;
 /** One line of "track my order" results (no payment or provider details). */
 export const TrackedDataOrderSchema = z.object({
   id: z.string(),
+  /** Short reference shown to people (PJD-2612-0001); absent on older orders. */
+  ref: z.string().nullable().optional(),
   bundleLabel: z.string(),
   network: z.string(),
   size: z.string(),

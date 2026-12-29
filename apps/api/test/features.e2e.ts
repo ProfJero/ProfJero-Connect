@@ -472,6 +472,11 @@ await step('POST /v1/payments starts a checkout; webhook credits; GET shows succ
   assert.equal(r.body.payment.status, 'pending');
   const again = await call('POST', '/v1/payments', { token: secretKey, headers: { 'Idempotency-Key': key }, body: { packageId: 'starter', email: 'billing@kojo.example' } });
   assert.equal(again.body.payment.reference, ref, 'same key → same checkout');
+  // A short reference for people (PJS-YYMM-NNNN); the long reference stays the key for API clients.
+  const month = new Date().toISOString().slice(2, 7).replace('-', '');
+  assert.match(String(r.body.payment.ref), new RegExp(`^PJS-${month}-\\d{4}$`));
+  assert.equal(again.body.payment.ref, r.body.payment.ref, 'a repeated request takes no new number');
+  assert.ok(ref.startsWith('pja_'), 'API clients keep the long reference');
   const before = Number(walletOf(kojo.pid).availableUnits);
   // GH₵20 package + the 2% service charge added at the gateway.
   const raw = JSON.stringify({ event: 'charge.success', data: { reference: ref, amount: 2040, currency: 'GHS' } });

@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState } from 'react';
+import { isExactOrderTerm } from '../../lib/orderTerms';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ShoppingBag, ArrowLeft, Clock, Loader2, RefreshCw, AlertTriangle, RotateCcw, Send, CheckCircle2,
@@ -6,7 +7,7 @@ import {
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { TableScroll } from '../../components/ui/TableScroll';
-import { useCursorList } from '../../lib/useApi';
+import { useApi, useCursorList } from '../../lib/useApi';
 import { usePaged } from '../../lib/usePaged';
 import { TablePager } from '../../components/ui/TablePager';
 import { apiFetch } from '../../lib/api';
@@ -20,6 +21,8 @@ type OrderStatus = 'pending_payment' | 'payment_confirmed' | 'processing' | 'on_
 
 interface AdminDataOrder {
   id: string;
+  /** Short reference (PJD-2612-0001); absent on older orders. */
+  ref?: string | null;
   projectId: string;
   projectName: string | null;
   guest?: boolean;
@@ -247,18 +250,25 @@ export function DataOrdersPage() {
     }
   };
 
+  // A full reference or order ID is looked up on the server too, so orders
+  // older than the pages loaded so far are found.
+  const exactTerm = isExactOrderTerm(q, 'pjd_', 'PJD') ? q.trim() : null;
+  const exact = useApi<{ orders: AdminDataOrder[] }>(exactTerm ? `/admin/providers/data/orders?q=${encodeURIComponent(exactTerm)}` : null);
   const all = list.items;
   const orders = useMemo(() => {
     const term = q.trim().toLowerCase().replace(/\s+/g, '');
     if (!term) return all;
     const asIntl = term.startsWith('0') ? `233${term.slice(1)}` : term;
-    return all.filter((o) =>
+    const loaded = all.filter((o) =>
       o.id.includes(term) ||
+      (o.ref ?? '').toLowerCase().replace(/-/g, '').includes(term.replace(/-/g, '')) ||
       o.recipientNumber.includes(asIntl) ||
       o.bundleLabel.toLowerCase().replace(/\s+/g, '').includes(term) ||
       (o.projectName ?? '').toLowerCase().includes(term),
     );
-  }, [all, q]);
+    const extra = (exact.data?.orders ?? []).filter((x) => !loaded.some((o) => o.id === x.id));
+    return [...extra, ...loaded];
+  }, [all, q, exact.data]);
 
   const { pageRows, pager } = usePaged(orders, 'admin.dataOrders', { resetKey: `${filterId}|${q}`, hasMore: list.hasMore, loadMore: list.loadMore });
 
@@ -419,7 +429,8 @@ export function DataOrdersPage() {
                             <span className={cn('px-1.5 py-px rounded text-[10px] font-bold shrink-0', networkChip(o.network))}>{o.network}</span>
                             <span className="font-semibold text-slate-900 whitespace-nowrap">{o.size}</span>
                           </div>
-                          <div className="mt-1 text-[11px] text-slate-600" title={formatDateTime(o.createdAt)}>{timeAgo(o.createdAt)}</div>
+                          <div className="mt-1 font-mono text-[11px] text-slate-700" title={o.ref ? o.id : undefined}>{o.ref ?? o.id}</div>
+                          <div className="text-[11px] text-slate-600" title={formatDateTime(o.createdAt)}>{timeAgo(o.createdAt)}</div>
                         </td>
                         <td className="px-4 py-3">
                           {o.guest || o.projectId === 'guest' ? (

@@ -1,3 +1,4 @@
+import { resolveOrderId } from '../services/orderRefs';
 import { subrequestsLeft } from '../lib/subrequests';
 import { Hono } from 'hono';
 import { feesFor, orderCostGhs, orderProvider } from '../services/dataCost';
@@ -45,7 +46,7 @@ import type { AuthVariables, Env } from '../types/env';
 import { DATA_PROVIDER_ID, ensureDataProvider } from '../services/providerBalance';
 import type { Context } from 'hono';
 import type { DataOrder, DataOrderStatus } from '@profjero/shared';
-import { listAllOrders, listDisputedDeliveries, listRefundsNeedingAction } from '../repositories/dataOrders';
+import { getOrder, listAllOrders, listDisputedDeliveries, listRefundsNeedingAction } from '../repositories/dataOrders';
 import {
   DATA_ORDER_STATUSES,
   GUEST_PROJECT_ID,
@@ -386,6 +387,16 @@ adminProvidersRouter.get('/data/orders', requireRole('super_admin', 'admin', 'fi
     throw new HTTPException(400, { message: 'Unknown status.' });
   }
   const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 50) || 50, 1), 200);
+  // Search for one order by its short reference (PJD-2612-0001) or long ID,
+  // including orders older than the pages loaded so far.
+  const lookup = (c.req.query('q') ?? '').trim();
+  if (lookup) {
+    const id = await resolveOrderId(c.env, 'dataOrders', lookup);
+    const o = id && id.startsWith('pjd_') ? await getOrder(c.env, id) : null;
+    if (!o) return c.json({ orders: [], nextCursor: null });
+    const [n, f] = await Promise.all([projectNames(c.env, [o.projectId]), orderFees(c.env)]);
+    return c.json({ orders: [toAdminOrder(o, n, f)], nextCursor: null });
+  }
   if (c.req.query('disputed') === '1') {
     const list = await listDisputedDeliveries(c.env, limit);
     const [n, f] = await Promise.all([projectNames(c.env, list.map((o) => o.projectId)), orderFees(c.env)]);

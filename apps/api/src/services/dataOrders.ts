@@ -1,4 +1,5 @@
 import { toCustomerPromo } from '@profjero/shared';
+import { adminOrderLabel, displayOrderRef } from '@profjero/shared';
 import { promoUseWrites, quoteCheckout, rejectBadCode, toOrderPromo } from './promotions';
 import { invalidateReportMonth } from './profitReport';
 import { currentBudget, subrequestsLeft, withReserve } from '../lib/subrequests';
@@ -50,6 +51,7 @@ import { resetAlertsCache } from './alerts';
 import { sendAutoSms, mtnApprovedSms, mtnNotApprovedSms, type AutoSmsTemplate } from './autoSms';
 import { isVerificationWait, noteVerifyNumber, sendVerifySms, VERIFY_SMS } from './mtnVerification';
 import type { Env } from '../types/env';
+import { allocateOrderRef } from './orderRefs';
 
 /**
  * Data bundle purchases (DB3): pay → deliver → track → refund.
@@ -106,6 +108,7 @@ export function isDataOrderReference(reference: string): boolean {
 export function toCustomerOrder(o: DataOrder): CustomerDataOrder {
   return {
     id: o.id,
+    ref: o.ref ?? null,
     bundleId: o.bundleId,
     bundleLabel: o.bundleLabel,
     network: o.network,
@@ -233,6 +236,8 @@ export async function startDataCheckout(
   // MTN only delivers to numbers it has approved: check before taking money.
   const numberCheck = await requireNumberCanReceive(env, recipient, bundle.network, args.acceptDeliveryRisk);
 
+  // Short reference for people (PJD-2612-0001), taken once the checkout is valid.
+  const ref = await allocateOrderRef(env, 'data');
   const init = await initializeTransaction(env, {
     email: args.customerEmail ?? guestCheckoutEmail(env, recipient),
     amountPesewas: chargePesewas,
@@ -241,6 +246,7 @@ export async function startDataCheckout(
     callbackUrl: args.callbackUrl,
     channels: args.channels,
     metadata: {
+      ...(ref ? { orderRef: ref } : {}),
       kind: 'data_order',
       orderId: args.orderId,
       projectId: args.projectId,
@@ -256,6 +262,7 @@ export async function startDataCheckout(
   const now = new Date().toISOString();
   const order: Omit<DataOrder, 'id'> = {
     projectId: args.projectId,
+    ref,
     customerUid: args.customerUid,
     bundleId: bundle.id,
     bundleLabel: bundle.label,
@@ -1616,8 +1623,8 @@ async function disputeManualDelivery(env: Env, order: DataOrder, providerStatus:
   await updateOrder(env, order.id, { providerConfirmPending: false, manualDeliveryDisputed: { at: now, providerStatus: providerStatus.slice(0, 120) }, deliveryDisputeOpen: true });
   await logOrderEvent(env, order.id, 'delivery_disputed', `Marked delivered by an operator, but the provider now reports "${providerStatus}". Order left as delivered; check with the customer and the provider.`);
   resetAlertsCache();
-  await notifyAdmins(env, 'emailOnIncidents', `Check order ${order.id}: provider reports "${providerStatus}"`,
-    `Order ${order.id} (${order.bundleLabel} to ${displayNumber(order.recipientNumber)}) was marked delivered on the customer's word, but the provider now reports "${providerStatus}".\n\nThe order was not changed. Check with the customer and the provider, then refund from the payment gateway if the bundle really didn't arrive.`);
+  await notifyAdmins(env, 'emailOnIncidents', `Check order ${displayOrderRef(order)}: provider reports "${providerStatus}"`,
+    `Order ${adminOrderLabel(order)} (${order.bundleLabel} to ${displayNumber(order.recipientNumber)}) was marked delivered on the customer's word, but the provider now reports "${providerStatus}".\n\nThe order was not changed. Check with the customer and the provider, then refund from the payment gateway if the bundle really didn't arrive.`);
 }
 
 /** An operator checked a disputed manual delivery (refunded at the gateway, or confirmed with the customer). */
@@ -1890,9 +1897,9 @@ export async function holdOrder(
     const amount = ((order.amountPesewas ?? 0) / 100).toFixed(2);
     if (!opts.adminQuiet) {
       const who = order.guest ? `guest${order.customerEmail ? ` (${order.customerEmail})` : ''}` : `project ${order.projectId}`;
-      const text = `A paid data order is ON HOLD (not delivered yet).\n\nOrder: ${order.id}\nBundle: ${order.bundleLabel} (${order.network})\nTo: ${displayNumber(order.recipientNumber)}\nAmount: GH₵${amount}\nCustomer: ${who}\nReason: ${HOLD_LABEL[reason]} — ${detail}\n\nIt will be refunded automatically at ${new Date(result.holdUntil).toUTCString()} unless delivered first. Retry or refund it in admin → Data Orders → On hold.`;
+      const text = `A paid data order is ON HOLD (not delivered yet).\n\nOrder: ${adminOrderLabel(order)}\nBundle: ${order.bundleLabel} (${order.network})\nTo: ${displayNumber(order.recipientNumber)}\nAmount: GH₵${amount}\nCustomer: ${who}\nReason: ${HOLD_LABEL[reason]} — ${detail}\n\nIt will be refunded automatically at ${new Date(result.holdUntil).toUTCString()} unless delivered first. Retry or refund it in admin → Data Orders → On hold.`;
       await notifyAdmins(env, 'emailOnDataOrderHeld', `Data order on hold: ${order.bundleLabel} to ${displayNumber(order.recipientNumber)}`, text);
-      await notifyAdminsBySms(env, `ProfJero: order ${order.id} on hold, ${order.network} to ${displayNumber(order.recipientNumber)}, GHS ${amount}. ${HOLD_LABEL[reason]}. Paid back automatically in ${payments.dataHoldHours}h unless delivered.`);
+      await notifyAdminsBySms(env, `ProfJero: order ${adminOrderLabel(order)} on hold, ${order.network} to ${displayNumber(order.recipientNumber)}, GHS ${amount}. ${HOLD_LABEL[reason]}. Paid back automatically in ${payments.dataHoldHours}h unless delivered.`);
     }
     await withReserve(() => tellBuyer(env, order, {
       id: `data_held__${orderId}`,
@@ -2301,7 +2308,7 @@ async function sendApprovedOrder(env: Env, order: DataOrder): Promise<DataOrder>
     body: `MTN approved ${displayNumber(order.recipientNumber)}, so your ${order.bundleLabel} is on its way.`,
     link: `/services/data/orders/${order.id}`,
   });
-  await textRecipient(env, order, mtnApprovedSms(order.id), 'mtn_approved');
+  await textRecipient(env, order, mtnApprovedSms(displayOrderRef(order)), 'mtn_approved');
   return { ...order, orderStatus: 'processing', approvalWait: claimed };
 }
 
@@ -2309,7 +2316,7 @@ async function sendApprovedOrder(env: Env, order: DataOrder): Promise<DataOrder>
 async function refundUnapproved(env: Env, order: DataOrder, hours: number): Promise<DataOrder> {
   await updateOrder(env, order.id, { rejectionReason: `MTN didn't approve this number for data bundles within ${hours} hours, so the bundle wasn't sent.` });
   const out = await failAndRefund(env, order.id, `Not approved by MTN within ${hours} hours (hold until approved).`);
-  await textRecipient(env, order, mtnNotApprovedSms(order.id), 'mtn_not_approved');
+  await textRecipient(env, order, mtnNotApprovedSms(displayOrderRef(order)), 'mtn_not_approved');
   return out;
 }
 
