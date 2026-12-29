@@ -30,6 +30,7 @@ import { TeamSection } from '../../components/settings/TeamSection';
 import { AuditSection } from '../../components/settings/AuditSection';
 import { SystemSection } from '../../components/settings/SystemSection';
 import { ProfileSection } from '../../components/settings/ProfileSection';
+import { PushCard } from '../../components/settings/PushCard';
 
 type TabId = 'general' | 'services' | 'appearance' | 'sms' | 'payments' | 'notifications' | 'security' | 'team' | 'audit' | 'system' | 'profile';
 
@@ -115,7 +116,10 @@ export function SettingsPage() {
               <PaymentsSection value={s.settings.payments} canEdit={s.canEdit.payments} saving={settings.saving === 'payments'} updated={s.meta.payments.updatedAt} onSave={(v) => settings.save('payments', v)} />
             )}
             {tab === 'notifications' && (
-              <NotificationsSection value={s.settings.notifications} canEdit={s.canEdit.notifications} saving={settings.saving === 'notifications'} updated={s.meta.notifications.updatedAt} onSave={(v) => settings.save('notifications', v)} />
+              <div className="space-y-6">
+                {user && ['super_admin', 'admin', 'finance'].includes(user.role) && <PushCard />}
+                <NotificationsSection value={s.settings.notifications} canEdit={s.canEdit.notifications} saving={settings.saving === 'notifications'} updated={s.meta.notifications.updatedAt} onSave={(v) => settings.save('notifications', v)} />
+              </div>
             )}
             {tab === 'security' && (
               <SecuritySection value={s.settings.security} canEdit={s.canEdit.security} saving={settings.saving === 'security'} updated={s.meta.security.updatedAt} onSave={(v) => settings.save('security', v)} />

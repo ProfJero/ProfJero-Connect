@@ -18,6 +18,7 @@ import { adminPlatformRouter } from './adminPlatform';
 import { adminAnnouncementsRouter } from './adminAnnouncements';
 import { adminPromotionsRouter } from './adminPromotions';
 import { adminCheckersRouter } from './adminCheckers';
+import { adminPushRouter } from './adminPush';
 import { auditMiddleware } from '../services/audit';
 
 export const adminRouter = new Hono<{
@@ -55,6 +56,7 @@ adminRouter.route('/pricing', adminPricingRouter);
 adminRouter.route('/payments', adminPaymentsRouter);
 adminRouter.route('/providers', adminProvidersRouter);
 adminRouter.route('/checkers', adminCheckersRouter);
+adminRouter.route('/push', adminPushRouter);
 // --- GET /admin/reports/profit?days= — SMS and data profit, separately and combined ---
 // ?year=YYYY: that calendar year by month (closed months stored once, the current month live).
 adminRouter.get('/reports/profit', requireRole('super_admin', 'admin', 'finance'), async (c) => {

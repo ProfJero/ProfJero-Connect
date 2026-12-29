@@ -1,3 +1,4 @@
+import { createECDH } from 'node:crypto';
 /**
  * Local API for browser (Playwright) tests: the real Worker running on the
  * in-memory fake cloud, on http://localhost:8787. No credentials, no
@@ -12,6 +13,7 @@
  * Test-only endpoints (this file only — never part of the deployed Worker):
  *   GET  /__test/token?uid=&email=   mint a Firebase-style ID token
  *   GET  /__test/approve?value=      approve a Sender ID
+ *   GET  /__test/pushes              endpoints the fake push service received
  *   GET  /__test/reset-limits        forget rate-limit counters (each browser test starts fresh)
  *   GET  /__test/paid                gateway marks pending payments paid
  *   GET  /__test/gateway?status=     gateway reports every unpaid payment with this status (e.g. ongoing)
@@ -39,6 +41,14 @@ import { resetMemoryLimits } from '../src/lib/rateLimit';
 import { clearRoutingMemo, syncProviderPrices } from '../src/services/dataRouting';
 import { clearPublicMemo } from '../src/lib/publicMemo';
 import type { Env } from '../src/types/env';
+
+const devVapid = (() => {
+  const e = createECDH('prime256v1');
+  e.generateKeys();
+  const d = Buffer.alloc(32);
+  Buffer.from(e.getPrivateKey()).copy(d, 32 - e.getPrivateKey().length);
+  return { publicKey: Buffer.from(e.getPublicKey()).toString('base64url'), privateKey: d.toString('base64url') };
+})();
 import { createFakeCloud } from './fakeCloud';
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -66,6 +76,9 @@ const env: Env = {
   ORDERMART_WEBHOOK_TOKEN: 'omtok_dev_abcdefghijkl',
   DATAPLUG_API_KEY: 'dp_dev',
   DATAPLUG_PROGRESS_KEY: 'dpk_dev',
+  // Throwaway push keys for this run (admin → Settings → Notifications → Push).
+  VAPID_PUBLIC_KEY: devVapid.publicKey,
+  VAPID_PRIVATE_KEY: devVapid.privateKey,
   IDATAGH_API_KEY: 'idg_dev',
   IDATAGH_WEBHOOK_TOKEN: 'igwh_dev_abcdefghijkl',
   CHECKER_PIN_KEY: 'dev-checker-pin-key-0123456789abcdef',
@@ -245,6 +258,11 @@ createServer(async (req, res) => {
       });
       cloud.put(`approvalWaits/${o.recipientNumber}`, { orderId: id, phone: o.recipientNumber, since: new Date(now - 40 * 60_000).toISOString() });
       res.writeHead(200, cors).end('ok');
+      return;
+    }
+    if (url.pathname === '/__test/pushes') {
+      // What the fake push service received (endpoints only), for the push browser test.
+      res.writeHead(200, { ...cors, 'content-type': 'application/json' }).end(JSON.stringify({ sent: cloud.push.sent.map((p) => p.endpoint) }));
       return;
     }
     if (url.pathname === '/__test/reset-limits') {

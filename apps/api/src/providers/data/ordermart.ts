@@ -96,7 +96,7 @@ export function classifyOrderMartPurchase(r: HttpReply): PurchaseResult {
       return { kind: 'number_problem', reason: 'not_approved', httpStatus: r.status, message: m };
     case 'DUPLICATE_ORDER':
     case 'REFERENCE_CONFLICT':
-      return { kind: 'needs_attention', httpStatus: r.status, message: m };
+      return { kind: 'needs_attention', httpStatus: r.status, message: m, code };
     default:
       break;
   }
@@ -128,13 +128,15 @@ async function verify(env: Env, raw: string, h: Headers): Promise<WebhookEvent |
   }
   const data = (body.data ?? {}) as Record<string, unknown>;
   const type = str(body.type) ?? h.get('X-OrderMart-Event') ?? '';
-  const eventId = str(body.id) ?? h.get('X-OrderMart-Delivery') ?? '';
+  const deliveryId = h.get('X-OrderMart-Delivery');
+  const eventId = str(body.id) ?? deliveryId ?? '';
   if (type === 'number.verified') {
-    return { eventId, type, reference: null, providerOrderId: null, status: null, approvedNumber: str(data.phone_number) };
+    return { eventId, deliveryId, type, reference: null, providerOrderId: null, status: null, approvedNumber: str(data.phone_number) };
   }
   const isOrder = type.startsWith('order.');
   return {
     eventId,
+    deliveryId,
     type,
     reference: isOrder ? str(data.reference) : null,
     providerOrderId: isOrder ? (str(data.order_id) ?? str(data.id)) : null,
@@ -174,6 +176,7 @@ export const ordermart: DataProviderAdapter = {
   async purchase(env, req) {
     const body: Record<string, unknown> = { phone_number: localPhone(req.phone), bundle: req.packageCode, reference: req.reference };
     if (/^MTN/i.test(req.packageCode)) body.approved_only = true;
+    if (req.allowDuplicate) body.allow_duplicate = true;
     let r: HttpReply;
     try {
       r = await jsonRequest(`${base(env)}/orders`, { method: 'POST', headers: headers(env), body });

@@ -125,6 +125,8 @@ export interface FakeCloud {
   refundMode: 'ok' | 'error';
   /** Simulate a database outage: every Firestore call returns 503. */
   firestoreDown: boolean;
+  /** Web Push service (fcm.googleapis.com): what was sent, and a reply status per endpoint (default 201). */
+  push: { sent: Array<{ endpoint: string; headers: Record<string, string>; body: Uint8Array }>; status: Map<string, number> };
   /** Count of Firestore HTTP calls (for load/efficiency checks). */
   firestoreCalls: number;
   /** Billable Firestore reads / writes / deletes since the last reset. */
@@ -475,6 +477,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     throw new Error(`fake firestore: unhandled ${method} ${url.pathname}`);
   }
 
+  const pushState: FakeCloud['push'] = { sent: [], status: new Map() };
   const fakeFetch: typeof fetch = async (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     const method = (init.method ?? 'GET').toUpperCase();
@@ -486,6 +489,14 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     }
     if (url.href === 'https://oauth2.googleapis.com/token') {
       return json({ access_token: 'fake-access-token', expires_in: 3600 });
+    }
+    if (url.hostname === 'fcm.googleapis.com') {
+      const headers: Record<string, string> = {};
+      new Headers(init.headers as HeadersInit).forEach((v, k) => { headers[k.toLowerCase()] = v; });
+      const raw = init.body as ArrayBuffer | Uint8Array;
+      pushState.sent.push({ endpoint: url.href, headers, body: raw instanceof Uint8Array ? raw : new Uint8Array(raw) });
+      const status = pushState.status.get(url.href) ?? 201;
+      return new Response(status >= 400 ? 'push error' : null, { status });
     }
     if (url.hostname === 'identitytoolkit.googleapis.com') {
       const body = init.body ? JSON.parse(String(init.body)) : {};
@@ -656,7 +667,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
           case 'invalidNumber': return err(422, 'INVALID_NUMBER', 'Invalid phone number');
           case 'newNumber': return err(422, 'NEW_NUMBER', 'This number has not been approved by MTN');
           case 'badProduct': return err(422, 'INVALID_PRODUCT', 'Unknown bundle');
-          case 'duplicate': return err(409, 'DUPLICATE_ORDER', 'Same number and bundle within 30 minutes');
+          case 'duplicate': if (body.allow_duplicate !== true) return err(409, 'DUPLICATE_ORDER', 'Same number and bundle within 30 minutes'); break;
           case 'rateLimited': return new Response(JSON.stringify({ success: false, error: { code: 'RATE_LIMITED', message: 'Slow down' } }), { status: 429, headers: { 'Retry-After': '30' } });
           case 'http500': return err(500, 'INTERNAL_ERROR', 'Something went wrong');
         }
@@ -834,6 +845,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     gatewayStatus,
     gatewayAmounts,
     missingIndexes,
+    push: pushState,
     authUsers,
     provider,
     dataProvider,

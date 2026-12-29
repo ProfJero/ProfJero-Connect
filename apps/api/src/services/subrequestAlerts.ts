@@ -49,6 +49,7 @@ export async function emailSubrequestHits(env: Env): Promise<void> {
     'emailOnIncidents',
     'A background job or request reached the request limit',
     `${s.hitsSinceEmail} run(s) reached Cloudflare's per-run request limit since the last alert. The latest: "${s.lastLabel}" at ${s.lastHitAt} (${s.lastCount} requests).\n\nWork stops cleanly and resumes on the next run, but if this keeps happening something is doing more work per run than the plan allows. See Settings → System.`,
+    { push: 'requestLimit' },
   );
   await firestoreUpdateDoc(env, 'systemStatus', 'subrequests', { hitsSinceEmail: 0, lastEmailedAt: new Date().toISOString() });
 }

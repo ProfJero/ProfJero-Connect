@@ -1,3 +1,4 @@
+import { createECDH, randomBytes } from 'node:crypto';
 import { test, expect, adminLogin, adminApi, adminNavLink, customerSignup, API, ADMIN_URL, CUSTOMER_URL, VIEWER, axeViolations } from './fixtures';
 
 const NAV = ['Dashboard', 'Projects / Clients', 'Sender IDs', 'Pricing', 'SMS Logs', 'Wallets & Units', 'Payments', 'Providers', 'Data Bundles', 'Data Orders', 'Reports', 'Monitoring', 'Settings'];
@@ -746,5 +747,40 @@ test.describe('admin dashboard', () => {
     } finally {
       await adminApi('PUT', '/admin/settings/appearance', appearance);
     }
+  });
+
+  test('push to this device: turn on, choose types, test notification, remove', async ({ page }) => {
+    const ecdh = createECDH('prime256v1');
+    ecdh.generateKeys();
+    const endpoint = `https://fcm.googleapis.com/fcm/send/e2e-${Date.now()}`;
+    const keys = { p256dh: Buffer.from(ecdh.getPublicKey()).toString('base64url'), auth: randomBytes(16).toString('base64url') };
+    // Headless browsers have no push service: stand in for the browser's subscription.
+    await page.addInitScript(({ endpoint, keys }) => {
+      let sub: unknown = null;
+      const fake = { endpoint, toJSON: () => ({ endpoint, keys }), unsubscribe: async () => { sub = null; return true; } };
+      Notification.requestPermission = async () => 'granted';
+      PushManager.prototype.subscribe = async function () { sub = fake; return fake as unknown as PushSubscription; };
+      PushManager.prototype.getSubscription = async function () { return sub as PushSubscription | null; };
+    }, { endpoint, keys });
+    await adminLogin(page);
+    await page.goto(`${ADMIN_URL}/settings?tab=notifications`);
+    const card = page.getByTestId('push-card');
+    await card.getByRole('button', { name: 'Turn on for this device' }).click();
+    await expect(card.getByText('Push is on for this device.')).toBeVisible();
+    await expect(card.getByText('This device', { exact: true })).toBeVisible();
+    await expect(card.getByRole('switch')).toHaveCount(9);
+    const held = card.getByRole('switch', { name: 'Orders on hold' });
+    await expect(held).toHaveAttribute('aria-checked', 'true');
+    await held.click();
+    await expect(held).toHaveAttribute('aria-checked', 'false');
+    await card.getByRole('button', { name: 'Send a test notification' }).click();
+    await expect(card.getByText(/Sent to 1 device/)).toBeVisible();
+    const pushes = await (await page.request.get(`${API}/__test/pushes`)).json();
+    expect(pushes.sent).toContain(endpoint);
+    expect(await axeViolations(page, 'push card')).toEqual([]);
+    await page.reload();
+    await expect(page.getByTestId('push-card').getByRole('switch', { name: 'Orders on hold' })).toHaveAttribute('aria-checked', 'false');
+    await page.getByTestId('push-card').getByRole('button', { name: /^Remove / }).click();
+    await expect(page.getByTestId('push-card').getByRole('button', { name: 'Turn on for this device' })).toBeVisible();
   });
 });

@@ -1,4 +1,5 @@
-import type { NotificationSettings } from '@profjero/shared';
+import type { NotificationSettings, PushKind } from '@profjero/shared';
+import { deliverPush, pushBodyFrom, pushConfigured, PUSH_SEND_REQUESTS } from './adminPush';
 import { getSettings } from './settings';
 import { emailTransport, sendEmail } from './mailer';
 import { composeEmail } from './emailTemplate';
@@ -9,7 +10,7 @@ import type { Env } from '../types/env';
 type AdminEmailEvent = 'emailOnSenderIdRequest' | 'emailOnNewCustomer' | 'emailOnPaymentReceived' | 'emailOnProviderLowBalance' | 'emailOnIncidents' | 'emailOnDataOrderHeld';
 
 /** Queue an admin alert for the minute job (one write instead of an email per address, plus SMS). */
-async function queueAdminNotice(env: Env, notice: { kind: 'email'; event: AdminEmailEvent; subject: string; text: string } | { kind: 'sms'; text: string }): Promise<void> {
+async function queueAdminNotice(env: Env, notice: { kind: 'email'; event: AdminEmailEvent; subject: string; text: string; email: boolean; pushKind: PushKind | null; link: string | null } | { kind: 'sms'; text: string }): Promise<void> {
   try {
     await firestoreCreateDoc(env, 'adminOutbox', { ...notice, createdAt: new Date().toISOString() });
   } catch (err) {
@@ -27,11 +28,16 @@ export async function flushAdminOutbox(env: Env): Promise<number> {
   const { notifications } = docs.length ? await getSettings(env) : { notifications: null };
   let sent = 0;
   for (const d of docs) {
-    const need = d.data.kind === 'sms' ? 4 : 2 + (notifications?.adminAlertEmails.length ?? 1);
+    const pushKind = (d.data.pushKind as PushKind | undefined) ?? null;
+    const wantsEmail = d.data.kind === 'email' && d.data.email !== false;
+    const need = d.data.kind === 'sms' ? 4 : (wantsEmail ? 2 + (notifications?.adminAlertEmails.length ?? 1) : 1) + (pushKind ? PUSH_SEND_REQUESTS : 0);
     if (subrequestsLeft() < need + 2) break;
     await firestoreDeleteDoc(env, 'adminOutbox', d.id).catch(() => undefined);
-    if (d.data.kind === 'sms') await sendAdminSms(env, String(d.data.text ?? ''));
-    else await sendAdminEmails(env, d.data.event as AdminEmailEvent, String(d.data.subject ?? ''), String(d.data.text ?? ''));
+    const subject = String(d.data.subject ?? '');
+    const text = String(d.data.text ?? '');
+    if (d.data.kind === 'sms') await sendAdminSms(env, text);
+    else if (wantsEmail) await sendAdminEmails(env, d.data.event as AdminEmailEvent, subject, text);
+    if (pushKind) await deliverPush(env, pushKind, { title: subject, body: d.data.kind === 'push' ? text : pushBodyFrom(text), link: (d.data.link as string) || undefined });
     sent++;
   }
   return sent;
@@ -42,19 +48,38 @@ export async function flushAdminOutbox(env: Env): Promise<number> {
  * so a customer action can't fail because an admin email didn't send.
  * Gated by the per-event toggle and requires RESEND_API_KEY + EMAIL_FROM.
  */
+/** Which push an admin email also sends (null: email only). Callers can name a more specific kind. */
+const PUSH_FOR_EVENT: Record<AdminEmailEvent, PushKind | null> = {
+  emailOnProviderLowBalance: 'lowBalance',
+  emailOnDataOrderHeld: 'heldOrders',
+  emailOnIncidents: 'incidents',
+  emailOnSenderIdRequest: null,
+  emailOnNewCustomer: null,
+  emailOnPaymentReceived: null,
+};
+
 export async function notifyAdmins(
   env: Env,
   event: keyof Pick<NotificationSettings, AdminEmailEvent>,
   subject: string,
   text: string,
+  opts: { push?: PushKind | null; link?: string } = {},
 ): Promise<void> {
+  const pushKind = pushConfigured(env) ? (opts.push === undefined ? PUSH_FOR_EVENT[event] : opts.push) : null;
   if (deferringNotices()) {
-    if (emailTransport(env) === 'none') return;
-    const { notifications } = await getSettings(env);
-    if (!notifications[event] || notifications.adminAlertEmails.length === 0) return;
-    return queueAdminNotice(env, { kind: 'email', event, subject, text });
+    let email = false;
+    if (emailTransport(env) !== 'none') {
+      const { notifications } = await getSettings(env);
+      email = notifications[event] && notifications.adminAlertEmails.length > 0;
+    }
+    // One queued write carries both the email and the push.
+    if (!email && !pushKind) return;
+    return queueAdminNotice(env, { kind: 'email', event, subject, text, email, pushKind, link: opts.link ?? null });
   }
-  return sendAdminEmails(env, event, subject, text);
+  await sendAdminEmails(env, event, subject, text);
+  if (!pushKind) return;
+  if (subrequestsLeft() >= PUSH_SEND_REQUESTS + 4) await deliverPush(env, pushKind, { title: subject, body: pushBodyFrom(text), link: opts.link });
+  else await queueAdminNotice(env, { kind: 'email', event, subject, text, email: false, pushKind, link: opts.link ?? null });
 }
 
 async function sendAdminEmails(env: Env, event: AdminEmailEvent, subject: string, text: string): Promise<void> {
