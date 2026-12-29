@@ -22,6 +22,8 @@ export interface PurchaseRequest {
   /** Normalised 233XXXXXXXXX. */
   phone: string;
   packageCode: string;
+  /** OrderMart: allow the same number + bundle again within 30 min (our earlier order for it is finished). */
+  allowDuplicate?: boolean;
 }
 
 /**
@@ -41,7 +43,7 @@ export type PurchaseResult =
   | { kind: 'rejected'; blameNumber: boolean; httpStatus: number | null; message: string }
   | { kind: 'unknown'; httpStatus: number | null; message: string }
   /** Refused in a way that needs a person (duplicate guard, reference clash). Nothing resent automatically. */
-  | { kind: 'needs_attention'; httpStatus: number | null; message: string };
+  | { kind: 'needs_attention'; httpStatus: number | null; message: string; code?: string };
 
 export type AttemptState = 'processing' | 'delivered' | 'failed' | 'needs_attention';
 
@@ -80,6 +82,8 @@ export interface WebhookEvent {
   status: ProviderOrderStatus | null;
   /** For number-approval events: the number now approved. */
   approvedNumber?: string | null;
+  /** The provider's delivery id (same on its retries of this event). */
+  deliveryId?: string | null;
 }
 
 export interface DataProviderAdapter {

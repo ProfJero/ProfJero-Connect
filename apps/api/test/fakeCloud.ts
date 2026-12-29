@@ -656,7 +656,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
           case 'invalidNumber': return err(422, 'INVALID_NUMBER', 'Invalid phone number');
           case 'newNumber': return err(422, 'NEW_NUMBER', 'This number has not been approved by MTN');
           case 'badProduct': return err(422, 'INVALID_PRODUCT', 'Unknown bundle');
-          case 'duplicate': return err(409, 'DUPLICATE_ORDER', 'Same number and bundle within 30 minutes');
+          case 'duplicate': if (body.allow_duplicate !== true) return err(409, 'DUPLICATE_ORDER', 'Same number and bundle within 30 minutes'); break;
           case 'rateLimited': return new Response(JSON.stringify({ success: false, error: { code: 'RATE_LIMITED', message: 'Slow down' } }), { status: 429, headers: { 'Retry-After': '30' } });
           case 'http500': return err(500, 'INTERNAL_ERROR', 'Something went wrong');
         }

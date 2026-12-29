@@ -7,7 +7,7 @@ import { gatewayAmountPesewas, type CustomerDataOrder, type DataOrder, type Data
 import { elitedata, EliteDataError } from '../providers/elitedataClient';
 import { initializeTransaction, refundTransaction, verifyTransaction } from '../providers/paystackClient';
 import { getBundle } from '../repositories/dataBundles';
-import { getOrder, parseOrderDoc, getOrderByProviderOrderId, getOrderByReference, listAwaitingApproval, listHeldOrders, listOrdersPendingReconciliation, listOrdersToContinue, updateOrder } from '../repositories/dataOrders';
+import { getOrder, parseOrderDoc, getOrderByProviderOrderId, getOrderByReference, listAwaitingApproval, listHeldOrders, listOrdersForRecipient, listOrdersPendingReconciliation, listOrdersToContinue, updateOrder } from '../repositories/dataOrders';
 import { getSettings } from './settings';
 import { notifyAdminsBySms } from './adminNotify';
 import { firestoreCreateDoc, firestoreDeleteDoc, firestoreGetDoc, firestoreQuery, runTransaction } from '../lib/firestore';
@@ -28,7 +28,7 @@ import {
   type PurchaseOutcome,
 } from './dataProviderGuard';
 import { emailAddress, notifyProject, type NotifyArgs } from './notifications';
-import { checkNumberForNetwork, requireNumberCanReceive } from './numberCheck';
+import { checkNumberForNetwork, requireNumberCanReceive, waitingOrderFor } from './numberCheck';
 import { DATA_PROVIDER_NAMES, type DataProviderId } from '@profjero/shared';
 import { adapterFor, ProviderHttpError, type ProviderOrderStatus, type PurchaseResult, type WebhookEvent } from '../providers/data';
 import {
@@ -712,7 +712,8 @@ async function purchaseAttempt(
   if (calls > 1) await logOrderEvent(env, orderId, 'sent', `Sent to ${DATA_PROVIDER_NAMES[provider]} (attempt ${calls}).`);
 
   const t0 = Date.now();
-  const res = await adapter.purchase(env, { reference: order.providerReference, phone: order.recipientNumber, packageCode: cand.packageCode });
+  let res = await adapter.purchase(env, { reference: order.providerReference, phone: order.recipientNumber, packageCode: cand.packageCode });
+  if (res.kind === 'needs_attention' && res.code === 'DUPLICATE_ORDER' && adapter.caps.lookupByRef) res = await settleDuplicate(env, order, adapter, cand.packageCode, res);
   const ms = Date.now() - t0;
   count({ data_prov_calls: 1, data_prov_ms: ms, ...(res.kind === 'accepted' ? {} : { data_prov_err: 1 }) });
   const outcome = legacyOutcome(res);
@@ -782,6 +783,40 @@ async function purchaseAttempt(
       await updateOrder(env, orderId, { needsReview: true, providerError: `No reply from provider: ${res.message}` });
       return { order: (await getOrder(env, orderId))! };
   }
+}
+
+/**
+ * OrderMart refused the order as a duplicate (same number + bundle in the
+ * last 30 minutes). First: is it this very order (a lost reply)? Look it up
+ * by our reference. If not, and our earlier order for the same number and
+ * bundle is finished, the customer really is buying it again: send once more
+ * with the same reference and allow_duplicate. Anything else needs a person.
+ */
+async function settleDuplicate(env: Env, order: DataOrder, adapter: ReturnType<typeof adapterFor>, packageCode: string, res: Extract<PurchaseResult, { kind: 'needs_attention' }>): Promise<PurchaseResult> {
+  // Not enough budget to look now: treat as a lost reply, and the status checks look it up by reference.
+  if (subrequestsLeft() < 8) return { kind: 'unknown', httpStatus: res.httpStatus, message: `${res.message} (checking whether this order already exists)` };
+  let st: Awaited<ReturnType<typeof adapter.status>>;
+  try {
+    st = await adapter.status(env, { reference: order.providerReference, providerOrderId: null, phone: order.recipientNumber, packageCode, sentAt: new Date().toISOString() });
+  } catch (err) {
+    return { kind: 'unknown', httpStatus: res.httpStatus, message: `${res.message} (lookup failed: ${err instanceof Error ? err.message : String(err)})`.slice(0, 300) };
+  }
+  if (st) {
+    return { kind: 'accepted', providerOrderId: st.providerOrderId, status: st.state === 'needs_attention' ? 'processing' : st.state, providerStatus: st.providerStatus, chargedGhs: st.chargedGhs, balanceAfter: null, httpStatus: 200 };
+  }
+  const since = Date.now() - 35 * 60_000;
+  const others = (await listOrdersForRecipient(env, order.recipientNumber, 10))
+    .filter((o) => o.id !== order.id && o.bundleId === order.bundleId && Date.parse(o.createdAt) >= since);
+  const finished = (o: DataOrder) => ['delivered', 'failed', 'refunded'].includes(o.orderStatus);
+  if (others.length && others.every(finished)) {
+    return adapter.purchase(env, { reference: order.providerReference, phone: order.recipientNumber, packageCode, allowDuplicate: true });
+  }
+  return {
+    ...res,
+    message: others.length
+      ? `${res.message} Another of our orders for this number and bundle is still in progress, so it isn't sent twice.`
+      : `${res.message} The provider has an order for this number and bundle from the last 30 minutes under another reference. Check its dashboard before sending again.`,
+  };
 }
 
 /** Provider wording for number problems, phrased so customerRejectionReason() reads it right. */
@@ -1303,7 +1338,11 @@ async function checkAttempt(env: Env, order: DataOrder, trigger: string): Promis
   if (!st) {
     if (!lostReply) return null;
     const adapter = adapterFor(attempt.provider);
-    if (adapter.caps.lookupByRef) return notPlaced(env, order, attempt, trigger);
+    if (adapter.caps.lookupByRef) {
+      // A just-sent order may not be findable yet: look again on the next check before resending.
+      if (Date.now() - Date.parse(attempt.sentAt) < 2 * 60_000) return null;
+      return notPlaced(env, order, attempt, trigger);
+    }
     const { dataRouting } = await getSettings(env);
     if (Date.now() - Date.parse(attempt.sentAt) > dataRouting.reconcileWindowMin * 60_000) {
       await updateAttempt(env, attempt.id, { status: 'needs_attention', message: `No matching order found at ${DATA_PROVIDER_NAMES[attempt.provider]} ${dataRouting.reconcileWindowMin} min after the lost reply.` });
@@ -1350,9 +1389,12 @@ async function notPlaced(env: Env, order: DataOrder, attempt: Attempt, trigger: 
   });
   if (!claimed) return null;
   await updateAttempt(env, attempt.id, { status: 'not_placed', message: 'Not found by our reference after the lost reply: never placed.' });
-  await logOrderEvent(env, order.id, 'not_placed', `${DATA_PROVIDER_NAMES[attempt.provider]} confirms the order was never placed. Sending it again.`);
+  // Providers that honour our reference get the same one again (their rule: a
+  // timed-out order is resent with the same reference, never a new one).
+  const sameRef = adapterFor(attempt.provider).caps.idempotentRef;
+  await logOrderEvent(env, order.id, 'not_placed', `${DATA_PROVIDER_NAMES[attempt.provider]} confirms the order was never placed. Sending it again${sameRef ? ' with the same reference' : ''}.`);
   const n = purchaseCallsOf(order) + 1;
-  await updateOrder(env, order.id, { providerReference: `${order.id}-r${n}`, attempts: n });
+  await updateOrder(env, order.id, sameRef ? { attempts: n } : { providerReference: `${order.id}-r${n}`, attempts: n });
   await sendToNextProvider(env, order.id, trigger);
   return 'processing';
 }
@@ -1455,19 +1497,46 @@ function webhookDocId(provider: DataProviderId, eventId: string): string {
  * than the last one applied, or about attempts already final, change
  * nothing (except recording that the provider refunded us).
  */
-export async function handleDataProviderWebhook(env: Env, provider: DataProviderId, ev: WebhookEvent): Promise<{ matched: boolean; duplicate?: boolean; ignored?: string; orderId?: string; orderStatus?: DataOrderStatus }> {
+type WebhookOutcome = { matched: boolean; duplicate?: boolean; ignored?: string; orderId?: string; orderStatus?: DataOrderStatus; woke?: string };
+
+export async function handleDataProviderWebhook(env: Env, provider: DataProviderId, ev: WebhookEvent): Promise<WebhookOutcome> {
+  // Repeats are skipped by event id. The record is removed again if applying
+  // the event fails, so the provider's retry (or a resend) is applied then.
+  let recorded: string | null = null;
   if (ev.eventId) {
+    const docId = webhookDocId(provider, ev.eventId);
     try {
-      await firestoreCreateDoc(env, 'providerWebhookEvents', { provider, eventId: ev.eventId, type: ev.type, at: new Date().toISOString() }, { docId: webhookDocId(provider, ev.eventId) });
+      await firestoreCreateDoc(env, 'providerWebhookEvents', { provider, eventId: ev.eventId, deliveryId: ev.deliveryId ?? null, type: ev.type, at: new Date().toISOString() }, { docId });
+      recorded = docId;
     } catch (err) {
       if (/409|ALREADY_EXISTS/i.test(err instanceof Error ? err.message : String(err))) return { matched: false, duplicate: true };
       console.error('[data webhook] dedupe record failed (processing anyway):', err);
     }
   }
+  try {
+    return await applyDataProviderWebhook(env, provider, ev);
+  } catch (err) {
+    if (recorded) await firestoreDeleteDoc(env, 'providerWebhookEvents', recorded).catch(() => undefined);
+    throw err;
+  }
+}
+
+async function applyDataProviderWebhook(env: Env, provider: DataProviderId, ev: WebhookEvent): Promise<WebhookOutcome> {
   if (ev.approvedNumber) {
     const phone = normalizePhone(ev.approvedNumber);
-    if (phone) await firestoreUpdateDoc(env, 'numberPrechecks', phone, { status: 'approved', source: `${provider}:webhook`, checkedAt: new Date().toISOString() }).catch(() => null);
-    return { matched: false, ignored: 'number event' };
+    if (!phone) return { matched: false, ignored: 'number event' };
+    await firestoreUpdateDoc(env, 'numberPrechecks', phone, { status: 'approved', source: `${provider}:webhook`, checkedAt: new Date().toISOString() }).catch(() => null);
+    // An order held until MTN approves this number is sent now, not at the next recheck.
+    const waitingId = await waitingOrderFor(env, phone);
+    const waiting = waitingId ? await getOrder(env, waitingId) : null;
+    if (waiting && waiting.orderStatus === 'awaiting_approval' && waiting.approvalWait && !inApprovalTrial(waiting)) {
+      const sent = await sendApprovedOrder(env, { ...waiting, approvalWait: { ...waiting.approvalWait, lastCheckAt: new Date().toISOString(), checks: waiting.approvalWait.checks + 1 } });
+      return { matched: true, orderId: waiting.id, orderStatus: sent.orderStatus, woke: 'approval wait' };
+    }
+    // Orders waiting at DataPlug for MTN verification are delivered by DataPlug itself: note it in their history.
+    const verifying = (await listOrdersForRecipient(env, phone, 5)).filter((o) => o.orderStatus === 'processing' && o.numberCheck?.verify === true);
+    for (const o of verifying) await logOrderEvent(env, o.id, 'approved', 'MTN approved the number. DataPlug delivers the waiting order.');
+    return { matched: verifying.length > 0, ignored: verifying.length ? undefined : 'number event', ...(verifying[0] ? { orderId: verifying[0].id, orderStatus: verifying[0].orderStatus } : {}) };
   }
   const st = ev.status;
   if (!st) return { matched: false, ignored: `event ${ev.type}` };

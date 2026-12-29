@@ -85,6 +85,10 @@ async function buyAndPay(bundleId = 'mtn_1gb', recipientNumber = '0241234567'): 
   assert.equal(w.status, 200, JSON.stringify(w.body));
   return r.body.order.id as string;
 }
+async function resetCheckoutLimits() {
+  (await import('../src/lib/rateLimit')).resetMemoryLimits();
+  for (const d of cloud.list('rateLimits')) if (String(d.data.key ?? '').startsWith('dataorder:')) cloud.put(`rateLimits/${d.id}`, { ...d.data, count: 0 });
+}
 const order = (id: string) => cloud.get(`dataOrders/${id}`)!;
 /**
  * Production runs on the Workers Free plan (50 outside requests per run): a
@@ -384,16 +388,77 @@ await step('OrderMart: a lost reply is never handed over; found by our reference
   assert.equal(attempts(id)[0].status, 'processing');
 });
 
-await step('OrderMart: proven never placed (404 by reference) → safe to send again, with a new reference', async () => {
+await step('OrderMart: proven never placed (404 by reference) → sent again with the SAME reference; not within 2 minutes of the send', async () => {
   cloud.ordermart.mode = 'network';
   const id = await buyAndPay('mtn_1gb', '0241234509');
   assert.equal(attempts(id)[0].status, 'unknown');
   cloud.ordermart.mode = 'processing';
+  // Just sent: a 404 may only mean "not findable yet", so nothing is resent.
+  age(id);
+  const n0 = cloud.ordermart.purchases.length;
+  await reconcileDataOrders(h.env);
+  assert.equal(attempts(id)[0].status, 'unknown', 'still waiting');
+  assert.equal(cloud.ordermart.purchases.length, n0, 'not resent within 2 minutes');
+  const a = cloud.list('dataOrderAttempts').find((x) => x.data.orderId === id)!;
+  cloud.put(`dataOrderAttempts/${a.id}`, { ...a.data, sentAt: new Date(Date.now() - 5 * 60_000).toISOString() });
   age(id);
   await reconcileDataOrders(h.env);
-  assert.equal(attempts(id)[0].status, 'not_placed');
-  assert.equal(cloud.ordermart.purchases.at(-1)!.reference, `${id}-r2`);
+  const all = attempts(id);
+  assert.equal(all[0].status, 'not_placed');
+  assert.equal(cloud.ordermart.purchases.at(-1)!.reference, id, 'same reference, never a new one');
+  assert.equal(order(id).providerReference, id);
   assert.equal(order(id).orderStatus, 'processing');
+  // Its events find the live attempt, not the "never placed" one.
+  await omEvent('order.delivered', omOrderData(id, 'delivered'));
+  assert.equal(order(id).orderStatus, 'delivered');
+  assert.equal(attempts(id).find((x) => x.status === 'delivered')!.n, 2);
+});
+
+await step('OrderMart duplicate guard: the same bundle bought again for a number whose earlier order is finished goes through (allow_duplicate); an unknown duplicate needs a person', async () => {
+  cloud.ordermart.mode = 'delivered';
+  const first = await buyAndPay('mtn_1gb', '0241234531');
+  assert.equal(order(first).orderStatus, 'delivered');
+  cloud.ordermart.mode = 'duplicate';
+  const again = await buyAndPay('mtn_1gb', '0241234531');
+  const last = cloud.ordermart.purchases.at(-1)!;
+  assert.deepEqual([last.reference, last.allow_duplicate], [again, true]);
+  assert.equal(order(again).orderStatus, 'processing');
+  assert.equal(order(again).needsReview, false);
+  // No earlier order of ours: never forced through.
+  const n0 = cloud.ordermart.purchases.length;
+  const odd = await buyAndPay('mtn_1gb', '0241234532');
+  assert.equal(cloud.ordermart.purchases.length, n0, 'not sent with allow_duplicate');
+  assert.equal(order(odd).needsReview, true);
+  assert.match(String(order(odd).providerError), /under another reference/);
+  cloud.ordermart.mode = 'processing';
+});
+
+await step('OrderMart webhook: an event that fails to apply is not marked as seen, so the retry is applied', async () => {
+  const id = await buyAndPay('mtn_1gb', '0241234533');
+  const evt = `evt_retry_${Date.now()}`;
+  const realFetch = globalThis.fetch;
+  let failNext = false;
+  let tripped = false;
+  globalThis.fetch = (async (u: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(u instanceof Request ? u.url : u);
+    if (failNext && url.includes('firestore')) { failNext = false; tripped = true; return new Response('{"error":{"code":503}}', { status: 503 }); }
+    const r = await realFetch(u, init);
+    if (!tripped && url.includes('firestore') && url.includes('providerWebhookEvents')) failNext = true;
+    return r;
+  }) as typeof fetch;
+  try {
+    await omEvent('order.delivered', omOrderData(id, 'delivered'), { id: evt });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.ok(tripped, 'the apply step hit the failure');
+  assert.notEqual(order(id).orderStatus, 'delivered');
+  assert.equal(cloud.get(`providerWebhookEvents/ordermart_${evt}`), null, 'not recorded as seen');
+  await omEvent('order.delivered', omOrderData(id, 'delivered'), { id: evt });
+  assert.equal(order(id).orderStatus, 'delivered', 'the retry is applied');
+  const dup = await omEvent('order.delivered', omOrderData(id, 'delivered'), { id: evt });
+  assert.equal(dup.status, 200);
+  await resetCheckoutLimits();
 });
 
 await routing({ priority: ['dataplug', 'ordermart', 'elitedata'], reconcileWindowMin: 10 });
@@ -1450,6 +1515,25 @@ section('Hold until MTN approves the number');
     for (let i = 0; i < 6; i++) last = (await checkMine(`02412304${String(i).padStart(2, '0')}`, '10.6.6.9')).status;
     assert.equal(last, 429);
     assert.equal((await checkMine('0201234567', '10.6.6.9')).status, 200, 'non-MTN answers cost no check');
+    await routing({ mtnNotApprovedPolicy: 'block' });
+  });
+
+  await step('"number verified" from OrderMart sends an order held until approval straight away (no waiting for the next recheck)', async () => {
+    await routing({ mtnNotApprovedPolicy: 'hold_until_approved' });
+    await resetCheckoutLimits();
+    cloud.ordermart.approvals.set('0241230501', 'not_approved');
+    const r = await startHold('0241230501', { acceptDeliveryRisk: true });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const id = r.body.order.id;
+    cloud.dataplug.mode = 'blocked';
+    await paidWebhook(id);
+    cloud.dataplug.mode = 'processing';
+    assert.equal(order(id).orderStatus, 'awaiting_approval');
+    cloud.ordermart.approvals.set('0241230501', 'approved');
+    const res = await omEvent('number.verified', { phone_number: '0241230501', network: 'MTN', size_gb: 1, verified_at: new Date().toISOString() });
+    assert.equal(res.status, 200);
+    assert.notEqual(order(id).orderStatus, 'awaiting_approval', 'sent at once');
+    assert.ok(wait(id).approvedAt, 'approval recorded');
     await routing({ mtnNotApprovedPolicy: 'block' });
   });
 }

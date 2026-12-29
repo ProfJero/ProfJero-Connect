@@ -275,13 +275,17 @@ export async function listAttemptsForOrder(env: Env, orderId: string): Promise<D
 
 export async function findAttemptByProviderOrderId(env: Env, provider: DataProviderId, providerOrderId: string): Promise<DataOrderAttempt | null> {
   const docs = await firestoreQuery(env, 'dataOrderAttempts', [{ field: 'providerOrderId', op: 'EQUAL', value: providerOrderId }], { limit: 5 });
-  const hit = docs.find((d) => d.data.provider === provider);
+  // The same reference can be resent to a provider after "never placed": the latest live attempt is the one.
+  const hits = docs.filter((d) => d.data.provider === provider).sort((a, b) => Number(b.data.n ?? 0) - Number(a.data.n ?? 0));
+  const hit = hits.find((d) => d.data.status !== 'not_placed') ?? hits[0];
   return hit ? ({ id: hit.id, ...hit.data } as unknown as DataOrderAttempt) : null;
 }
 
 export async function findAttemptByReference(env: Env, provider: DataProviderId, reference: string): Promise<DataOrderAttempt | null> {
   const docs = await firestoreQuery(env, 'dataOrderAttempts', [{ field: 'reference', op: 'EQUAL', value: reference }], { limit: 5 });
-  const hit = docs.find((d) => d.data.provider === provider);
+  // The same reference can be resent to a provider after "never placed": the latest live attempt is the one.
+  const hits = docs.filter((d) => d.data.provider === provider).sort((a, b) => Number(b.data.n ?? 0) - Number(a.data.n ?? 0));
+  const hit = hits.find((d) => d.data.status !== 'not_placed') ?? hits[0];
   return hit ? ({ id: hit.id, ...hit.data } as unknown as DataOrderAttempt) : null;
 }
 
