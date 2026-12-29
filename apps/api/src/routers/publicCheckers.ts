@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { gatewayStatusOf } from '../providers/paystackClient';
 import { HTTPException } from 'hono/http-exception';
-import { CheckerAccessInputSchema, CreateCheckerOrderInputSchema } from '@profjero/shared';
+import { CheckerAccessInputSchema, CreateCheckerOrderInputSchema, FindCheckerInputSchema } from '@profjero/shared';
 import { customerAppBaseUrl } from '../lib/origins';
 import { publicMemo } from '../lib/publicMemo';
 import { durableLimit, memoryLimit } from '../lib/rateLimit';
@@ -17,6 +17,7 @@ import {
   startCheckerCheckout,
   toCustomerCheckerOrder,
   verifyCheckerAccess,
+  findCheckerWithPhone,
 } from '../services/checkerOrders';
 import { getSettings } from '../services/settings';
 import { parseBody, requireIdempotencyKey, scopedId } from './customer/helpers';
@@ -121,6 +122,26 @@ router.post('/checkers/orders/:id/resend', async (c) => {
   const order = await load(c.env, c.req.param('id'));
   const r = await resendChecker(c.env, order.id, 'buyer');
   return c.json({ sent: r.sent, nextAllowedAt: r.nextAllowedAt, to: `${order.phone.slice(0, 5)}•••${order.phone.slice(-3)}` });
+});
+
+/**
+ * POST /public/checkers/find {orderId, phone} — "Find my checker" on a new
+ * device: the order ID plus the phone it was bought for opens the serial
+ * and PIN, and returns the private key for this device. Limited per visitor
+ * and per order (wrong numbers lock the order like wrong links).
+ */
+router.post('/checkers/find', async (c) => {
+  await durableLimit(c.env, `chkfind:${clientIp(c)}`, 10, 600, 'checker lookups');
+  const { orderId, phone } = await parseBody(c, FindCheckerInputSchema);
+  const order = CHECKER_ORDER_RE.test(orderId) ? await getCheckerOrder(c.env, orderId) : null;
+  if (!order || order.paymentStatus !== 'paid') {
+    throw new HTTPException(404, { message: 'No paid checker with that order ID. Check the ID on your text or Paystack receipt (it starts with pjk_).' });
+  }
+  await durableLimit(c.env, `chkfind-order:${order.id}`, 10, 3600, 'lookups for this order');
+  const key = await findCheckerWithPhone(c.env, order, phone);
+  c.header('Cache-Control', 'no-store');
+  const pins = order.orderStatus === 'delivered' ? await readCheckerPins(c.env, order) : [];
+  return c.json({ order: toCustomerCheckerOrder(order), pins, key });
 });
 
 /** GET /public/checkers/track?q=<order ID or phone> — status only. */

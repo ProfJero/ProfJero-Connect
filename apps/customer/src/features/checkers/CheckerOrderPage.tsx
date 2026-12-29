@@ -3,7 +3,7 @@ import { PromoRows } from '../../components/ui/PromoLine';
 import { WhatsAppChannelRow } from '../../components/WhatsAppChannel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { Check, CheckCircle2, Copy, ExternalLink, GraduationCap, Hourglass, Loader2, MessageSquare, RotateCcw, ShieldAlert, XCircle } from 'lucide-react';
+import { Camera, Check, CheckCircle2, KeyRound, Copy, ExternalLink, GraduationCap, Hourglass, Loader2, MessageSquare, RotateCcw, ShieldAlert, XCircle } from 'lucide-react';
 import { ApiError, api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, formatGhs } from '../../lib/format';
@@ -42,7 +42,9 @@ export function CheckerOrderPage() {
       window.history.replaceState(null, '', window.location.pathname);
     }
   }, [linkKey, orderId]);
-  const key = linkKey ?? loadCheckerKey(orderId);
+  // A key found with the order ID + phone ("Find my checker") on this page.
+  const [foundKey, setFoundKey] = useState<string | null>(null);
+  const key = foundKey ?? linkKey ?? loadCheckerKey(orderId);
 
   const load = useCallback(async (): Promise<CustomerCheckerOrder | null> => {
     if (key) {
@@ -171,12 +173,19 @@ export function CheckerOrderPage() {
             <p className="text-xs text-slate-500 dark:text-slate-400 text-center">
               {new URL(pins[0].website ?? order.website ?? 'https://eresults.waecgh.org/').host} · Keep this PIN private. Anyone with it can check these results.
             </p>
+            <p className="flex items-start gap-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs text-slate-700 dark:text-slate-200">
+              <Camera className="w-4 h-4 shrink-0 mt-px" aria-hidden="true" />
+              <span><strong>Save or screenshot this page</strong> so you have the serial and PIN if you lose the text. You can also open them again on any phone with your order ID and phone number, under Find my checker.</span>
+            </p>
           </div>
         )}
         {ready && noAccess && (
-          <Notice icon={ShieldAlert} tone="info" title="Your checker is ready">
-            For your security, the serial and PIN only show on the device you paid on or through the link we texted to {displayPhone(order.phone)}. You can have the text sent again.
-          </Notice>
+          <>
+            <Notice icon={ShieldAlert} tone="info" title="Your checker is ready">
+              For your security, the serial and PIN only show on the device you paid on, through the link we texted to {displayPhone(order.phone)}, or after you confirm the phone number below.
+            </Notice>
+            <UnlockWithPhone orderId={order.id} onKey={(k) => { saveCheckerKey(order.id, k); setFoundKey(k); }} />
+          </>
         )}
         {(order.orderStatus === 'processing' || (order.orderStatus === 'pending_payment' && order.paymentStatus !== 'failed' && order.paymentStatus !== 'abandoned')) && (
           <Notice icon={Loader2} spin tone="info" title={order.orderStatus === 'processing' ? 'Getting your checker…' : 'Confirming your payment…'}>
@@ -229,6 +238,41 @@ export function CheckerOrderPage() {
         <dt className="text-slate-500 dark:text-slate-400">Ordered</dt><dd className="text-slate-800 dark:text-slate-200">{formatDateTime(order.createdAt)}</dd>
       </dl>
     </Shell>
+  );
+}
+
+/** Open the serial and PIN on this device with the phone number used at purchase. */
+function UnlockWithPhone({ orderId, onKey }: { orderId: string; onKey: (key: string) => void }) {
+  const [phone, setPhone] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!phone.trim()) { setError('Enter the phone number the checker was bought for.'); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.post<{ key: string }>('/public/checkers/find', { orderId, phone });
+      onKey(r.key);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={submit} className="mt-3 rounded-xl border border-slate-200 dark:border-slate-700 p-4">
+      <label htmlFor="unlock-phone" className="text-xs font-semibold text-slate-700 dark:text-slate-200">Phone number used at purchase</label>
+      <div className="mt-2 flex flex-col sm:flex-row gap-2">
+        <input id="unlock-phone" value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" autoComplete="tel" placeholder="e.g. 024 123 4567"
+          aria-describedby={error ? 'unlock-error' : undefined}
+          className="flex-1 min-w-0 px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 text-base sm:text-sm text-slate-900 dark:text-white font-mono" />
+        <button type="submit" disabled={busy} className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1764e0] hover:bg-[#1257c7] text-white text-sm font-bold disabled:opacity-60">
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" aria-hidden="true" />} Show my PIN
+        </button>
+      </div>
+      {error && <p id="unlock-error" role="alert" className="mt-2 text-xs text-rose-700 dark:text-rose-300">{error}</p>}
+    </form>
   );
 }
 

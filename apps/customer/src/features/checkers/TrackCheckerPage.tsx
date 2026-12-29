@@ -1,12 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ChevronRight, GraduationCap, Inbox, Loader2, Search } from 'lucide-react';
+import { ChevronRight, GraduationCap, Inbox, KeyRound, Loader2, Search } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime } from '../../lib/format';
 import { Badge } from '../../components/ui/Badge';
 import { inputClass } from '../../components/ui/buttons';
-import { checkerStatus, type CustomerCheckerOrder } from '../../lib/checkers';
+import { checkerStatus, saveCheckerKey, type CustomerCheckerOrder } from '../../lib/checkers';
 import { cn } from '../../lib/utils';
 import { displayPhone } from './BuyCheckerPage';
 import { useCheckerPaths } from '../../lib/checkerPaths';
@@ -101,11 +101,60 @@ export function TrackCheckerPage() {
           </section>
         )}
 
+        <FindOnThisDevice />
+
         <p className="text-center text-xs text-slate-500 dark:text-slate-400">
           Need one? <Link to={paths.buy} className="font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Buy a results checker</Link>
         </p>
       </div>
     </main>
+  );
+}
+
+/** Order ID + phone opens the serial and PIN here (new phone, lost text). */
+function FindOnThisDevice() {
+  const paths = useCheckerPaths();
+  const navigate = useNavigate();
+  const [orderId, setOrderId] = useState('');
+  const [phone, setPhone] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!orderId.trim() || !phone.trim()) { setError('Enter both the order ID and the phone number.'); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.post<{ order: CustomerCheckerOrder; key: string }>('/public/checkers/find', { orderId: orderId.trim(), phone });
+      saveCheckerKey(r.order.id, r.key);
+      navigate(paths.order(r.order.id));
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={submit} aria-labelledby="find-pin-h" className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5">
+      <h2 id="find-pin-h" className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100"><KeyRound className="w-4 h-4 text-[#1764e0] dark:text-blue-400" aria-hidden="true" /> Open your PIN on this phone</h2>
+      <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">Lost the text, or on a new phone? Enter the order ID (from your text or Paystack receipt) and the phone number the checker was bought for.</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div>
+          <label htmlFor="find-id" className="text-xs font-semibold text-slate-700 dark:text-slate-200">Order ID</label>
+          <input id="find-id" value={orderId} onChange={(e) => setOrderId(e.target.value)} placeholder="pjk_…" autoComplete="off" spellCheck={false}
+            className={cn(inputClass, 'mt-1 w-full py-3 text-base sm:text-sm font-mono')} />
+        </div>
+        <div>
+          <label htmlFor="find-phone" className="text-xs font-semibold text-slate-700 dark:text-slate-200">Phone number</label>
+          <input id="find-phone" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="e.g. 024 123 4567" inputMode="tel" autoComplete="tel"
+            className={cn(inputClass, 'mt-1 w-full py-3 text-base sm:text-sm font-mono')} />
+        </div>
+      </div>
+      {error && <p role="alert" className="mt-2 text-xs text-rose-600 dark:text-rose-400">{error}</p>}
+      <button type="submit" disabled={busy} className="mt-3 w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-[#1764e0] hover:bg-[#1257c7] text-white text-sm font-bold px-5 py-3 rounded-xl disabled:opacity-60">
+        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" aria-hidden="true" />} Show my PIN
+      </button>
+    </form>
   );
 }
 

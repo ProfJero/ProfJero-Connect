@@ -230,6 +230,57 @@ await step('PIN lookups are rate-limited per IP', async () => {
   h.reset();
 });
 
+await step('"Find my checker": order ID + phone opens the PIN and gives this device a key; a wrong number is refused and counts towards the lock; unpaid is not found; limited per visitor', async () => {
+  const pin = cloud.idatagh.orders.get(`${guestOrder}-1`)!;
+  const ok = await call('POST', '/public/checkers/find', { headers: freshIp(), body: { orderId: guestOrder.toUpperCase(), phone: '024 123 4567' } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ok.body.pins[0].pin, pin.pin);
+  assert.equal(ok.body.key, guestKey, 'same private key as the link');
+  assert.equal(ok.headers.get('cache-control'), 'no-store');
+  const wrong = await call('POST', '/public/checkers/find', { headers: freshIp(), body: { orderId: guestOrder, phone: '0241234500' } });
+  assert.equal(wrong.status, 403);
+  assert.ok(!JSON.stringify(wrong.body).includes(pin.pin));
+  assert.equal(order(guestOrder).accessFailures, 1);
+  // The right number resets the count.
+  assert.equal((await call('POST', '/public/checkers/find', { headers: freshIp(), body: { orderId: guestOrder, phone: '0241234567' } })).status, 200);
+  assert.equal(order(guestOrder).accessFailures, 0);
+  // Unpaid: not found, and no PIN.
+  const unpaid = await guestBuy('bece', '0241234588');
+  assert.equal((await call('POST', '/public/checkers/find', { headers: freshIp(), body: { orderId: unpaid.order.id, phone: '0241234588' } })).status, 404);
+  // 10 wrong numbers lock the order (even the right number then).
+  const b = await guestBuy('bece', '0241234512');
+  await paidWebhook(b.order.id);
+  for (let i = 0; i < 10; i++) assert.equal((await call('POST', '/public/checkers/find', { headers: freshIp(), body: { orderId: b.order.id, phone: `02412340${String(i).padStart(2, '0')}` } })).status, 403);
+  assert.equal((await call('POST', '/public/checkers/find', { headers: freshIp(), body: { orderId: b.order.id, phone: '0241234512' } })).status, 429);
+  // Per visitor: 10 lookups every 10 minutes.
+  h.reset();
+  let last = 0;
+  for (let i = 0; i < 11; i++) last = (await call('POST', '/public/checkers/find', { headers: { 'CF-Connecting-IP': '10.78.0.1' }, body: { orderId: guestOrder, phone: '0241234567' } })).status;
+  assert.equal(last, 429);
+  h.reset();
+});
+
+await step('sign-up: paid guest checkers bought with that email join the new account; other emails and unpaid orders stay guest', async () => {
+  resetSupplier();
+  const mineA = await guestBuy('bece', '0241234521', 'efua@example.com');
+  await paidWebhook(mineA.order.id);
+  resetSupplier();
+  const unpaid = await guestBuy('bece', '0241234522', 'efua@example.com');
+  resetSupplier();
+  const someoneElse = await guestBuy('bece', '0241234523', 'kwame@example.com');
+  await paidWebhook(someoneElse.order.id);
+  const token = await h.signUp('efua', 'efua@example.com', 'Efua Ventures');
+  const list = await call('GET', '/customer/checkers/orders', { token });
+  assert.deepEqual(list.body.orders.map((o: { id: string }) => o.id), [mineA.order.id]);
+  const opened = await call('GET', `/customer/checkers/orders/${mineA.order.id}`, { token });
+  assert.equal(opened.status, 200);
+  assert.equal(opened.body.pins.length, 1);
+  assert.equal(order(unpaid.order.id).projectId, 'guest');
+  assert.equal(order(someoneElse.order.id).projectId, 'guest');
+  assert.ok(order(mineA.order.id).linkedFromGuestAt);
+  assert.equal(order(mineA.order.id).paymentStatus, 'paid', 'payment record unchanged');
+});
+
 await step('resend: to the original number only, once per 10 minutes', async () => {
   const smsBefore = cloud.provider.messages.length;
   const r1 = await call('POST', `/public/checkers/orders/${guestOrder}/resend`, { headers: freshIp() });

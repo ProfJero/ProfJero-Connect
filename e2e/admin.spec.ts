@@ -370,10 +370,15 @@ test.describe('admin dashboard', () => {
   test("SMS logs: settle a send whose results were lost from Arkesel's CSV export, with a preview first", async ({ page }) => {
     const batchId = await (await fetch(`${API}/__test/stuck-sms`)).text();
     await adminLogin(page);
-    await page.goto(`${ADMIN_URL}/sms-logs`);
-    await page.getByPlaceholder('Search by batch ID or message content...').fill(batchId);
-    await page.locator('tbody tr', { hasText: 'prescription is ready' }).first().click();
+    // A direct link opens the send, at any age.
+    await page.goto(`${ADMIN_URL}/sms-logs?batch=${batchId}`);
     const inspector = page.locator('[data-purpose="details-drawer"]');
+    await expect(inspector.getByRole('heading', { name: '4 messages with no result from Arkesel' })).toBeVisible();
+    // And the "no result yet" list at the top opens it too.
+    await page.goto(`${ADMIN_URL}/sms-logs`);
+    const settleList = page.getByRole('region', { name: /messages with no result yet/ });
+    await settleList.getByRole('button', { name: new RegExp(batchId) }).click();
+    await expect(page).toHaveURL(new RegExp(`batch=${batchId}`));
     await expect(inspector.getByRole('heading', { name: '4 messages with no result from Arkesel' })).toBeVisible();
     const csv = ['Recipient,Sender,Message,Status,Date', '0241110001,BOATENGRX,"Hello Ama, your prescription is ready.",Delivered,2026-12-25 07:01', '233241110002,BOATENGRX,"Hello Kojo, your prescription is ready.",Failed,2026-12-25 07:01', '0209999999,OTHER,"Not ours",Delivered,2026-12-25 07:02'].join('\n');
     await inspector.locator('input[type=file]').setInputFiles({ name: 'arkesel.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });

@@ -210,3 +210,9 @@ export const CreateCheckerOrderInputSchema = z.object({
 export type CreateCheckerOrderInput = z.infer<typeof CreateCheckerOrderInputSchema>;
 
 export const CheckerAccessInputSchema = z.object({ key: z.string().min(16).max(128) });
+
+/** "Find my checker": the order ID plus the phone number used at purchase. */
+export const FindCheckerInputSchema = z.object({
+  orderId: z.string().trim().toLowerCase().max(40),
+  phone: z.string().trim().min(9).max(20),
+});
