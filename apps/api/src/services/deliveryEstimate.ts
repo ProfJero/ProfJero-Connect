@@ -97,6 +97,8 @@ export async function fetchProgress(env: Env, dpNetwork: string): Promise<Progre
           fetchedAt: new Date().toISOString(),
         };
       }
+      // One short line per fetch (at most every 5 minutes per network), no key or numbers.
+      console.log(`[delivery progress] ${dpNetwork}: ${snap ? `enabled=${snap.enabled} colour=${snap.statusColor ?? '-'} range=${snap.minMinutes ?? '-'}-${snap.maxMinutes ?? '-'}` : `unusable answer (success=${String(body.success)})`}`);
     } else {
       console.warn(`[delivery progress] ${dpNetwork}: HTTP ${res.status}`);
     }
@@ -116,7 +118,9 @@ const range = (a: number, b: number) => (a === b ? `about ${a} minutes` : `${a}â
 
 /** Our customer wording for a progress answer. Pure, for tests. */
 export function wordEstimate(network: GhanaNetwork, p: ProgressSnapshot, now = Date.now()): DeliveryEstimate | null {
-  if (p.updatedAt && now - Date.parse(p.updatedAt) > STALE_MS) return null;
+  // updatedAt is when DataPlug last edited its message, not when the estimate
+  // was worked out (that is live on every call), so freshness is our own fetch.
+  if (p.fetchedAt && now - Date.parse(p.fetchedAt) > STALE_MS) return null;
   if (!p.enabled) {
     return { network, tone: 'red', text: `${network} deliveries are delayed right now. Orders are kept safe and delivered as soon as they can be, or refunded.`, minMinutes: null, maxMinutes: null, source: 'live' };
   }
