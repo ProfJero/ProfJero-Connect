@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { MessageSquare, Download } from 'lucide-react';
+import { MessageSquare, Download, AlertTriangle, ArrowRight } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { MetricCard, type Metric } from '../../components/sms-logs/MetricCard';
 import {
   SmsLogsFilterBar,
@@ -26,7 +27,19 @@ export function SmsLogsPage() {
   const [status, setStatus] = useState<SmsBatchStatus | 'all'>('all');
   const [projectId, setProjectId] = useState<string | 'all'>('all');
   const [page, setPage] = useState(1);
-  const [selectedBatchId, setSelectedBatchId] = useState<string | null>(null);
+  // ?batch=<id> opens that send directly (any age, even past the latest 200).
+  const [params, setParams] = useSearchParams();
+  const selectedBatchId = params.get('batch');
+  const setSelectedBatchId = (id: string | null) => {
+    const next = new URLSearchParams(params);
+    if (id) next.set('batch', id);
+    else next.delete('batch');
+    setParams(next, { replace: true });
+  };
+  // Sends with messages whose result is still unknown, at any age.
+  const settlingApi = useApi<SmsBatchListResponse>('/admin/sms/batches?needsSettling=1');
+  const toSettle = settlingApi.data?.batches ?? [];
+  const idLike = /^(cmp_|bat_|b_)?[a-z0-9_-]{12,}$/i;
 
   const detailApi = useApi<SmsBatchDetailResponse>(
     selectedBatchId ? `/admin/sms/batches/${selectedBatchId}` : null,
@@ -112,6 +125,8 @@ export function SmsLogsPage() {
     },
   ];
 
+  const needle = search.trim();
+  const openById = needle && idLike.test(needle) && !filtered.some((b) => b.id === needle) ? needle : null;
   const hasFilters = search.length > 0 || status !== 'all' || projectId !== 'all';
 
   const filterBarProps: SmsLogsFilterBarProps = {
@@ -185,7 +200,37 @@ export function SmsLogsPage() {
           : metrics.map((m) => <MetricCard key={m.label} metric={m} />)}
       </section>
 
+      {toSettle.length > 0 && (
+        <section aria-labelledby="settle-h" className="rounded-xl border border-amber-300 bg-amber-50 p-4">
+          <h2 id="settle-h" className="flex items-center gap-2 text-sm font-bold text-amber-900">
+            <AlertTriangle className="w-4 h-4" aria-hidden="true" />
+            {toSettle.length === 1 ? '1 send has' : `${toSettle.length} sends have`} messages with no result yet
+          </h2>
+          <p className="mt-1 text-xs text-amber-900">Open one and use <strong>Load Arkesel export (CSV)</strong> to settle it.</p>
+          <ul className="mt-2 space-y-1.5">
+            {toSettle.slice(0, 10).map((b) => (
+              <li key={b.id}>
+                <button type="button" onClick={() => setSelectedBatchId(b.id)}
+                  className="w-full text-left flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-lg bg-white border border-amber-200 hover:border-amber-400 px-3 py-2 text-xs text-slate-800">
+                  <span className="font-mono font-semibold break-all">{b.id}</span>
+                  <span className="text-slate-600">{b.projectName}</span>
+                  <span className="text-slate-600">{new Date(b.createdAt).toLocaleString('en-GB', { timeZone: 'Africa/Accra', dateStyle: 'medium', timeStyle: 'short' })}</span>
+                  <span className="font-semibold text-amber-800">{b.unknownCount} unknown</span>
+                  <span className="ml-auto inline-flex items-center gap-1 font-semibold text-blue-700">Open <ArrowRight className="w-3 h-3" aria-hidden="true" /></span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <SmsLogsFilterBar {...filterBarProps} />
+      {openById && (
+        <p className="text-xs text-slate-700">
+          Not in the latest 200 sends.{' '}
+          <button type="button" onClick={() => setSelectedBatchId(openById)} className="font-semibold text-blue-700 underline">Open send {openById}</button>
+        </p>
+      )}
 
       <div className="flex flex-col xl:flex-row gap-6 items-start">
         <SmsLogsTable
@@ -206,6 +251,7 @@ export function SmsLogsPage() {
           onChanged={() => {
             detailApi.reload();
             batchesApi.reload();
+            settlingApi.reload();
           }}
         />
       </div>

@@ -2249,3 +2249,20 @@ export async function processApprovalWaits(env: Env, limit = 10): Promise<{ wait
   }
   return out;
 }
+
+/**
+ * On sign-up: guest data orders paid with this (verified) email join the new
+ * account, so they show under My data orders. Placeholder guest emails never
+ * match a real address. Payment records are not changed.
+ */
+export async function linkGuestDataOrders(env: Env, email: string, projectId: string, customerUid: string): Promise<number> {
+  const clean = email.trim().toLowerCase();
+  if (!clean) return 0;
+  const docs = await firestoreQuery(env, 'dataOrders', [{ field: 'customerEmail', op: 'EQUAL', value: clean }], { limit: 50 });
+  const mine = docs.filter((d) => d.data.projectId === GUEST_PROJECT_ID && d.data.paymentStatus === 'paid');
+  const at = new Date().toISOString();
+  for (const d of mine) {
+    await firestoreUpdateDoc(env, 'dataOrders', d.id, { projectId, customerUid, linkedFromGuestAt: at, updatedAt: at });
+  }
+  return mine.length;
+}

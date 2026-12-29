@@ -1592,6 +1592,11 @@ await step("settling from the provider's report: delivered are charged, failed a
   const viewer = await h.token('viewer', 'viewer@ops.example');
   assert.equal((await call('POST', `/admin/sms/batches/${batchId}/settle`, { token: viewer, body: { rows } })).status, 403, 'viewers cannot settle');
 
+  // Listed under "needs settling" at any age (the SMS Logs page only loads the latest 200 sends).
+  const stuckList = await call('GET', '/admin/sms/batches?needsSettling=1', { token: rootTok });
+  assert.equal(stuckList.status, 200, JSON.stringify(stuckList.body));
+  assert.ok(stuckList.body.batches.some((b: { id: string; unknownCount: number }) => b.id === batchId && b.unknownCount > 0));
+
   const pv = await call('POST', `/admin/sms/batches/${batchId}/settle-preview`, { token: rootTok, body: { rows } });
   assert.equal(pv.status, 200, JSON.stringify(pv.body));
   assert.deepEqual([pv.body.charged, pv.body.returned, pv.body.notSent, pv.body.unmatchedRows, pv.body.unreadableRows], [3, 1, 2, 1, 1]);

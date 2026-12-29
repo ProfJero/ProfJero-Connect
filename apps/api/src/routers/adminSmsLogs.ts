@@ -48,8 +48,11 @@ adminSmsLogsRouter.get('/batches', async (c) => {
 
   const projectId = c.req.query('projectId');
   const statusParam = c.req.query('status');
+  // Sends with messages whose result is still unknown (to settle), at any age.
+  const needsSettling = c.req.query('needsSettling') === '1';
 
   const filters: QueryFilter[] = [];
+  if (needsSettling) filters.push({ field: 'unknownCount', op: 'GREATER_THAN', value: 0 });
   if (projectId) {
     filters.push({ field: 'projectId', op: 'EQUAL', value: projectId });
   }
@@ -64,10 +67,12 @@ adminSmsLogsRouter.get('/batches', async (c) => {
   }
 
   const [docs, projects] = await Promise.all([
-    firestoreQuery(c.env, 'smsBatches', filters, {
-      orderBy: { field: 'createdAt', direction: 'DESCENDING' },
-      limit,
-    }),
+    needsSettling
+      ? firestoreQuery(c.env, 'smsBatches', [filters[0]], { limit: 100 }).then((d) => d.sort((a, b) => String(b.data.createdAt).localeCompare(String(a.data.createdAt))))
+      : firestoreQuery(c.env, 'smsBatches', filters, {
+        orderBy: { field: 'createdAt', direction: 'DESCENDING' },
+        limit,
+      }),
     listProjects(c.env, {}),
   ]);
 

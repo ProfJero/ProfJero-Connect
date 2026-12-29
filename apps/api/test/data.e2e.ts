@@ -756,6 +756,24 @@ await step('a guest can see bundles and buy without signing in; email is optiona
   assert.equal(bad.status, 400);
 });
 
+await step('sign-up: paid guest data orders bought with that email join the new account; other emails and unpaid orders stay guest', async () => {
+  cloud.dataProvider.mode = 'live';
+  const paid = await guestBuy({ bundleId: 'mtn_1gb', recipientNumber: '0249990011', email: 'abena@example.com' }, ikey(), '10.9.0.11');
+  assert.equal(paid.status, 201, JSON.stringify(paid.body));
+  await paidWebhook(paid.body.order.id);
+  const unpaid = await guestBuy({ bundleId: 'mtn_1gb', recipientNumber: '0249990012', email: 'abena@example.com' }, ikey(), '10.9.0.12');
+  const other = await guestBuy({ bundleId: 'mtn_1gb', recipientNumber: '0249990013', email: 'yaw@example.com' }, ikey(), '10.9.0.13');
+  await paidWebhook(other.body.order.id);
+  const token = await h.signUp('abena', 'abena@example.com', 'Abena Shop');
+  const mine = await call('GET', '/customer/data/orders', { token });
+  assert.deepEqual(mine.body.orders.map((o: { id: string }) => o.id), [paid.body.order.id]);
+  const linked = cloud.get(`dataOrders/${paid.body.order.id}`)!;
+  assert.ok(linked.linkedFromGuestAt);
+  assert.equal(linked.paymentStatus, 'paid', 'payment record unchanged');
+  assert.equal(cloud.get(`dataOrders/${unpaid.body.order.id}`)!.projectId, 'guest');
+  assert.equal(cloud.get(`dataOrders/${other.body.order.id}`)!.projectId, 'guest');
+});
+
 await step('guests track orders by order ID or phone number — paid orders only, nothing private', async () => {
   const byPhone = await call('GET', '/public/data/track?q=024%20999%200002', { headers: { 'CF-Connecting-IP': '10.9.0.2' } });
   assert.equal(byPhone.status, 200, JSON.stringify(byPhone.body));

@@ -1,4 +1,5 @@
 import { linkGuestCheckerOrders } from '../../services/checkerOrders';
+import { linkGuestDataOrders } from '../../services/dataOrders';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { RegisterCustomerRequestSchema } from '@profjero/shared';
@@ -106,12 +107,14 @@ router.post('/register', async (c) => {
   });
 
   if (result.isNew && verified.email) {
-    // Guest checkers bought with this (now verified) email join the account.
-    try {
-      const linked = await linkGuestCheckerOrders(c.env, verified.email, result.projectId, verified.uid);
-      if (linked) console.log(`[register] linked ${linked} guest checker order(s) to ${result.projectId}`);
-    } catch (err) {
-      console.error('linking guest checker orders failed:', err);
+    // Guest checkers and data bundles paid with this (now verified) email join the account.
+    for (const [what, link] of [['checker', linkGuestCheckerOrders], ['data', linkGuestDataOrders]] as const) {
+      try {
+        const linked = await link(c.env, verified.email, result.projectId, verified.uid);
+        if (linked) console.log(`[register] linked ${linked} guest ${what} order(s) to ${result.projectId}`);
+      } catch (err) {
+        console.error(`linking guest ${what} orders failed:`, err);
+      }
     }
   }
 
