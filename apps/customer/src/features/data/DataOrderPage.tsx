@@ -267,7 +267,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
 
       {guest && (
         <p className="mt-4 text-[11px] text-center text-slate-500 dark:text-slate-400">
-          Track this order any time at <Link to="/data/track" className="font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Track order</Link> with the order ID or the phone number.
+          Track this order any time at <Link to="/data/track" className="font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Track order</Link> with the order reference or the phone number.
           {' '}<Link to="/signup" className="font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Create a free account</Link> to keep every order in one place.
         </p>
       )}

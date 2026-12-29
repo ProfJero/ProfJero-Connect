@@ -346,7 +346,7 @@ export function DataOrdersPage() {
             id="order-search"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Number, order ID, bundle, customer"
+            placeholder="Number, PJD- reference or order ID, bundle, customer"
             className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 bg-white text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#1976d2]/30 focus:border-[#1976d2]"
           />
         </div>

@@ -577,12 +577,23 @@ test.describe('customer app', () => {
     // Never a service charge or fee in our pages.
     await expect(page.getByText(/service charge|GH₵4\.69/i)).toHaveCount(0);
     const orderId = page.url().split('/').pop()!;
+    // The short reference is what the customer sees; the long ID stays in the address.
+    const ref = (await page.getByRole('button', { name: 'Copy order reference' }).innerText()).trim();
+    expect(ref).toMatch(/^PJD-\d{4}-\d{4}$/);
 
     await page.getByRole('link', { name: 'Track order' }).first().click();
-    await page.getByLabel('Order ID or phone number').fill('024 555 6677');
+    await page.getByLabel('Order reference or phone number').fill('024 555 6677');
     await page.getByRole('button', { name: 'Track' }).click();
     await expect(page.getByRole('link', { name: /MTN 1GB/ })).toBeVisible();
-    await page.getByLabel('Order ID or phone number').fill(orderId);
+    await page.getByLabel('Order reference or phone number').fill(orderId);
+    await page.getByRole('button', { name: 'Track' }).click();
+    await page.waitForURL(new RegExp(`/data/orders/${orderId}`));
+    // By short reference: it asks for the phone number too.
+    await page.goto(`${CUSTOMER_URL}/data/track`);
+    await page.getByLabel('Order reference or phone number').fill(ref);
+    await page.getByRole('button', { name: 'Track' }).click();
+    await expect(page.getByRole('alert')).toContainText('phone number the order was for');
+    await page.getByLabel('Phone number the order was for').fill('024 555 6677');
     await page.getByRole('button', { name: 'Track' }).click();
     await page.waitForURL(new RegExp(`/data/orders/${orderId}`));
   });
@@ -637,7 +648,7 @@ test.describe('customer app', () => {
     const third = await browser.newContext();
     const p3 = await third.newPage();
     await p3.goto(`${CUSTOMER_URL}/checkers/track`);
-    await p3.getByLabel('Order ID', { exact: true }).fill(orderId);
+    await p3.getByLabel('Order reference', { exact: true }).fill(orderId);
     await p3.getByLabel('Phone number', { exact: true }).fill('0241234567');
     await p3.getByRole('button', { name: 'Show my PIN' }).click();
     await p3.waitForURL(new RegExp(`/checkers/orders/${orderId}`));

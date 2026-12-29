@@ -73,7 +73,7 @@ export function TrackOrderPage() {
 
         <form onSubmit={search} className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 shadow-xs">
           <label htmlFor="track-q" className="text-xs font-semibold text-slate-700 dark:text-slate-200">Order reference or phone number</label>
-          <div className="mt-2 flex flex-col sm:flex-row gap-2">
+          <div className={cn('mt-2 flex flex-col gap-2', !isRef && 'sm:flex-row')}>
             <input
               id="track-q"
               value={q}
@@ -84,17 +84,17 @@ export function TrackOrderPage() {
               className={cn(inputClass, 'flex-1 py-3 text-base sm:text-sm font-mono')}
               aria-describedby={error ? 'track-error' : undefined}
             />
+            {isRef && (
+              <div className="mt-1">
+                <label htmlFor="track-phone" className="text-xs font-semibold text-slate-700 dark:text-slate-200">Phone number the order was for</label>
+                <input id="track-phone" value={refPhone} onChange={(e) => setRefPhone(e.target.value)} placeholder="e.g. 024 123 4567" inputMode="tel" autoComplete="tel"
+                  className={cn(inputClass, 'mt-2 w-full py-3 text-base sm:text-sm font-mono')} />
+              </div>
+            )}
             <button type="submit" disabled={busy} className="inline-flex items-center justify-center gap-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold px-5 py-3 rounded-xl disabled:opacity-60">
               {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" strokeWidth={2.5} />} Track
             </button>
           </div>
-          {isRef && (
-            <div className="mt-3">
-              <label htmlFor="track-phone" className="text-xs font-semibold text-slate-700 dark:text-slate-200">Phone number the order was for</label>
-              <input id="track-phone" value={refPhone} onChange={(e) => setRefPhone(e.target.value)} placeholder="e.g. 024 123 4567" inputMode="tel" autoComplete="tel"
-                className={cn(inputClass, 'mt-2 w-full py-3 text-base sm:text-sm font-mono')} />
-            </div>
-          )}
           {error && <p id="track-error" role="alert" className="mt-2 text-xs text-rose-600 dark:text-rose-400">{error}</p>}
         </form>
 
