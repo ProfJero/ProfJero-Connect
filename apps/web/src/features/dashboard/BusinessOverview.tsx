@@ -4,6 +4,7 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 import {
   AlertTriangle,
   ArrowRight,
+  Banknote,
   CheckCircle2,
   Clock,
   GraduationCap,
@@ -11,6 +12,7 @@ import {
   MessageSquare,
   Phone,
   RefreshCw,
+  TrendingUp,
   Wallet,
   Wifi,
   type LucideIcon,
@@ -19,6 +21,8 @@ import type { AdminAlert } from '@profjero/shared';
 import { apiFetch } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { cn } from '../../lib/utils';
+import { TONE } from '../../lib/tones';
+import { StatTile } from '../../components/ui/StatTile';
 
 export type OverviewRange = 'year' | 'today' | '7' | '30' | '90';
 
@@ -90,11 +94,14 @@ const SERIES = [
 ] as const;
 
 const SERVICE_META: Record<ServiceSummary['id'] | 'airtime', { icon: LucideIcon; tile: string }> = {
-  sms: { icon: MessageSquare, tile: 'bg-blue-50 text-blue-700' },
-  data: { icon: Wifi, tile: 'bg-orange-50 text-orange-700' },
-  checkers: { icon: GraduationCap, tile: 'bg-teal-50 text-teal-700' },
-  airtime: { icon: Phone, tile: 'bg-slate-100 text-slate-600' },
+  sms: { icon: MessageSquare, tile: 'bg-blue-100 text-blue-700' },
+  data: { icon: Wifi, tile: 'bg-orange-100 text-orange-700' },
+  checkers: { icon: GraduationCap, tile: 'bg-teal-100 text-teal-700' },
+  airtime: { icon: Phone, tile: 'bg-fuchsia-100 text-fuchsia-700' },
 };
+
+/** Coloured top edge per service. */
+const SERVICE_TOP: Record<ServiceSummary['id'], string> = { sms: 'border-t-blue-600', data: 'border-t-orange-500', checkers: 'border-t-teal-600' };
 
 const ghs = (n: number) => `GH₵${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const pct = (r: number | null) => (r === null ? '—' : `${(r * 100).toFixed(r >= 0.995 || r === 0 ? 0 : 1)}%`);
@@ -149,34 +156,30 @@ export function RangePicker({ value, onChange, year, years, onYear }: { value: O
 
 export function TotalsRow({ data, needsAction }: { data: BusinessOverviewData; needsAction: number }) {
   const t = data.totals;
-  const tiles = [
-    { label: 'Sales, all services', value: ghs(t.salesGhs), note: `${t.orders.toLocaleString('en-US')} orders and top-ups` },
-    data.profitVisible
-      ? {
-          label: 'Profit, all services',
-          value: t.profitGhs === null ? '—' : ghs(t.profitGhs),
-          note: t.profitGhs === null ? 'Set the SMS cost per unit to see it' : 'After gateway fees and provider costs',
-          tone: t.profitGhs !== null && t.profitGhs < 0 ? 'bad' : undefined,
-        }
-      : { label: 'Profit, all services', value: 'Hidden', note: 'Finance and admins only' },
-    { label: 'Needs action', value: needsAction.toLocaleString('en-US'), note: needsAction ? 'See the list below' : 'Nothing waiting', tone: needsAction ? 'warn' : 'good' },
-  ];
+  const profitBad = data.profitVisible && t.profitGhs !== null && t.profitGhs < 0;
   return (
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-      {tiles.map((x) => (
-        <div key={x.label} className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-sm">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">{x.label}</p>
-          <p
-            className={cn(
-              'mt-1 text-2xl font-bold tabular-nums',
-              x.tone === 'bad' ? 'text-rose-700' : x.tone === 'warn' ? 'text-amber-800' : 'text-slate-900',
-            )}
-          >
-            {x.value}
-          </p>
-          <p className="text-[11px] text-slate-600 mt-0.5">{x.note}</p>
-        </div>
-      ))}
+      <StatTile tone="info" icon={Banknote} label="Sales, all services" value={ghs(t.salesGhs)} note={`${t.orders.toLocaleString('en-US')} orders and top-ups`} />
+      {data.profitVisible ? (
+        <StatTile
+          tone={profitBad ? 'bad' : 'ok'}
+          icon={TrendingUp}
+          label="Profit, all services"
+          value={t.profitGhs === null ? '—' : ghs(t.profitGhs)}
+          valueTone={profitBad ? 'bad' : undefined}
+          note={t.profitGhs === null ? 'Set the SMS cost per unit to see it' : 'After gateway fees and provider costs'}
+        />
+      ) : (
+        <StatTile tone="off" icon={TrendingUp} label="Profit, all services" value="Hidden" note="Finance and admins only" />
+      )}
+      <StatTile
+        tone={needsAction ? 'warn' : 'ok'}
+        icon={needsAction ? AlertTriangle : CheckCircle2}
+        label="Needs action"
+        value={needsAction.toLocaleString('en-US')}
+        valueTone={needsAction ? 'warn' : undefined}
+        note={needsAction ? 'See the list below' : 'Nothing waiting'}
+      />
     </div>
   );
 }
@@ -191,7 +194,7 @@ export function ServiceCards({ data }: { data: BusinessOverviewData }) {
           <Link
             key={s.id}
             to={s.link}
-            className="group bg-white rounded-xl border border-slate-200/80 p-4 shadow-sm hover:border-blue-300 hover:shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            className={cn('group rounded-xl border p-4 shadow-sm hover:shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 border-t-4', TONE[s.id].tile, SERVICE_TOP[s.id])}
           >
             <div className="flex items-center gap-2.5">
               <span className={cn('w-9 h-9 rounded-lg flex items-center justify-center', meta.tile)}><Icon className="w-[18px] h-[18px]" strokeWidth={2} /></span>
@@ -224,7 +227,7 @@ export function ServiceCards({ data }: { data: BusinessOverviewData }) {
           </Link>
         );
       })}
-      <div className="bg-slate-50 rounded-xl border border-dashed border-slate-300 p-4">
+      <div className={cn('rounded-xl border border-dashed p-4', TONE.airtime.tile)}>
         <div className="flex items-center gap-2.5">
           <span className={cn('w-9 h-9 rounded-lg flex items-center justify-center', SERVICE_META.airtime.tile)}><Phone className="w-[18px] h-[18px]" strokeWidth={2} /></span>
           <h3 className="text-sm font-bold text-slate-700">Airtime</h3>

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, Copy, Link2, Loader2, PlayCircle, RefreshCw, Save, Smartphone } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Copy, Link2, Loader2, PlayCircle, RefreshCw, Save } from 'lucide-react';
 import { useApi } from '../../lib/useApi';
 import { apiFetch } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
@@ -18,7 +18,7 @@ interface Overview {
 const ghs = (n: number | null | undefined) => (n == null ? '—' : `GH₵${n.toFixed(2)}`);
 const btn = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold disabled:opacity-50 transition whitespace-nowrap';
 
-/** Admin → Providers → Results checkers & airtime: iDataGH, in the same card as every other supplier. */
+/** Admin → Providers → Results checkers: iDataGH, in the same card as every other supplier. */
 export function CheckerSuppliersPage() {
   const { user } = useAuth();
   const role = user?.role ?? 'viewer';
@@ -138,10 +138,6 @@ export function CheckerSuppliersPage() {
               <Link to="/checkers" className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline">Prices, orders and texts <ArrowRight className="w-3.5 h-3.5" /></Link>
             </article>
 
-            <article className="bg-white rounded-xl border border-dashed border-slate-300 p-4 space-y-3">
-              <ProviderHeader id="airtime" name="Airtime" subtitle="MTN, Telecel and AirtelTigo top-ups" pills={[{ label: 'Coming soon', tone: 'off' }]} />
-              <p className="flex items-start gap-2 text-xs text-slate-700"><Smartphone className="w-4 h-4 shrink-0 mt-px text-slate-500" /> iDataGH also sells airtime. When it goes live, its card appears here with the same wallet, alert and webhook rows.</p>
-            </article>
           </div>
         );
       })()}

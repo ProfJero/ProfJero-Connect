@@ -11,6 +11,7 @@ import { apiFetch } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, timeAgo } from '../../lib/datetime';
 import { cn } from '../../lib/utils';
+import { StatTile } from '../../components/ui/StatTile';
 
 type Exam = 'bece' | 'wassce';
 type Status = 'pending_payment' | 'processing' | 'on_hold' | 'delivered' | 'refunded' | 'cancelled' | 'needs_attention';
@@ -258,26 +259,25 @@ function Btn({ onClick, busy, icon: Icon, children }: { onClick: () => void; bus
   );
 }
 
-function Stat({ icon: Icon, label, value, tone }: { icon: typeof Send; label: string; value: string; tone: 'ok' | 'warn' | 'bad' }) {
-  return (
-    <Card className="p-4">
-      <div className="flex items-center gap-2 text-xs font-semibold text-slate-700"><Icon className="w-4 h-4" />{label}</div>
-      <div className={cn('mt-2 text-2xl font-extrabold tabular-nums', tone === 'bad' ? 'text-rose-700' : tone === 'warn' ? 'text-orange-700' : 'text-slate-900')}>{value}</div>
-    </Card>
-  );
+function Stat({ icon, label, value, tone }: { icon: typeof Send; label: string; value: string; tone: 'ok' | 'warn' | 'bad' }) {
+  return <StatTile icon={icon} label={label} value={value} tone={tone} valueTone={tone === 'ok' ? undefined : tone} />;
 }
 
-/** iDataGH's wallet and setup live under Providers → Results checkers & airtime. */
+/** iDataGH's wallet and setup live under Providers → Results checkers. */
 function SupplierLink({ ov }: { ov: Overview }) {
   const s = ov.supplier;
   const ready = s.configured && ov.setup.pinKey.keySet && ov.setup.webhook.ok && ov.setup.pinKey.unreadable === 0 && !s.paused;
   return (
-    <Card className={cn('p-4', !ready && 'border-amber-300')}>
-      <div className="flex items-center gap-2 text-xs font-semibold text-slate-700"><Wallet className="w-4 h-4" />iDataGH wallet</div>
-      <div className={cn('mt-2 text-2xl font-extrabold tabular-nums', s.lowBalance ? 'text-rose-700' : 'text-slate-900')}>{ghs(s.balanceGhs)}</div>
-      <div className="text-[11px] text-slate-600">{s.paused ? 'Requests stopped' : ready ? 'Ready to sell' : 'Setup needs attention'}{s.balanceAt ? ` · checked ${timeAgo(s.balanceAt)}` : ''}</div>
-      <Link to="/providers/checkers" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline">Supplier setup, webhook and alert in Providers <ArrowRight className="w-3.5 h-3.5" /></Link>
-    </Card>
+    <StatTile
+      tone={s.paused || s.lowBalance ? 'bad' : ready ? 'checkers' : 'warn'}
+      icon={Wallet}
+      label="iDataGH wallet"
+      value={ghs(s.balanceGhs)}
+      valueTone={s.lowBalance ? 'bad' : undefined}
+      note={`${s.paused ? 'Requests stopped' : ready ? 'Ready to sell' : 'Setup needs attention'}${s.balanceAt ? ` · checked ${timeAgo(s.balanceAt)}` : ''}`}
+    >
+      <Link to="/providers/checkers" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-800 hover:underline">Supplier setup, webhook and alert in Providers <ArrowRight className="w-3.5 h-3.5" /></Link>
+    </StatTile>
   );
 }
 

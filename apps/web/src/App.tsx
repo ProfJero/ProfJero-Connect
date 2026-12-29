@@ -30,6 +30,7 @@ import { SendSmsPage } from './features/send-sms/SendSmsPage';
 import { DataBundlesPage } from './features/providers/DataBundlesPage';
 import { DataOrdersPage } from './features/providers/DataOrdersPage';
 import { CheckerSuppliersPage } from './features/providers/CheckerSuppliersPage';
+import { AirtimeSuppliersPage } from './features/providers/AirtimeSuppliersPage';
 import { RedirectKeepQuery } from './components/RedirectKeepQuery';
 import { DataProvidersPage } from './features/providers/DataProvidersPage';
 
@@ -72,6 +73,7 @@ export default function App() {
                 />
                 <Route path="/providers/data" element={<DataProvidersPage />} />
                 <Route path="/providers/checkers" element={<CheckerSuppliersPage />} />
+                <Route path="/providers/airtime" element={<AirtimeSuppliersPage />} />
                 <Route path="/providers/data/providers" element={<RedirectKeepQuery to="/providers/data" />} />
                 <Route
                   path="/providers/:providerId"
