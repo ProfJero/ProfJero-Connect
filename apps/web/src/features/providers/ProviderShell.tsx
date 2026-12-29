@@ -24,7 +24,7 @@ const AVATAR: Record<string, string> = {
   elitedata: 'bg-orange-700',
   idatagh: 'bg-emerald-700',
   arkesel: 'bg-blue-700',
-  airtime: 'bg-slate-600',
+  airtime: 'bg-fuchsia-700',
 };
 
 const INITIALS: Record<string, string> = { idatagh: 'iD', elitedata: 'ED', ordermart: 'OM', dataplug: 'DP', arkesel: 'AK' };
@@ -86,10 +86,11 @@ export function ProviderRows({ rows }: { rows: Row[] }) {
 const TABS = [
   { to: '/providers', label: 'SMS', end: true },
   { to: '/providers/data', label: 'Data bundles', end: false },
-  { to: '/providers/checkers', label: 'Results checkers & airtime', end: false },
+  { to: '/providers/checkers', label: 'Results checkers', end: false },
+  { to: '/providers/airtime', label: 'Airtime', end: false },
 ];
 
-/** The Providers area: one header, three tabs. */
+/** The Providers area: one header, a tab per service. */
 export function ProvidersLayout({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
   return (
     <main className="p-4 sm:p-6 lg:p-7 space-y-5 flex-1">

@@ -504,13 +504,18 @@ test.describe('admin dashboard', () => {
     const cur = (await adminApi('GET', '/admin/settings')).settings.checkers;
     try {
       await adminLogin(page);
-      // Supplier setup lives in Providers → Results checkers & airtime, in the same card as every supplier.
+      // Supplier setup lives in Providers → Results checkers, in the same card as every supplier; airtime has its own tab.
       await page.goto(`${ADMIN_URL}/providers/checkers`);
       await expect(page.getByRole('heading', { name: 'Providers', level: 1 })).toBeVisible();
       await expect(page.getByRole('heading', { level: 2, name: 'iDataGH' })).toBeVisible();
       await expect(page.getByText('PIN encryption key')).toBeVisible();
+      await expect(page.getByRole('heading', { level: 2, name: 'Airtime' })).toHaveCount(0);
+      expect(await axeViolations(page, 'providers: results checkers')).toEqual([]);
+      await page.getByRole('link', { name: 'Airtime', exact: true }).click();
+      await expect(page).toHaveURL(/\/providers\/airtime$/);
       await expect(page.getByRole('heading', { level: 2, name: 'Airtime' })).toBeVisible();
-      expect(await axeViolations(page, 'providers: checkers & airtime')).toEqual([]);
+      await expect(page.getByText('Coming soon')).toBeVisible();
+      expect(await axeViolations(page, 'providers: airtime')).toEqual([]);
       await page.goto(`${ADMIN_URL}/checkers`);
       await expect(page.getByRole('heading', { name: 'Results checkers', level: 1 })).toBeVisible();
       await expect(page.getByText('PIN encryption key')).toHaveCount(0);
@@ -657,13 +662,18 @@ test.describe('admin dashboard', () => {
     expect((await axeViolations(page, 'promotions with a loss warning')).join('\n')).toBe('');
     await form.getByLabel('Percent (1–90)').fill('1');
     await expect(margin.getByRole('alert')).toHaveCount(0);
+    await expect(margin).toContainText('stay above cost');
+    await expect(page.getByRole('region', { name: 'Preview' })).toContainText('Weekend');
     await form.getByRole('button', { name: 'Save promotion' }).click();
     await expect(page.getByRole('status')).toContainText('Saved');
     const row = page.getByRole('listitem').filter({ hasText: 'E2E admin sale' });
-    await expect(row).toContainText('1% off · Data bundles · 5 per customer');
+    await expect(row).toContainText('1% off');
+    await expect(row).toContainText('Data bundles');
+    await expect(row).toContainText('5 per customer');
     await expect(row.getByText('Live')).toBeVisible();
     await row.getByRole('button', { name: 'Report' }).click();
-    await expect(row).toContainText('Paid orders 0');
+    await expect(row.getByRole('definition').first()).toHaveText('0');
+    await expect(row).toContainText('Paid orders');
     page.once('dialog', (d) => void d.accept());
     await row.getByRole('button', { name: 'End now' }).click();
     await expect(row.getByText('Ended')).toBeVisible();
