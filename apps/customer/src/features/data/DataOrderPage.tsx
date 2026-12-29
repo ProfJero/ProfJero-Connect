@@ -1,4 +1,5 @@
 import { whenActive } from '../../lib/activity';
+import { canonicalNetwork } from '@profjero/shared';
 import { maskPhone } from '@profjero/shared';
 import { PromoRows } from '../../components/ui/PromoLine';
 import { WhatsAppChannelRow } from '../../components/WhatsAppChannel';
@@ -12,6 +13,7 @@ import { dataOrderStatus } from '../../lib/dataOrders';
 import { cn } from '../../lib/utils';
 import type { DataOrder } from '../../lib/types';
 import { NightNoticeBanner, useNightNotice } from '../../components/NightNotice';
+import { DeliveryEstimateLine, useDeliveryEstimates } from '../../components/DeliveryEstimate';
 
 const FINAL = new Set(['delivered', 'refunded']);
 
@@ -30,6 +32,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
   const [checking, setChecking] = useState(false);
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState(0);
+  const estimates = useDeliveryEstimates(order !== null && order.paymentStatus === 'paid' && !['delivered', 'failed', 'refunded'].includes(order.orderStatus));
   const nightMessage = useNightNotice(order !== null && order.paymentStatus === 'paid' && !['delivered', 'failed', 'refunded'].includes(order.orderStatus));
   const started = useRef(0);
   const paidRef = useRef(false);
@@ -206,6 +209,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
           </p>
         )}
         {(sending || delayed) && <NightNoticeBanner message={nightMessage} className="mt-3 max-w-md mx-auto text-left" />}
+        {sending && <DeliveryEstimateLine estimate={estimates[canonicalNetwork(order.network) ?? order.network]} night={Boolean(nightMessage)} prefix={`Most ${canonicalNetwork(order.network) ?? order.network} orders:`} className="mt-3 max-w-md mx-auto text-left" />}
         {(sending || delayed) && (
           <button
             type="button"

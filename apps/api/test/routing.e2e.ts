@@ -15,6 +15,8 @@ import { checkProviderRefundsDue, clearRoutingMemo, syncProviderPrices } from '.
 import { PAYSTACK_SECRET, createHarness, finish, section, step } from './harness';
 import worker from '../src/index';
 import { subrequestTrace } from '../src/lib/subrequests';
+import { clearPublicMemo } from '../src/lib/publicMemo';
+import { wordEstimate } from '../src/services/deliveryEstimate';
 import type { Env } from '../src/types/env';
 
 const OM_TOKEN = 'omtok_abcdefghijklmnop';
@@ -28,6 +30,7 @@ const h = await createHarness({
   DATAPLUG_API_KEY: 'dp_key_123',
   DATAPLUG_WEBHOOK_SECRET: DP_SECRET,
   DATAPLUG_WEBHOOK_TOKEN: DP_TOKEN,
+  DATAPLUG_PROGRESS_KEY: 'dpk_test_123',
 });
 const { cloud, call } = h;
 await h.seedAdmin('root', 'super_admin');
@@ -1665,5 +1668,64 @@ section('Unverified MTN numbers: send to DataPlug and wait for MTN verification'
   await routing({ mtnNotApprovedPolicy: 'block', dataplugMtnNetwork: 'mtn', priority: ['ordermart', 'dataplug', 'elitedata'] });
   clearRoutingMemo();
 }
+
+
+section('Live delivery estimates');
+
+await step('delivery estimates: DataPlug first → our own wording from its feed (never its message, name or the stranger\'s number); slow and paused networks; old or failed feeds fall back; shared between visitors; admin sees the feed', async () => {
+  await routing({ mode: 'priority', priority: ['dataplug', 'ordermart', 'elitedata'], dataplugMtnNetwork: 'mtn', providers: providersCfg(true, true) });
+  clearRoutingMemo();
+  clearPublicMemo();
+  cloud.dataplug.progress = { telecel: { statusColor: 'amber', estimatedDelivery: { minMinutes: 40, maxMinutes: 90 } }, airteltigo: null };
+  const before = cloud.dataplug.requests.length;
+  const r = await call('GET', '/public/data/delivery-estimates', {});
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.estimates.MTN, { network: 'MTN', tone: 'green', text: 'Usually delivered in 11–34 minutes right now.', minMinutes: 11, maxMinutes: 34, source: 'live' });
+  assert.equal(r.body.estimates.Telecel.tone, 'amber');
+  assert.equal(r.body.estimates.Telecel.text, 'Deliveries are a little slower than usual: usually 40–90 minutes.');
+  assert.equal(r.body.estimates.AirtelTigo, null, 'a failed feed with no delivery record shows nothing');
+  const raw = JSON.stringify(r.body);
+  assert.ok(!/PORTAL|054|252|dataplug|DataPlug/i.test(raw), raw);
+  // Only the browser-safe key is used, never the main API key.
+  const progressCalls = cloud.dataplug.requests.slice(before).filter((x) => x.includes('/delivery-progress'));
+  assert.equal(progressCalls.length, 3);
+  // Ten more visitors within the minute: no more calls.
+  for (let i = 0; i < 10; i++) await call('GET', '/public/data/delivery-estimates', {});
+  assert.equal(cloud.dataplug.requests.slice(before).filter((x) => x.includes('/delivery-progress')).length, 3, 'shared');
+
+  // Our wording for paused, red and old feeds.
+  const now = Date.now();
+  const base = { network: 'mtn', enabled: true, statusColor: 'green', message: 'x', minMinutes: 5, maxMinutes: 5, updatedAt: new Date(now).toISOString(), fetchedAt: '' };
+  assert.equal(wordEstimate('MTN', base, now)!.text, 'Usually delivered in about 5 minutes right now.');
+  assert.match(wordEstimate('MTN', { ...base, enabled: false }, now)!.text, /^MTN deliveries are delayed right now/);
+  assert.equal(wordEstimate('MTN', { ...base, statusColor: 'red', minMinutes: null, maxMinutes: null }, now)!.text, 'Deliveries are slow right now.');
+  assert.equal(wordEstimate('MTN', { ...base, updatedAt: new Date(now - 7 * 3600_000).toISOString() }, now), null, 'older than 6 hours is not shown');
+
+  // Our own record stands in when DataPlug has no feed.
+  cloud.put('providerStats/current', { rows: [{ provider: 'dataplug', network: 'airteltigo', attempts: 30, delivered: 28, failed: 2, notAccepted: 0, rawSuccessRate: 0.93, successRate: 0.93, medianMinutes: 7.4 }], computedAt: new Date().toISOString(), windowDays: 7 });
+  clearPublicMemo();
+  const rec = await call('GET', '/public/data/delivery-estimates', {});
+  assert.deepEqual(rec.body.estimates.AirtelTigo, { network: 'AirtelTigo', tone: 'green', text: 'Usually delivered in about 7 minutes.', minMinutes: null, maxMinutes: null, source: 'record' });
+
+  // Admin sees DataPlug's own message; customers never do.
+  const adm = await call('GET', '/admin/providers/data/routing/delivery-progress', { token: viewer });
+  assert.equal(adm.status, 200);
+  assert.equal(adm.body.configured, true);
+  assert.equal(adm.body.lead, 'dataplug');
+  assert.ok(adm.body.feeds.some((f: { message: string }) => /PORTAL IS STABLE/.test(f.message)));
+  assert.equal((await call('GET', '/admin/providers/data/routing/delivery-progress', {})).status, 401);
+
+  // Another provider first: DataPlug's feed isn't asked.
+  await routing({ priority: ['ordermart', 'dataplug', 'elitedata'] });
+  clearRoutingMemo();
+  clearPublicMemo();
+  const n0 = cloud.dataplug.requests.length;
+  const other = await call('GET', '/public/data/delivery-estimates', {});
+  assert.equal(cloud.dataplug.requests.slice(n0).filter((x) => x.includes('/delivery-progress')).length, 0);
+  assert.equal(other.body.estimates.MTN, null);
+  cloud.dataplug.progress = {};
+  cloud.put('providerStats/current', { rows: [], computedAt: null, windowDays: 7 });
+  clearPublicMemo();
+});
 
 finish('Routing suite');

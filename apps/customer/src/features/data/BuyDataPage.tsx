@@ -11,6 +11,7 @@ import { classifyGateway, openCheckout, preloadCheckout, type PaymentCheck } fro
 import { StillConfirming } from '../../components/checkout/StillConfirming';
 import { useApi } from '../../lib/useApi';
 import { NightNoticeBanner, useActiveNightNotice } from '../../components/NightNotice';
+import { DeliveryEstimateLine, useDeliveryEstimates } from '../../components/DeliveryEstimate';
 import { useProfile } from '../../lib/hooks';
 import { formatGhs, formatPhone } from '../../lib/format';
 import { normalizePhone } from '../../lib/phone';
@@ -60,6 +61,7 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
   const catalog = useApi<DataCatalog>(`${apiBase}/bundles`);
   const codesAvailable = usePromoCodesAvailable();
   const nightMessage = useActiveNightNotice(catalog.data?.nightNotice);
+  const estimates = useDeliveryEstimates(Boolean(catalog.data?.checkoutEnabled));
   const [email, setEmail] = useState('');
   const [closedNote, setClosedNote] = useState<string | null>(null);
   const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
@@ -295,6 +297,7 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
                   );
                 })}
               </div>
+              {activeNetwork && <DeliveryEstimateLine estimate={estimates[activeNetwork]} night={Boolean(nightMessage)} className="mt-3" />}
 
               {!catalog.data ? (
                 <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-3">

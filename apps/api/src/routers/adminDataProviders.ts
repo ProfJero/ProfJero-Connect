@@ -1,3 +1,4 @@
+import { deliveryEstimate, fetchProgress, leadProvider, type DeliveryEstimate, type ProgressSnapshot } from '../services/deliveryEstimate';
 import { getTrialCounts } from '../services/dataOrders';
 import { deliveredThisWeek, weekOf } from '../services/dataRouting';
 import { Hono } from 'hono';
@@ -320,6 +321,24 @@ adminDataProvidersRouter.post('/verification/mark-sent', OPERATORS, async (c) =>
 });
 
 /** One order's routing decision, provider attempts and history (admin timeline). */
+/**
+ * GET /admin/providers/data/routing/delivery-progress — DataPlug's own progress
+ * answers (its message in full), and what customers are shown for each network.
+ */
+adminDataProvidersRouter.get('/delivery-progress', READERS, async (c) => {
+  const configured = Boolean(c.env.DATAPLUG_PROGRESS_KEY);
+  const feeds: ProgressSnapshot[] = [];
+  if (configured) {
+    for (const n of ['mtn', 'mtn_express', 'telecel', 'airteltigo']) {
+      const s = await fetchProgress(c.env, n);
+      if (s) feeds.push(s);
+    }
+  }
+  const shown: Record<string, DeliveryEstimate | null> = {};
+  for (const n of ['MTN', 'Telecel', 'AirtelTigo']) shown[n] = await deliveryEstimate(c.env, n).catch(() => null);
+  return c.json({ configured, lead: await leadProvider(c.env), feeds, shown });
+});
+
 adminDataProvidersRouter.get('/orders/:orderId', READERS, async (c) => {
   const id = c.req.param('orderId') ?? '';
   if (!/^pjd_[a-f0-9]{8,40}$/.test(id)) throw new HTTPException(400, { message: 'Invalid order id.' });

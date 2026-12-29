@@ -813,6 +813,69 @@ interface PerfReport {
 const PROVIDER_LABEL: Record<string, string> = { ordermart: 'OrderMart', dataplug: 'DataPlug', elitedata: 'EliteDataGH' };
 const pct = (x: number | null) => (x === null ? '—' : `${Math.round(x * 1000) / 10}%`);
 
+interface ProgressFeed { network: string; enabled: boolean; statusColor: string | null; message: string | null; minMinutes: number | null; maxMinutes: number | null; updatedAt: string | null; fetchedAt: string }
+interface ShownEstimate { tone: 'green' | 'amber' | 'red'; text: string; source: 'live' | 'record' }
+const FEED_NAME: Record<string, string> = { mtn: 'MTN', mtn_express: 'MTN Express', telecel: 'Telecel', airteltigo: 'AirtelTigo' };
+const TONE_DOT: Record<string, string> = { green: 'bg-emerald-500', amber: 'bg-amber-500', orange: 'bg-amber-500', yellow: 'bg-amber-500', red: 'bg-red-500' };
+
+/** DataPlug's live Delivery Progress feed (its own words, for admin only) and what customers are shown. */
+function DeliveryProgressCard() {
+  const { data, error } = useApi<{ configured: boolean; lead: string | null; feeds: ProgressFeed[]; shown: Record<string, ShownEstimate | null> }>('/admin/providers/data/routing/delivery-progress');
+  return (
+    <Card className="p-4 sm:p-5 space-y-3" data-testid="delivery-progress">
+      <div>
+        <h2 className="text-sm font-bold text-slate-900">Live delivery estimates</h2>
+        <p className="text-xs text-slate-700">
+          Customers see an estimate under the network choice on Buy data and on pending orders, in our own words.
+          It comes from DataPlug's live feed while DataPlug gets orders first, otherwise from the delivery record below. Refreshed every 5 minutes.
+        </p>
+      </div>
+      {error && <ErrorNote text={error.message} />}
+      {data && !data.configured && (
+        <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          DataPlug's progress key isn't set, so estimates come from our own delivery record. Add the Worker secret <code className="font-mono">DATAPLUG_PROGRESS_KEY</code> (the dpk_ key from DataPlug).
+        </p>
+      )}
+      {data && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div>
+            <h3 className="text-xs font-bold text-slate-800 mb-1.5">Customers see now</h3>
+            <ul className="space-y-1.5">
+              {(['MTN', 'Telecel', 'AirtelTigo'] as const).map((n) => {
+                const e = data.shown[n];
+                return (
+                  <li key={n} className="flex items-start gap-2 text-xs text-slate-900">
+                    <span className={cn('mt-1 w-2 h-2 rounded-full shrink-0', e ? TONE_DOT[e.tone] : 'bg-slate-300')} aria-hidden="true" />
+                    <span><strong>{n}:</strong> {e ? <>{e.text} <span className="text-slate-600">({e.source === 'live' ? 'live feed' : 'our record'})</span></> : <span className="text-slate-600">nothing shown</span>}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          {data.configured && (
+            <div>
+              <h3 className="text-xs font-bold text-slate-800 mb-1.5">DataPlug's feed (admin only)</h3>
+              {data.feeds.length === 0 ? <p className="text-xs text-slate-700">No answer from DataPlug right now.</p> : (
+                <ul className="space-y-1.5">
+                  {data.feeds.map((f) => (
+                    <li key={f.network} className="text-xs text-slate-900">
+                      <span className={cn('inline-block mr-1.5 w-2 h-2 rounded-full align-middle', f.enabled ? TONE_DOT[f.statusColor ?? ''] ?? 'bg-slate-400' : 'bg-red-500')} aria-hidden="true" />
+                      <strong>{FEED_NAME[f.network] ?? f.network}:</strong>{' '}
+                      {!f.enabled ? 'switched off at DataPlug' : f.minMinutes !== null && f.maxMinutes !== null ? `${f.minMinutes}–${f.maxMinutes} min` : 'no estimate'}
+                      {f.message && <span className="block text-slate-600 pl-3.5">“{f.message}”</span>}
+                      {f.updatedAt && <span className="block text-slate-500 pl-3.5">Updated {new Date(f.updatedAt).toLocaleString()}</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function SmartTab({ canOperate }: { canOperate: boolean }) {
   const { data, loading, error, reload } = useApi<PerfReport>('/admin/providers/data/routing/performance');
   const [busy, setBusy] = useState(false);
@@ -847,6 +910,8 @@ function SmartTab({ canOperate }: { canOperate: boolean }) {
           Now: <strong>{data.mode === 'smart' ? 'Smart routing is choosing providers.' : data.mode === 'priority' ? (data.smartShadow ? 'Priority order is choosing; smart routing is recorded in the shadow.' : 'Priority order is choosing; the shadow is off.') : 'Legacy mode: EliteDataGH only, no scoring.'}</strong>
         </p>
       </Card>
+
+      <DeliveryProgressCard />
 
       <Card className="p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -22,6 +22,7 @@
  *   GET  /__test/mtn?number=&status=&policy=  MTN number approval (not_approved|approved) and checkout policy
  *   GET  /__test/awaiting?order=     mark an order paid and waiting for MTN's approval (trial rejected)
  *   GET  /__test/verifying?order=    mark an order paid, at DataPlug, waiting for MTN verification (also lists two numbers)
+ *   GET  /__test/estimates?state=    live delivery estimates: live (DataPlug first, MTN 11–34 min, Telecel slow) or off (back as before)
  *   GET  /__test/stuck-sms?email=    a customer's (default Kofi's) send whose 4 results were lost ("unknown", no provider ID); returns its batch ID
  */
 import { createServer } from 'node:http';
@@ -35,6 +36,8 @@ import { approveSenderIdValue } from '../src/services/senderIds';
 import { resetAlertsCache } from '../src/services/alerts';
 import { resetSettingsCache } from '../src/services/settings';
 import { resetMemoryLimits } from '../src/lib/rateLimit';
+import { clearRoutingMemo, syncProviderPrices } from '../src/services/dataRouting';
+import { clearPublicMemo } from '../src/lib/publicMemo';
 import type { Env } from '../src/types/env';
 import { createFakeCloud } from './fakeCloud';
 
@@ -62,6 +65,7 @@ const env: Env = {
   ORDERMART_WEBHOOK_SECRET: 'whsec_dev',
   ORDERMART_WEBHOOK_TOKEN: 'omtok_dev_abcdefghijkl',
   DATAPLUG_API_KEY: 'dp_dev',
+  DATAPLUG_PROGRESS_KEY: 'dpk_dev',
   IDATAGH_API_KEY: 'idg_dev',
   IDATAGH_WEBHOOK_TOKEN: 'igwh_dev_abcdefghijkl',
   CHECKER_PIN_KEY: 'dev-checker-pin-key-0123456789abcdef',
@@ -180,6 +184,28 @@ createServer(async (req, res) => {
         cloud.put('settings/dataRouting', { ...cur, mtnNotApprovedPolicy: policy });
         resetSettingsCache();
       }
+      res.writeHead(200, cors).end('ok');
+      return;
+    }
+    if (url.pathname === '/__test/estimates') {
+      const on = url.searchParams.get('state') === 'live';
+      const cur = (cloud.get('settings/dataRouting') ?? {}) as Record<string, unknown>;
+      if (on) {
+        cloud.put('__test/routingBeforeEstimates', { saved: JSON.stringify(cur) });
+        const providers = (cur.providers ?? {}) as Record<string, Record<string, unknown>>;
+        cloud.put('settings/dataRouting', { ...cur, mode: 'priority', priority: ['dataplug', 'ordermart', 'elitedata'], providers: { elitedata: { enabled: false, lowBalanceGhs: null, maxPerMinute: 20, ...(providers.elitedata ?? {}) }, ordermart: { enabled: false, lowBalanceGhs: 50, maxPerMinute: 300, ...(providers.ordermart ?? {}) }, dataplug: { lowBalanceGhs: 50, maxPerMinute: 50, ...(providers.dataplug ?? {}), enabled: true } } });
+        resetSettingsCache();
+        clearRoutingMemo();
+        await syncProviderPrices(env, { force: true, only: 'dataplug', skipPriceAlerts: true }).catch(() => undefined);
+        cloud.dataplug.progress = { telecel: { statusColor: 'amber', message: 'TELECEL SLOW TODAY', estimatedDelivery: { minMinutes: 40, maxMinutes: 90 } } };
+      } else {
+        const saved = cloud.get('__test/routingBeforeEstimates') as { saved?: string } | null;
+        if (saved?.saved) cloud.put('settings/dataRouting', JSON.parse(saved.saved));
+        cloud.dataplug.progress = {};
+      }
+      resetSettingsCache();
+      clearRoutingMemo();
+      clearPublicMemo();
       res.writeHead(200, cors).end('ok');
       return;
     }
