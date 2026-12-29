@@ -159,7 +159,8 @@ export function PaymentDetailsInspector({
               className="font-mono text-[11px] font-bold text-slate-800 leading-tight break-all"
               title={payment.reference}
             >
-              {payment.reference}
+              {payment.ref ?? payment.reference}
+              {payment.ref && <span className="block font-normal text-slate-600">{payment.reference}</span>}
             </p>
           </div>
           <span

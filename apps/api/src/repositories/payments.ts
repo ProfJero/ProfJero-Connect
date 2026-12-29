@@ -13,6 +13,7 @@ const COLLECTION = 'payments';
 function parsePayment(id: string, data: Record<string, unknown>): Payment {
   return {
     reference: id,
+    ref: typeof data.ref === 'string' ? data.ref : null,
     provider: (data.provider as Payment['provider']) ?? 'paystack',
     projectId: String(data.projectId),
     packageId: (data.packageId as string | null) ?? null,
@@ -65,6 +66,7 @@ export async function listPayments(
 
 export interface CreatePaymentArgs {
   reference: string;
+  ref?: string | null;
   projectId: string;
   packageId: string | null;
   units: number;
@@ -88,6 +90,7 @@ export async function createPayment(
     COLLECTION,
     {
       provider: 'paystack',
+      ...(args.ref ? { ref: args.ref } : {}),
       projectId: args.projectId,
       packageId: args.packageId,
       units: args.units,

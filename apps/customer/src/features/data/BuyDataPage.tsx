@@ -63,6 +63,8 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
   const [email, setEmail] = useState('');
   const [closedNote, setClosedNote] = useState<string | null>(null);
   const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
+  /** What the customer sees for that payment: the short reference when there is one. */
+  const [unconfirmedRef, setUnconfirmedRef] = useState<string | null>(null);
 
   const [number, setNumber] = useState(params.get('number') ?? '');
   const [pickedNetwork, setPickedNetwork] = useState<string | null>(params.get('network'));
@@ -173,6 +175,7 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
       } else if (outcome === 'unconfirmed') {
         setBusy(false);
         setUnconfirmed(res.order.id);
+        setUnconfirmedRef(res.order.ref ?? null);
       } else if (outcome === 'closed') {
         setBusy(false);
         setClosedNote('Payment window closed. Nothing was charged — you can pay whenever you are ready.');
@@ -411,7 +414,7 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
               {unconfirmed && (
                 <div className="mt-3">
                   <StillConfirming
-                    reference={unconfirmed}
+                    reference={unconfirmedRef ?? unconfirmed}
                     check={checkUnconfirmed}
                     onPaid={() => navigate(orderPath(unconfirmed))}
                     ordersHref={guest ? `/data/orders/${unconfirmed}` : '/services/data/orders'}

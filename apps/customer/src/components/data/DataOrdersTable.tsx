@@ -59,6 +59,7 @@ export function DataOrdersTable({
                       <span className={cn('px-1.5 py-px rounded text-[9px] font-bold', networkStyle(o.network).chip)}>{o.network}</span>
                       {o.size}
                     </Link>
+                    <span className="block mt-0.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">{o.ref ?? o.id}</span>
                   </td>
                   <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">{formatPhone(o.recipientNumber)}</td>
                   <td className="px-4 py-3 font-semibold text-slate-800 dark:text-slate-100">{formatGhs(o.amountGhs)}{o.promo && <span className="block text-[10px] font-medium text-emerald-800 dark:text-emerald-300">{promoText(o.promo)}</span>}</td>

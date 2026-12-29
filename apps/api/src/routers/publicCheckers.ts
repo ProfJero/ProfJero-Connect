@@ -1,7 +1,8 @@
 import { Hono, type Context } from 'hono';
 import { gatewayStatusOf } from '../providers/paystackClient';
 import { HTTPException } from 'hono/http-exception';
-import { CheckerAccessInputSchema, CreateCheckerOrderInputSchema, FindCheckerInputSchema } from '@profjero/shared';
+import { CheckerAccessInputSchema, CreateCheckerOrderInputSchema, FindCheckerInputSchema, maskPhone, parseOrderRef } from '@profjero/shared';
+import { resolveOrderId } from '../services/orderRefs';
 import { customerAppBaseUrl } from '../lib/origins';
 import { publicMemo } from '../lib/publicMemo';
 import { durableLimit, memoryLimit } from '../lib/rateLimit';
@@ -132,10 +133,15 @@ router.post('/checkers/orders/:id/resend', async (c) => {
  */
 router.post('/checkers/find', async (c) => {
   await durableLimit(c.env, `chkfind:${clientIp(c)}`, 10, 600, 'checker lookups');
-  const { orderId, phone } = await parseBody(c, FindCheckerInputSchema);
-  const order = CHECKER_ORDER_RE.test(orderId) ? await getCheckerOrder(c.env, orderId) : null;
+  const { orderId: typed, phone } = await parseBody(c, FindCheckerInputSchema);
+  // The long ID or the short reference (PJC-2612-0001). Either way the phone
+  // number below must match, with the same attempt limits.
+  const ref = parseOrderRef(typed);
+  if (ref && !ref.startsWith('PJC-')) throw new HTTPException(400, { message: 'That reference isn\'t a results checker. Checker orders start with PJC-.' });
+  const orderId = ref ? await resolveOrderId(c.env, 'checkerOrders', ref) : typed.toLowerCase();
+  const order = orderId && CHECKER_ORDER_RE.test(orderId) ? await getCheckerOrder(c.env, orderId) : null;
   if (!order || order.paymentStatus !== 'paid') {
-    throw new HTTPException(404, { message: 'No paid checker with that order ID. Check the ID on your text or Paystack receipt (it starts with pjk_).' });
+    throw new HTTPException(404, { message: 'No paid checker with that order reference. Check it on your text or receipt (it starts with PJC-).' });
   }
   await durableLimit(c.env, `chkfind-order:${order.id}`, 10, 3600, 'lookups for this order');
   const key = await findCheckerWithPhone(c.env, order, phone);
@@ -150,15 +156,26 @@ router.get('/checkers/track', async (c) => {
   if (!q) throw new HTTPException(400, { message: 'Enter an order ID or a phone number.' });
   await durableLimit(c.env, `chktrack:${clientIp(c)}`, 30, 600, 'tracking lookups');
   c.header('Cache-Control', 'no-store');
+  // A short reference is easy to guess: it only finds the order together with
+  // its phone number, through Find my checker (which has attempt limits).
+  if (parseOrderRef(q)) {
+    throw new HTTPException(400, { message: 'To look up an order by its reference (PJC-…), use Find my checker with the phone number it was bought for.' });
+  }
   if (q.startsWith('pjk_')) {
     const o = CHECKER_ORDER_RE.test(q) ? await getCheckerOrder(c.env, q) : null;
-    return c.json({ orders: o && o.paymentStatus === 'paid' ? [toCustomerCheckerOrder(o)] : [] });
+    return c.json({ orders: o && o.paymentStatus === 'paid' ? [publicTracked(o)] : [] });
   }
   const phone = normalizePhone(q);
   if (!phone.startsWith('233') || phone.length !== 12 || !isValidNormalizedPhone(phone)) {
-    throw new HTTPException(400, { message: 'Enter a valid Ghana number (e.g. 024 123 4567) or an order ID (starts with pjk_).' });
+    throw new HTTPException(400, { message: 'Enter a valid Ghana number (e.g. 024 123 4567) or an order ID.' });
   }
-  return c.json({ orders: (await listCheckerOrdersForPhone(c.env, phone)).map(toCustomerCheckerOrder) });
+  return c.json({ orders: (await listCheckerOrdersForPhone(c.env, phone)).map(publicTracked) });
 });
+
+/** Status-only tracking shows the phone partly hidden (055****207). */
+function publicTracked(o: Parameters<typeof toCustomerCheckerOrder>[0]) {
+  const v = toCustomerCheckerOrder(o);
+  return { ...v, phone: maskPhone(v.phone) };
+}
 
 export { router as publicCheckersRouter };

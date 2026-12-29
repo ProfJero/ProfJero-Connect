@@ -41,6 +41,8 @@ export type PaymentStatus = 'pending' | 'success' | 'failed' | 'abandoned' | 'ex
 
 export interface CustomerPayment {
   reference: string;
+  /** Short reference shown to people (PJS-2612-0001); absent on older payments. */
+  ref?: string | null;
   packageId: string | null;
   units: number;
   amountGhs: number;
@@ -273,6 +275,8 @@ export type DataOrderStatus = 'pending_payment' | 'payment_confirmed' | 'process
 
 export interface DataOrder {
   id: string;
+  /** Short reference shown to people (PJD-2612-0001); absent on older orders. */
+  ref?: string | null;
   bundleId: string;
   bundleLabel: string;
   network: string;

@@ -1,4 +1,5 @@
 import { whenActive } from '../../lib/activity';
+import { maskPhone } from '@profjero/shared';
 import { PromoRows } from '../../components/ui/PromoLine';
 import { WhatsAppChannelRow } from '../../components/WhatsAppChannel';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -93,7 +94,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
 
   const copyId = async () => {
     try {
-      await navigator.clipboard.writeText(id);
+      await navigator.clipboard.writeText(order?.ref ?? id);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -194,7 +195,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
         </span>
         <h1 className="mt-4 text-xl font-bold text-slate-900 dark:text-slate-100">{heading}</h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-          {order.bundleLabel} to <span className="font-mono font-semibold">{formatPhone(order.recipientNumber)}</span>
+          {order.bundleLabel} to <span className="font-mono font-semibold">{guest ? maskPhone(order.recipientNumber) : formatPhone(order.recipientNumber)}</span>
         </p>
         {order.message && <p className="mt-3 text-xs text-slate-600 dark:text-slate-300 max-w-md mx-auto">{order.message}</p>}
         {sending && !order.message && (
@@ -254,10 +255,10 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
             <dd className="text-right text-slate-700 dark:text-slate-200">{formatDateTime(order.completedAt)}</dd>
           </>
         )}
-        <dt className="text-slate-500 dark:text-slate-400">Order ID</dt>
+        <dt className="text-slate-500 dark:text-slate-400">{order.ref ? 'Order reference' : 'Order ID'}</dt>
         <dd className="text-right">
-          <button type="button" onClick={copyId} className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-700 dark:text-slate-200 break-all hover:text-[#1764e0] dark:hover:text-blue-400" aria-label="Copy order ID">
-            {order.id}
+          <button type="button" onClick={copyId} className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-700 dark:text-slate-200 break-all hover:text-[#1764e0] dark:hover:text-blue-400" aria-label="Copy order reference">
+            {order.ref ?? order.id}
             {copied ? <Check className="w-3 h-3 text-emerald-600 shrink-0" strokeWidth={3} /> : <Copy className="w-3 h-3 shrink-0" strokeWidth={2} />}
           </button>
         </dd>
@@ -267,7 +268,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
 
       {guest && (
         <p className="mt-4 text-[11px] text-center text-slate-500 dark:text-slate-400">
-          Track this order any time at <Link to="/data/track" className="font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Track order</Link> with the order ID or the phone number.
+          Track this order any time at <Link to="/data/track" className="font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Track order</Link> with the order reference or the phone number.
           {' '}<Link to="/signup" className="font-semibold text-[#1764e0] dark:text-blue-400 hover:underline">Create a free account</Link> to keep every order in one place.
         </p>
       )}

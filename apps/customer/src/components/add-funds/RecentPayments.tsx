@@ -57,7 +57,7 @@ export function RecentPayments() {
                   <div className="font-semibold text-slate-800 dark:text-slate-100">
                     {formatGhs(p.amountGhs)} · {p.units.toLocaleString()} units{p.promo ? ` · ${promoText(p.promo)}` : ''}
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-500">{formatDateTime(p.createdAt)}</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">{p.ref && <span className="font-mono">{p.ref} · </span>}{formatDateTime(p.createdAt)}</div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {p.status === 'pending' && (

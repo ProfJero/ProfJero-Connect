@@ -18,6 +18,7 @@ const COLLECTION = 'dataOrders';
 function parse(id: string, d: Record<string, unknown>): DataOrder {
   return {
     id,
+    ref: typeof d.ref === 'string' ? d.ref : null,
     projectId: String(d.projectId ?? ''),
     customerUid: String(d.customerUid ?? ''),
     bundleId: String(d.bundleId ?? ''),

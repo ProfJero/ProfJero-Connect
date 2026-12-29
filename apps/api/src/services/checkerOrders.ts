@@ -1,4 +1,5 @@
 import { toCustomerPromo } from '@profjero/shared';
+import { adminOrderLabel, displayOrderRef } from '@profjero/shared';
 import { livePromotions, parseOrderPromo, promoUseWrites, quoteCheckout, rejectBadCode, saleFor, toOrderPromo } from './promotions';
 import { invalidateReportMonth } from './profitReport';
 /**
@@ -65,6 +66,7 @@ import {
   supplierCheckerInfo,
 } from './vasSupplier';
 import type { Env } from '../types/env';
+import { allocateOrderRef } from './orderRefs';
 
 export const CHECKER_ORDER_PREFIX = 'pjk_';
 export const CHECKER_ORDER_RE = /^pjk_[a-f0-9]{24}$/;
@@ -111,6 +113,7 @@ function hostOf(url: string | null): string {
 function fromDoc(id: string, d: Record<string, unknown>): CheckerOrder {
   return {
     id,
+    ref: typeof d.ref === 'string' ? d.ref : null,
     projectId: String(d.projectId ?? ''),
     customerUid: String(d.customerUid ?? ''),
     guest: d.guest === true,
@@ -218,6 +221,7 @@ function customerStatusNote(o: CheckerOrder): string | null {
 export function toCustomerCheckerOrder(o: CheckerOrder): CustomerCheckerOrder {
   return {
     id: o.id,
+    ref: o.ref ?? null,
     exam: o.exam,
     examName: o.examName,
     quantity: o.quantity,
@@ -404,6 +408,8 @@ export async function startCheckerCheckout(
   const amountPesewas = quote.effect ? quote.effect.pricePesewas : fullPricePesewas;
   const chargePesewas = gatewayAmountPesewas(amountPesewas, args.serviceChargePercent);
   const examName = CHECKER_EXAM_NAMES[args.exam];
+  // Short reference for people (PJC-2612-0001), taken once the checkout is valid.
+  const ref = await allocateOrderRef(env, 'checker');
   const init = await initializeTransaction(env, {
     email: args.customerEmail ?? guestCheckerEmail(env, phone),
     amountPesewas: chargePesewas,
@@ -412,6 +418,7 @@ export async function startCheckerCheckout(
     callbackUrl: args.callbackUrl,
     channels: args.channels,
     metadata: {
+      ...(ref ? { orderRef: ref } : {}),
       kind: 'checker_order',
       orderId: args.orderId,
       projectId: args.projectId,
@@ -425,6 +432,7 @@ export async function startCheckerCheckout(
   const now = nowIso();
   const order: Omit<CheckerOrder, 'id'> = {
     projectId: args.projectId,
+    ref,
     customerUid: args.customerUid,
     guest: args.guest,
     exam: args.exam,
@@ -688,8 +696,8 @@ export async function fulfilCheckerOrder(env: Env, orderId: string, trigger: str
   if (outcome === 'rejected') {
     // Nothing was charged: the request itself was refused. Refund now.
     await update(env, order.id, { ...base, lastOutcome: 'rejected', lastError: detail, nextRetryAt: null, history: withHistory(order, order.orderStatus, `Supplier refused the request: ${detail}`) });
-    await notifyAdmins(env, 'emailOnIncidents', `Checker order refused by iDataGH: ${order.id}`,
-      `iDataGH refused results checker order ${order.id}: ${detail}\n\nNothing was charged by iDataGH. The customer is being refunded automatically.`);
+    await notifyAdmins(env, 'emailOnIncidents', `Checker order refused by iDataGH: ${displayOrderRef(order)}`,
+      `iDataGH refused results checker order ${adminOrderLabel(order)}: ${detail}\n\nNothing was charged by iDataGH. The customer is being refunded automatically.`);
     return refundCheckerOrder(env, order.id, 'system', { reason: 'The supplier refused the request.' });
   }
 
@@ -730,9 +738,9 @@ function holdReasonText(detail: string): string {
 async function alertHeld(env: Env, order: CheckerOrder, reason: string, holdUntil: string): Promise<void> {
   const when = new Date(holdUntil).toISOString().replace('T', ' ').slice(0, 16);
   await notifyAdmins(env, 'emailOnIncidents', `Checker order on hold: ${order.examName}, ${ghs(order.amountPesewas)}`,
-    `Results checker order ${order.id} was paid but not bought yet.\n\nReason: ${reason}\n\n`
+    `Results checker order ${adminOrderLabel(order)} was paid but not bought yet.\n\nReason: ${reason}\n\n`
       + `It's retried every few minutes and refunded automatically at ${when} UTC if it still can't be bought. Open Admin → Checkers to retry or refund it now.`);
-  await notifyAdminsBySms(env, `ProfJero: ${order.examName} checker ${order.id} on hold: ${reason.slice(0, 80)}`);
+  await notifyAdminsBySms(env, `ProfJero: ${order.examName} checker ${adminOrderLabel(order)} on hold: ${reason.slice(0, 80)}`);
   await tellBuyer(env, order, {
     id: `checker_held__${order.id}`,
     title: `${order.examName} checker delayed`,
@@ -771,7 +779,7 @@ export async function readCheckerPins(env: Env, order: CheckerOrder): Promise<Ch
 function smsText(order: CheckerOrder, pins: CheckerPin[]): string {
   const p = pins[0];
   const site = hostOf(p.website ?? order.website ?? CHECKER_DEFAULT_WEBSITES[order.exam]);
-  return checkerPinSms({ examName: order.examName, serial: p.serial, pin: p.pin, site, orderId: order.id });
+  return checkerPinSms({ examName: order.examName, serial: p.serial, pin: p.pin, site, orderId: displayOrderRef(order) });
 }
 
 /** Send the checker by SMS (our sender ID) and by email if one was given. Best-effort. */
@@ -803,7 +811,7 @@ async function deliverToBuyer(env: Env, order: CheckerOrder, why: 'first' | 'res
         'Keep this email private: anyone with the PIN and serial can use the checker.',
       ],
       action: { label: 'View your order', href: link },
-      footer: `You received this because this email address was given when buying a results checker on ProfJero Connect (order ${order.id}).`,
+      footer: `You received this because this email address was given when buying a results checker on ProfJero Connect (order ${displayOrderRef(order)}).`,
     });
     const r = await withReserve(() => sendEmail(env, { to: [order.customerEmail!], subject: `Your ${order.examName} results checker`, ...content })).catch(() => ({ ok: false as const }));
     emailOk = r.ok;
@@ -815,8 +823,8 @@ async function deliverToBuyer(env: Env, order: CheckerOrder, why: 'first' | 'res
     resetAlertsCache();
     if (why === 'first') {
       // Never the PIN or serial: the order and the reason only.
-      await withReserve(() => notifyAdmins(env, 'emailOnIncidents', `Checker text not sent: ${order.id}`,
-        `The ${order.examName} checker for ${displayNumber(order.phone)} (order ${order.id}) was bought, but the text to the buyer failed` +
+      await withReserve(() => notifyAdmins(env, 'emailOnIncidents', `Checker text not sent: ${displayOrderRef(order)}`,
+        `The ${order.examName} checker for ${displayNumber(order.phone)} (order ${adminOrderLabel(order)}) was bought, but the text to the buyer failed` +
         ` (sender ID ${checkers.smsSenderId}): ${fields.smsError ?? 'unknown error'}.\n\n` +
         `The order is complete: the buyer sees the serial and PIN on the order page and through its link${order.customerEmail ? `, and by email (${emailOk ? 'sent' : 'not sent'})` : ''}.` +
         ` Check the sender ID in admin, Results Checkers, then use Resend SMS on the order.`)).catch(() => undefined);
@@ -914,12 +922,12 @@ export async function refundCheckerOrder(env: Env, orderId: string, actor: strin
 async function tellBuyerRefunded(env: Env, order: CheckerOrder): Promise<void> {
   // SMS filters block some words ("refund" among them), so the text avoids them.
   const { checkers } = await getSettings(env);
-  await sendAutoSms(env, { to: order.phone, message: checkerReturnedSms({ examName: order.examName, orderId: order.id, amount: ghs(order.chargePesewas) }), senderId: checkers.smsSenderId, template: 'checker_returned' });
+  await sendAutoSms(env, { to: order.phone, message: checkerReturnedSms({ examName: order.examName, orderId: displayOrderRef(order), amount: ghs(order.chargePesewas) }), senderId: checkers.smsSenderId, template: 'checker_returned' });
   if (order.customerEmail) {
     const content = composeEmail({
       heading: `${order.examName} checker refunded`,
       paragraphs: [`We couldn't get your ${order.examName} results checker, so your payment of ${ghs(order.chargePesewas)} has been refunded in full to the account you paid with. Refunds usually show within a few days.`],
-      footer: `You received this because this email address was given when buying a results checker on ProfJero Connect (order ${order.id}).`,
+      footer: `You received this because this email address was given when buying a results checker on ProfJero Connect (order ${displayOrderRef(order)}).`,
     });
     await withReserve(() => sendEmail(env, { to: [order.customerEmail!], subject: `${order.examName} checker refunded`, ...content })).catch(() => undefined);
   }
@@ -974,8 +982,8 @@ export async function processCheckerQueue(env: Env, limit = 10): Promise<{ check
         if (o.lastOutcome === 'unknown' || o.lines.some((l) => l.status === 'bought')) {
           await update(env, o.id, { orderStatus: 'needs_attention', nextRetryAt: null, history: withHistory(o, 'needs_attention', 'Hold window ended without a clear answer from iDataGH. Not refunded automatically: it may have been bought.') });
           resetAlertsCache();
-          await notifyAdmins(env, 'emailOnIncidents', `Checker order needs review: ${o.id}`,
-            `Results checker order ${o.id} reached the end of its hold without a clear answer from iDataGH, so it was not refunded automatically.\n\nIn Admin → Checkers, click Retry (asks iDataGH again with the same reference, which never charges twice) or Refund.`);
+          await notifyAdmins(env, 'emailOnIncidents', `Checker order needs review: ${displayOrderRef(o)}`,
+            `Results checker order ${adminOrderLabel(o)} reached the end of its hold without a clear answer from iDataGH, so it was not refunded automatically.\n\nIn Admin → Checkers, click Retry (asks iDataGH again with the same reference, which never charges twice) or Refund.`);
           out.review++;
           continue;
         }

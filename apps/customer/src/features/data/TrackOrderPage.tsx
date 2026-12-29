@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronRight, Inbox, Loader2, Search } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api';
-import { formatDateTime, formatPhone } from '../../lib/format';
+import { formatDateTime } from '../../lib/format';
 import { networkStyle } from '../../lib/services';
 import { dataOrderStatus } from '../../lib/dataOrders';
 import { Badge } from '../../components/ui/Badge';
@@ -10,7 +10,7 @@ import { inputClass } from '../../components/ui/buttons';
 import { cn } from '../../lib/utils';
 import type { DataOrder } from '../../lib/types';
 
-type Tracked = Pick<DataOrder, 'id' | 'bundleLabel' | 'network' | 'size' | 'recipientNumber' | 'orderStatus' | 'paymentStatus' | 'createdAt' | 'completedAt'>;
+type Tracked = Pick<DataOrder, 'id' | 'ref' | 'bundleLabel' | 'network' | 'size' | 'recipientNumber' | 'orderStatus' | 'paymentStatus' | 'createdAt' | 'completedAt'>;
 
 /**
  * Track data orders without an account: by order ID (opens that order)
@@ -20,6 +20,9 @@ export function TrackOrderPage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const [q, setQ] = useState(params.get('q') ?? '');
+  const [refPhone, setRefPhone] = useState('');
+  // A short reference (PJD-2612-0001) needs the phone number too: it is easy to guess.
+  const isRef = /^\s*pjd[\s-]?\d{4}[\s-]?\d{4,}\s*$/i.test(q);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<Tracked[] | null>(null);
@@ -29,21 +32,26 @@ export function TrackOrderPage() {
     e?.preventDefault();
     const term = q.trim();
     if (!term) {
-      setError('Enter your order ID or the phone number that received the data.');
+      setError('Enter your order reference or the phone number that received the data.');
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const res = await api.get<{ orders: Tracked[] }>(`/public/data/track?q=${encodeURIComponent(term)}`, { fresh: true });
-      const isId = term.toLowerCase().startsWith('pjd_');
+      if (isRef && !refPhone.trim()) {
+        setError('Enter the phone number the order was for, too.');
+        setBusy(false);
+        return;
+      }
+      const res = await api.get<{ orders: Tracked[] }>(`/public/data/track?q=${encodeURIComponent(term)}${isRef ? `&phone=${encodeURIComponent(refPhone.trim())}` : ''}`, { fresh: true });
+      const isId = term.toLowerCase().startsWith('pjd_') || isRef;
       if (isId && res.orders.length === 1) {
         navigate(`/data/orders/${res.orders[0].id}`);
         return;
       }
       setResults(res.orders);
       setSearched(term);
-      setParams({ q: term }, { replace: true });
+      if (!isRef) setParams({ q: term }, { replace: true });
     } catch (err) {
       setError(errorMessage(err));
       setResults(null);
@@ -60,22 +68,29 @@ export function TrackOrderPage() {
             <Search className="w-7 h-7" strokeWidth={2} />
           </span>
           <h1 className="mt-4 text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">Track your data order</h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Enter your order ID, or the phone number the data was sent to.</p>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Enter your order reference, or the phone number the data was sent to.</p>
         </div>
 
         <form onSubmit={search} className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 shadow-xs">
-          <label htmlFor="track-q" className="text-xs font-semibold text-slate-700 dark:text-slate-200">Order ID or phone number</label>
-          <div className="mt-2 flex flex-col sm:flex-row gap-2">
+          <label htmlFor="track-q" className="text-xs font-semibold text-slate-700 dark:text-slate-200">Order reference or phone number</label>
+          <div className={cn('mt-2 flex flex-col gap-2', !isRef && 'sm:flex-row')}>
             <input
               id="track-q"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="e.g. 024 123 4567 or pjd_…"
+              placeholder="e.g. 024 123 4567 or PJD-2612-0001"
               autoComplete="off"
               spellCheck={false}
               className={cn(inputClass, 'flex-1 py-3 text-base sm:text-sm font-mono')}
               aria-describedby={error ? 'track-error' : undefined}
             />
+            {isRef && (
+              <div className="mt-1">
+                <label htmlFor="track-phone" className="text-xs font-semibold text-slate-700 dark:text-slate-200">Phone number the order was for</label>
+                <input id="track-phone" value={refPhone} onChange={(e) => setRefPhone(e.target.value)} placeholder="e.g. 024 123 4567" inputMode="tel" autoComplete="tel"
+                  className={cn(inputClass, 'mt-2 w-full py-3 text-base sm:text-sm font-mono')} />
+              </div>
+            )}
             <button type="submit" disabled={busy} className="inline-flex items-center justify-center gap-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold px-5 py-3 rounded-xl disabled:opacity-60">
               {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" strokeWidth={2.5} />} Track
             </button>
@@ -102,7 +117,7 @@ export function TrackOrderPage() {
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">{o.bundleLabel}</span>
                           <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                            <span className="font-mono">{formatPhone(o.recipientNumber)}</span> · {formatDateTime(o.createdAt)}
+                            <span className="font-mono">{o.recipientNumber}</span> · {formatDateTime(o.createdAt)}
                           </span>
                         </span>
                         <Badge tone={st.tone} label={st.label} />

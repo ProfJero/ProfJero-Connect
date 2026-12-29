@@ -8,7 +8,6 @@ import { Badge } from '../../components/ui/Badge';
 import { inputClass } from '../../components/ui/buttons';
 import { checkerStatus, saveCheckerKey, type CustomerCheckerOrder } from '../../lib/checkers';
 import { cn } from '../../lib/utils';
-import { displayPhone } from './BuyCheckerPage';
 import { useCheckerPaths } from '../../lib/checkerPaths';
 
 /**
@@ -121,7 +120,7 @@ function FindOnThisDevice() {
   const [error, setError] = useState<string | null>(null);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!orderId.trim() || !phone.trim()) { setError('Enter both the order ID and the phone number.'); return; }
+    if (!orderId.trim() || !phone.trim()) { setError('Enter both the order reference and the phone number.'); return; }
     setBusy(true);
     setError(null);
     try {
@@ -137,11 +136,11 @@ function FindOnThisDevice() {
   return (
     <form onSubmit={submit} aria-labelledby="find-pin-h" className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5">
       <h2 id="find-pin-h" className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100"><KeyRound className="w-4 h-4 text-[#1764e0] dark:text-blue-400" aria-hidden="true" /> Open your PIN on this phone</h2>
-      <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">Lost the text, or on a new phone? Enter the order ID (from your text or Paystack receipt) and the phone number the checker was bought for.</p>
+      <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">Lost the text, or on a new phone? Enter the order reference from your text or receipt (PJC-…, or pjk_… for older orders) and the phone number the checker was bought for.</p>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <div>
-          <label htmlFor="find-id" className="text-xs font-semibold text-slate-700 dark:text-slate-200">Order ID</label>
-          <input id="find-id" value={orderId} onChange={(e) => setOrderId(e.target.value)} placeholder="pjk_…" autoComplete="off" spellCheck={false}
+          <label htmlFor="find-id" className="text-xs font-semibold text-slate-700 dark:text-slate-200">Order reference</label>
+          <input id="find-id" value={orderId} onChange={(e) => setOrderId(e.target.value)} placeholder="e.g. PJC-2612-0001" autoComplete="off" spellCheck={false}
             className={cn(inputClass, 'mt-1 w-full py-3 text-base sm:text-sm font-mono')} />
         </div>
         <div>
@@ -170,7 +169,7 @@ function OrderList({ orders }: { orders: CustomerCheckerOrder[] }) {
               <span className="px-1.5 py-px rounded text-[10px] font-bold shrink-0 bg-blue-100 text-blue-800 dark:bg-blue-500/20 dark:text-blue-200">{o.examName}</span>
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">{o.examName} results checker{o.quantity > 1 ? ` × ${o.quantity}` : ''}</span>
-                <span className="block text-[11px] text-slate-500 dark:text-slate-400"><span className="font-mono">{displayPhone(o.phone)}</span> · {formatDateTime(o.createdAt)}</span>
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400"><span className="font-mono">{o.phone}</span> · {formatDateTime(o.createdAt)}</span>
               </span>
               <Badge tone={st.tone} label={st.label} />
               <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />

@@ -738,4 +738,41 @@ await step('no PIN in any admin email', async () => {
   }
 });
 
+
+await step('short references: PJC-YYMM-NNNN on every new checker; it opens the PIN only with the phone and the same attempt limits, never on its own; admin finds it', async () => {
+  const month = new Date().toISOString().slice(2, 7).replace('-', '');
+  const a = await guestBuy('bece', '0241239001');
+  const b = await guestBuy('bece', '0241239002');
+  const refA = String((a.order as { ref?: string }).ref);
+  const refB = String((b.order as { ref?: string }).ref);
+  assert.match(refA, new RegExp(`^PJC-${month}-\\d{4}$`));
+  assert.notEqual(refA, refB);
+  assert.equal(order(a.order.id).ref, refA);
+  await paidWebhook(a.order.id);
+  await minuteJob(5);
+  // The text carries the short reference, never the long ID.
+  const text = cloud.provider.messages.filter((m) => /results checker/i.test(m.message)).at(-1)?.message ?? '';
+  assert.ok(text.includes(refA) && !text.includes(a.order.id), text);
+
+  // Status tracking refuses a bare reference: it is easy to guess.
+  assert.equal((await call('GET', `/public/checkers/track?q=${refA}`, { headers: freshIp() })).status, 400);
+  const tracked = await call('GET', '/public/checkers/track?q=0241239001', { headers: freshIp() });
+  assert.ok(tracked.body.orders.length >= 1 && tracked.body.orders.every((o: { phone: string }) => o.phone === '024****001'), JSON.stringify(tracked.body));
+  // A wrong phone with the reference counts towards the lock, like with the long ID.
+  const wrong = await call('POST', '/public/checkers/find', { headers: freshIp(), body: { orderId: refA, phone: '0241239009' } });
+  assert.equal(wrong.status, 403);
+  assert.equal(order(a.order.id).accessFailures, 1);
+  const ok = await call('POST', '/public/checkers/find', { headers: freshIp(), body: { orderId: refA.toLowerCase(), phone: '024 123 9001' } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ok.body.pins.length, 1);
+  // A data reference is not a checker.
+  assert.equal((await call('POST', '/public/checkers/find', { headers: freshIp(), body: { orderId: 'PJD-2612-0001', phone: '0241239001' } })).status, 400);
+
+  for (const q of [refA, a.order.id]) {
+    const r = await call('GET', `/admin/checkers/orders?q=${encodeURIComponent(q)}`, { token: root });
+    assert.equal(r.body.orders.length, 1, q);
+    assert.equal(r.body.orders[0].id, a.order.id);
+  }
+});
+
 finish('Results checkers');

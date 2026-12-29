@@ -88,7 +88,7 @@ function OrderRow({ order: o }: { order: CustomerCheckerOrder }) {
             {o.examName} results checker{o.quantity > 1 ? ` × ${o.quantity}` : ''}
           </span>
           <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-            <span className="font-mono">{displayPhone(o.phone)}</span> · {formatDateTime(o.createdAt)}
+            <span className="font-mono">{o.ref ?? displayPhone(o.phone)}</span>{o.ref && <> · <span className="font-mono">{displayPhone(o.phone)}</span></>} · {formatDateTime(o.createdAt)}
           </span>
         </span>
         <span className="hidden sm:block text-sm font-semibold text-slate-800 dark:text-slate-100 tabular-nums text-right">{formatGhs(o.amountGhs)}{o.promo && <span className="block text-[10px] font-medium text-emerald-800 dark:text-emerald-300">{promoText(o.promo)}</span>}</span>

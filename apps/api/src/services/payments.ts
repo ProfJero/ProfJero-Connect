@@ -17,6 +17,7 @@ import { DomainError } from '../lib/domainError';
 import { gatewayAmountPesewas } from '@profjero/shared';
 import { notifyProject } from './notifications';
 import type { Env } from '../types/env';
+import { allocateOrderRef } from './orderRefs';
 import type { Payment } from '@profjero/shared';
 
 function newReference(): string {
@@ -131,6 +132,8 @@ export async function initiatePayment(
   }
 
   const reference = args.reference ?? newReference();
+  // Short reference for people (PJS-2612-0001); the long one stays the key.
+  const ref = await allocateOrderRef(env, 'topup');
   const chargePesewas = gatewayAmountPesewas(amountPesewas, args.serviceChargePercent ?? 0);
 
   const init = await initializeTransaction(env, {
@@ -144,11 +147,13 @@ export async function initiatePayment(
       projectId: args.projectId,
       packageId,
       units,
+      ...(ref ? { orderRef: ref } : {}),
     },
   });
 
   const payment = await createPayment(env, {
     reference,
+    ref,
     projectId: args.projectId,
     packageId,
     units,
@@ -200,7 +205,7 @@ export async function markPaymentSuccessful(
       units: payment.units,
       amountPesewas: payment.amountPesewas,
       currency: payment.currency,
-      description: `Paystack payment ${payment.reference}`,
+      description: `Paystack payment ${payment.ref ?? payment.reference}`,
       // The promo use is counted in the same commit as the credit: once, no extra request.
       extraWrites: promoUseWrites(payment.promo),
     });
@@ -236,7 +241,7 @@ export async function markPaymentSuccessful(
     type: 'payment',
     severity: 'success',
     title: 'Payment received',
-    body: `GH₵${(updated.amountPesewas / 100).toFixed(2)} received — ${updated.units.toLocaleString('en-US')} units have been added to your wallet. Reference: ${updated.reference}.`,
+    body: `GH₵${(updated.amountPesewas / 100).toFixed(2)} received — ${updated.units.toLocaleString('en-US')} units have been added to your wallet. Reference: ${updated.ref ?? updated.reference}.`,
     link: '/wallet',
     email: true,
   });

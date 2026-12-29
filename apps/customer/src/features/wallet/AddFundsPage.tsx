@@ -103,6 +103,8 @@ export function AddFundsPage() {
 
   const navigate = useNavigate();
   const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
+  /** What the customer sees for that payment: the short reference when there is one. */
+  const [unconfirmedRef, setUnconfirmedRef] = useState<string | null>(null);
   /** Our server verifies this one payment with the gateway and credits the wallet once. */
   const checkTopup = useCallback(async (reference: string): Promise<PaymentCheck> => {
     const r = await api.post<{ payment: CustomerPayment; walletCredited: boolean; gatewayStatus?: string | null }>(`/customer/payments/${encodeURIComponent(reference)}/verify`, {});
@@ -134,6 +136,7 @@ export function AddFundsPage() {
       } else if (outcome === 'unconfirmed') {
         setSubmitting(false);
         setUnconfirmed(reference);
+        setUnconfirmedRef(res.payment.ref ?? null);
       } else if (outcome === 'closed') {
         setSubmitting(false);
       }
@@ -300,7 +303,7 @@ export function AddFundsPage() {
             {error && <Notice tone="error">{error}</Notice>}
             {unconfirmed && (
               <StillConfirming
-                reference={unconfirmed}
+                reference={unconfirmedRef ?? unconfirmed}
                 check={checkUnconfirmed}
                 onPaid={() => navigate(`/wallet/add-funds/complete?reference=${encodeURIComponent(unconfirmed)}`)}
                 ordersHref="/transactions"
