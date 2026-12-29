@@ -249,7 +249,7 @@ export function PaymentsSection(props: SectionProps<PaymentSettings>) {
               <NumberInput id="p-retries" min={0} max={3} disabled={ro} value={v.dataMaxRetries ?? 3} onChange={(n) => draft.set('dataMaxRetries', n ?? 3)} />
             </Field>
             <Field label="Provider requests per minute" htmlFor="p-rpm" hint="Now set for each provider on its card in Data providers (Max requests / min).">
-              <p id="p-rpm" className="text-xs text-slate-700 py-2">Set per provider in <a href="/providers/data/providers" className="font-semibold text-[#1565c0] hover:underline">Data providers</a>.</p>
+              <p id="p-rpm" className="text-xs text-slate-700 py-2">Set per provider in <a href="/providers/data" className="font-semibold text-[#1565c0] hover:underline">Data providers</a>.</p>
             </Field>
             <Field label="Stop after failures in a row" htmlFor="p-circuit" hint="Rejected or failed orders in a row before every request stops until you resume. 2–20.">
               <NumberInput id="p-circuit" min={2} max={20} disabled={ro} value={v.dataCircuitThreshold ?? 3} onChange={(n) => draft.set('dataCircuitThreshold', n ?? 3)} />

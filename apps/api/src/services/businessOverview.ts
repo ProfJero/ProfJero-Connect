@@ -201,7 +201,7 @@ async function getWallets(env: Env): Promise<WalletSummary[]> {
       low: inUse && g?.cachedBalance != null && cfg.lowBalanceGhs !== null && g.cachedBalance < cfg.lowBalanceGhs,
       idle: !inUse,
       stopped: Boolean(g?.open),
-      link: '/providers/data/providers',
+      link: '/providers/data',
     });
   });
   const checkersOn = Object.values(settings.checkers.products).some((p) => p.enabled);

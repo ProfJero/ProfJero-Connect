@@ -297,7 +297,7 @@ export async function refreshProviderBalance(env: Env, provider: DataProviderId,
   const { noteLowBalance } = await import('./lowBalance');
   const name = DATA_PROVIDER_NAMES[provider];
   const outcome = await noteLowBalance(env, {
-    key: provider, name, balance: bal, threshold, unit: 'ghs', link: '/providers/data/providers',
+    key: provider, name, balance: bal, threshold, unit: 'ghs', link: '/providers/data',
     impact: `Orders that don't fit go to the next provider, or wait on hold.`,
   });
   if (outcome !== 'none') resetAlertsCache();

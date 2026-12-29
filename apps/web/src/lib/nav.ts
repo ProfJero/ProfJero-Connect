@@ -82,12 +82,6 @@ export const navEntries: NavEntry[] = [
         path: '/providers/data/orders',
         roles: ['super_admin', 'admin', 'finance'],
       },
-      {
-        label: 'Data Providers',
-        icon: Network,
-        path: '/providers/data/providers',
-        roles: ['super_admin', 'admin', 'finance', 'support', 'viewer'],
-      },
       { label: 'Results Checkers', icon: GraduationCap, path: '/checkers' },
       { label: 'Pricing', icon: Tag, path: '/pricing' },
       { label: 'Promotions', icon: BadgePercent, path: '/promotions', roles: ['super_admin', 'admin', 'finance'] },

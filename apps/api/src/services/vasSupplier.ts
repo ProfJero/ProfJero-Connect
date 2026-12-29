@@ -154,7 +154,7 @@ export async function noteBalance(env: Env, balance: number): Promise<void> {
   await firestoreUpdateDoc(env, STATE, STATE_ID, { cachedBalance: balance, balanceAt: now, lowBalanceAlertedAt: low ? now : null });
   const { noteLowBalance } = await import('./lowBalance');
   await noteLowBalance(env, {
-    key: 'idatagh', name: 'iDataGH', balance, threshold: checkers.lowBalanceGhs, unit: 'ghs', link: '/checkers',
+    key: 'idatagh', name: 'iDataGH', balance, threshold: checkers.lowBalanceGhs, unit: 'ghs', link: '/providers/checkers',
     impact: 'Results checker orders go on hold when it runs out.',
   });
 }

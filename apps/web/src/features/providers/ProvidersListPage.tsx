@@ -1,213 +1,121 @@
-import { useNavigate } from 'react-router-dom';
-import { Server, AlertCircle, ArrowRight } from 'lucide-react';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { AlertCircle, ArrowRight, Loader2, RefreshCw, Save } from 'lucide-react';
 import { useApi } from '../../lib/useApi';
+import { apiFetch } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
+import { timeAgo } from '../../lib/datetime';
 import { cn } from '../../lib/utils';
-import { splitDateTime } from '../../lib/datetime';
-import type { Provider, ProviderListResponse, ProviderService } from '@profjero/shared';
+import type { Provider, ProviderListResponse } from '@profjero/shared';
+import { ProviderHeader, ProviderRows, ProvidersLayout, type PillTone } from './ProviderShell';
 
-const SERVICE_LABELS: Record<ProviderService, string> = {
-  sms: 'SMS',
-  data: 'Data Bundles',
-  airtime: 'Airtime',
-  payment: 'Payments',
+const STATUS: Record<string, { label: string; tone: PillTone }> = {
+  active: { label: 'Active', tone: 'ok' },
+  inactive: { label: 'Switched off', tone: 'off' },
+  error: { label: 'Error', tone: 'bad' },
 };
 
-const SERVICE_COLORS: Record<ProviderService, string> = {
-  sms: 'bg-blue-50 text-blue-700 border-blue-200',
-  data: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  airtime: 'bg-amber-50 text-amber-700 border-amber-200',
-  payment: 'bg-purple-50 text-purple-700 border-purple-200',
-};
+interface SettingsResponse {
+  settings: { notifications: Record<string, unknown> & { providerLowBalanceCredits: number | null } };
+  canEdit: Record<string, boolean>;
+}
 
-const STATUS_STYLES: Record<string, string> = {
-  active: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  inactive: 'bg-slate-100 text-slate-600 border-slate-200',
-  error: 'bg-rose-50 text-rose-700 border-rose-200',
-};
+const btn = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold disabled:opacity-50 transition whitespace-nowrap';
 
+/** Admin → Providers → SMS: the SMS gateway(s), in the same card as every other supplier. */
 export function ProvidersListPage() {
-  const navigate = useNavigate();
   const api = useApi<ProviderListResponse>('/admin/providers');
-
-  const providers = api.data?.providers ?? [];
-
-  // Group by service so future services slot in naturally.
-  const grouped: Record<string, Provider[]> = {};
-  for (const p of providers) {
-    (grouped[p.service] ??= []).push(p);
-  }
+  const settings = useApi<SettingsResponse>('/admin/settings');
+  const sms = (api.data?.providers ?? []).filter((p) => p.service === 'sms');
 
   return (
-    <main className="p-4 sm:p-6 lg:p-7 space-y-6 flex-1">
-      <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-500/10 shrink-0">
-          <Server className="w-5 h-5" strokeWidth={2} />
-        </div>
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-            Providers
-          </h1>
-          <p className="text-xs text-slate-500">
-            Manage service provider connections, balances and costs.
-          </p>
-        </div>
-      </div>
-
+    <ProvidersLayout>
       {api.error && (
-        <div className="flex items-start gap-2.5 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+        <div role="alert" className="flex items-start gap-2.5 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2} />
           <div className="flex-1">
-            <div className="font-medium">Could not load providers.</div>
-            <div className="mt-0.5 opacity-80">{api.error.message}</div>
+            <div className="font-semibold">Could not load providers.</div>
+            <div className="mt-0.5">{api.error.message}</div>
           </div>
-          <button
-            onClick={() => api.reload()}
-            className="text-[11px] font-semibold underline shrink-0"
-          >
-            Retry
-          </button>
+          <button type="button" onClick={() => api.reload()} className="text-[11px] font-semibold underline shrink-0">Retry</button>
         </div>
       )}
-
-      {api.loading && !api.data && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <div
-              key={i}
-              className="h-40 bg-white rounded-xl border border-slate-200 animate-pulse"
-            />
-          ))}
-        </div>
+      {api.loading && !api.data && <div className="h-56 max-w-md bg-white rounded-xl border border-slate-200 animate-pulse" />}
+      {api.data && sms.length === 0 && (
+        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-700">No SMS provider is set up yet.</div>
       )}
-
-      {!api.loading && providers.length === 0 && (
-        <div className="bg-white rounded-xl border border-slate-200 p-12 text-center">
-          <div className="text-sm text-slate-500">
-            No providers configured yet.
-          </div>
-          <p className="text-xs text-slate-500 mt-1">
-            Providers are added when you enable a new service (SMS, Data,
-            Airtime, etc.).
-          </p>
-        </div>
-      )}
-
-      {Object.entries(grouped).map(([service, list]) => (
-        <section key={service} className="space-y-3">
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm font-bold text-slate-800">
-              {SERVICE_LABELS[service as ProviderService] ?? service}
-            </h3>
-            <span className="text-[11px] text-slate-500">
-              {list.length} provider{list.length === 1 ? '' : 's'}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {list.map((p) => (
-              <ProviderCard
-                key={p.id}
-                provider={p}
-                onClick={() => navigate(`/providers/${p.id}`)}
-              />
-            ))}
-          </div>
-        </section>
-      ))}
-    </main>
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        {sms.map((p) => (
+          <SmsCard key={p.id} provider={p} settings={settings.data ?? null} onChanged={() => { api.reload(); settings.reload(); }} />
+        ))}
+      </div>
+    </ProvidersLayout>
   );
 }
 
-function ProviderCard({
-  provider,
-  onClick,
-}: {
-  provider: Provider;
-  onClick: () => void;
-}) {
-  const balanceUpdated = provider.balanceCheckedAt
-    ? splitDateTime(provider.balanceCheckedAt)
-    : null;
+function SmsCard({ provider: p, settings, onChanged }: { provider: Provider; settings: SettingsResponse | null; onChanged: () => void }) {
+  const { user } = useAuth();
+  const canCheck = ['super_admin', 'admin', 'finance'].includes(user?.role ?? '');
+  const canEditAlert = settings?.canEdit.notifications ?? false;
+  const threshold = settings?.settings.notifications.providerLowBalanceCredits ?? null;
+  const [alertDraft, setAlertDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const low = threshold != null && p.credits != null && p.credits < threshold;
+  const st = STATUS[p.status] ?? STATUS.inactive;
+  const pills = [st, ...(low ? [{ label: 'Low balance', tone: 'warn' as PillTone }] : [])];
+
+  const run = async (key: string, fn: () => Promise<unknown>, ok: string) => {
+    setBusy(key);
+    setNote(null);
+    try {
+      await fn();
+      setNote({ ok: true, text: ok });
+      onChanged();
+    } catch (e) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const saveAlert = () => settings && run('alert', async () => {
+    const value = alertDraft === null || alertDraft.trim() === '' ? null : Math.max(0, Math.round(Number(alertDraft)));
+    await apiFetch('/admin/settings/notifications', { method: 'PUT', body: JSON.stringify({ ...settings.settings.notifications, providerLowBalanceCredits: value }) });
+    setAlertDraft(null);
+  }, 'Low-balance alert saved.');
 
   return (
-    <button
-      onClick={onClick}
-      className="group text-left bg-white rounded-xl border border-slate-200 hover:border-slate-300 hover:shadow-sm p-5 transition-all"
-    >
-      <div className="flex items-start justify-between gap-3 mb-4">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 mb-1">
-            <span
-              className={cn(
-                'px-1.5 py-0.5 rounded text-[10px] font-semibold border',
-                SERVICE_COLORS[provider.service],
-              )}
-            >
-              {SERVICE_LABELS[provider.service]}
-            </span>
-            <span
-              className={cn(
-                'px-1.5 py-0.5 rounded text-[10px] font-semibold border',
-                STATUS_STYLES[provider.status] ?? STATUS_STYLES.inactive,
-              )}
-            >
-              {provider.status}
-            </span>
-          </div>
-          <div className="text-sm font-bold text-slate-900 truncate">
-            {provider.label}
-          </div>
-          <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-            {provider.id}
-          </div>
-        </div>
-        <ArrowRight
-          className="w-4 h-4 text-slate-300 group-hover:text-[#1976d2] group-hover:translate-x-0.5 transition shrink-0"
-          strokeWidth={2}
-        />
-      </div>
-
-      {provider.service === 'data' ? (
-        <div className="grid grid-cols-2 gap-3 pt-4 border-t border-slate-100">
-          <div>
-            <div className="text-[10px] text-slate-500 font-medium">Wallet balance</div>
-            <div className="text-sm font-bold text-slate-800 mt-0.5">
-              {provider.mainBalanceGhs !== null ? `GHS ${provider.mainBalanceGhs.toFixed(2)}` : '—'}
-            </div>
-          </div>
-          <div>
-            <div className="text-[10px] text-slate-500 font-medium">Pricing</div>
-            <div className="text-sm font-bold text-slate-800 mt-0.5">Per bundle</div>
-          </div>
-        </div>
-      ) : (
-      <div className="grid grid-cols-2 gap-3 pt-4 border-t border-slate-100">
-        <div>
-          <div className="text-[10px] text-slate-500 font-medium">Credits</div>
-          <div className="text-sm font-bold text-slate-800 mt-0.5">
-            {provider.credits !== null
-              ? provider.credits.toLocaleString()
-              : '—'}
-          </div>
-        </div>
-        <div>
-          <div className="text-[10px] text-slate-500 font-medium">
-            Cost / unit
-          </div>
-          <div className="text-sm font-bold text-slate-800 mt-0.5">
-            {provider.costPerUnitGhs !== null
-              ? `GHS ${provider.costPerUnitGhs.toFixed(4)}`
-              : '—'}
-          </div>
-        </div>
-      </div>
-      )}
-
-      {balanceUpdated && (
-        <div className="text-[10px] text-slate-500 mt-3">
-          Balance updated {balanceUpdated.date} {balanceUpdated.time}
+    <article className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-xs">
+      <ProviderHeader id="arkesel" name={p.label} subtitle={`SMS · Arkesel · ${p.id}`} pills={pills} />
+      <ProviderRows rows={[
+        { label: 'Balance', value: p.credits != null ? `${p.credits.toLocaleString()} units` : '—', tone: low ? 'warn' : undefined, hint: p.balanceCheckedAt ? `checked ${timeAgo(p.balanceCheckedAt)}` : 'not checked yet' },
+        { label: 'Cost per unit', value: p.costPerUnitGhs != null ? `GH₵${p.costPerUnitGhs.toFixed(4)}` : 'Not set', tone: p.costPerUnitGhs == null ? 'warn' : undefined, hint: p.costPerUnitGhs == null ? 'Needed for SMS profit. Set it on the details page.' : undefined },
+        { label: 'Low-balance alert', value: threshold != null ? `Below ${threshold.toLocaleString()} units` : 'Off', tone: threshold == null ? 'warn' : undefined, hint: 'Email on the drop, a reminder every 24 h, and "back to normal" after a top-up.' },
+        { label: 'Delivery reports', value: 'Arkesel webhook (secret token)', hint: 'Missed reports are settled by the 30-minute check.' },
+      ]} />
+      {canEditAlert && (
+        <div className="flex items-end gap-2">
+          <label className="flex-1 text-[11px] font-semibold text-slate-700">Alert below (units)
+            <input type="number" min={0} step={100} placeholder="Off" value={alertDraft ?? (threshold ?? '')} onChange={(e) => setAlertDraft(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </label>
+          <button type="button" disabled={alertDraft === null || busy !== null} onClick={saveAlert} className={cn(btn, 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50')}>
+            {busy === 'alert' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />} Save
+          </button>
         </div>
       )}
-    </button>
+      <div className="flex flex-wrap gap-1.5">
+        {canCheck && (
+          <button type="button" disabled={busy !== null} onClick={() => run('bal', () => apiFetch(`/admin/providers/${p.id}/refresh-balance`, { method: 'POST', body: '{}' }), 'Balance checked.')}
+            className={cn(btn, 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700')}>
+            {busy === 'bal' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} Check now
+          </button>
+        )}
+        <Link to={`/providers/${p.id}`} className={cn(btn, 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50')}>
+          Details and request log <ArrowRight className="w-3.5 h-3.5" />
+        </Link>
+      </div>
+      {note && <p role={note.ok ? 'status' : 'alert'} className={cn('text-xs', note.ok ? 'text-emerald-800' : 'text-rose-800')}>{note.text}</p>}
+    </article>
   );
 }

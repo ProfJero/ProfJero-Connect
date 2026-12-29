@@ -1,6 +1,6 @@
 import { test, expect, adminLogin, adminApi, adminNavLink, customerSignup, API, ADMIN_URL, CUSTOMER_URL, VIEWER, axeViolations } from './fixtures';
 
-const NAV = ['Dashboard', 'Projects / Clients', 'Sender IDs', 'Pricing', 'SMS Logs', 'Wallets & Units', 'Payments', 'Providers', 'Data Bundles', 'Data Orders', 'Data Providers', 'Reports', 'Monitoring', 'Settings'];
+const NAV = ['Dashboard', 'Projects / Clients', 'Sender IDs', 'Pricing', 'SMS Logs', 'Wallets & Units', 'Payments', 'Providers', 'Data Bundles', 'Data Orders', 'Reports', 'Monitoring', 'Settings'];
 
 test.describe('admin dashboard', () => {
   test('the bell and dashboard stop refreshing when idle 10 minutes or hidden, and refresh once on return', async ({ page }) => {
@@ -504,9 +504,17 @@ test.describe('admin dashboard', () => {
     const cur = (await adminApi('GET', '/admin/settings')).settings.checkers;
     try {
       await adminLogin(page);
+      // Supplier setup lives in Providers → Results checkers & airtime, in the same card as every supplier.
+      await page.goto(`${ADMIN_URL}/providers/checkers`);
+      await expect(page.getByRole('heading', { name: 'Providers', level: 1 })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 2, name: 'iDataGH' })).toBeVisible();
+      await expect(page.getByText('PIN encryption key')).toBeVisible();
+      await expect(page.getByRole('heading', { level: 2, name: 'Airtime' })).toBeVisible();
+      expect(await axeViolations(page, 'providers: checkers & airtime')).toEqual([]);
       await page.goto(`${ADMIN_URL}/checkers`);
       await expect(page.getByRole('heading', { name: 'Results checkers', level: 1 })).toBeVisible();
-      await expect(page.getByText('PIN encryption key')).toBeVisible();
+      await expect(page.getByText('PIN encryption key')).toHaveCount(0);
+      await expect(page.getByRole('link', { name: /Supplier setup, webhook and alert in Providers/ })).toBeVisible();
       const bece = page.getByRole('row', { name: /BECE/ }).first();
       await expect(bece).toContainText('GH₵10.00');
       await page.getByLabel('BECE price (GH₵)').fill('12');
@@ -551,8 +559,11 @@ test.describe('admin dashboard', () => {
   });
   test('data providers: routing settings, price sync and comparison, refunds owed', async ({ page }) => {
     await adminLogin(page);
+    // The old address still works and lands on the Data bundles tab of Providers.
     await page.goto(`${ADMIN_URL}/providers/data/providers`);
-    await expect(page.getByRole('heading', { level: 1, name: 'Data providers' })).toBeVisible();
+    await expect(page).toHaveURL(/\/providers\/data$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'Providers' })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Provider types' }).getByRole('link', { name: 'Data bundles' })).toHaveAttribute('aria-current', 'page');
     await expect(page.getByText(/legacy mode/)).toBeVisible();
     for (const name of ['OrderMart', 'DataPlug', 'EliteDataGH']) await expect(page.getByRole('heading', { level: 2, name })).toBeVisible();
     await expect(page.getByText('Test key')).toBeVisible();
@@ -590,7 +601,7 @@ test.describe('admin dashboard', () => {
 
   test('data providers: a viewer can look but not change anything', async ({ page }) => {
     await adminLogin(page, VIEWER);
-    await page.goto(`${ADMIN_URL}/providers/data/providers`);
+    await page.goto(`${ADMIN_URL}/providers/data`);
     await expect(page.getByRole('heading', { level: 2, name: 'OrderMart' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Save routing' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Pause' })).toHaveCount(0);
