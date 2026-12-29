@@ -323,6 +323,8 @@ test.describe('admin dashboard', () => {
     await form.getByLabel(/^Message/).fill('The annual report is under Insights.');
     await form.getByLabel('Button text (optional)').fill('Open reports');
     await form.getByLabel('Button link').fill('/reports');
+    await expect(form.getByLabel(/^Close button text/)).toHaveAttribute('placeholder', 'Got it');
+    await form.getByLabel(/^Close button text/).fill('OK');
     await form.getByRole('button', { name: 'Warning' }).click();
     await form.getByLabel('Customer site').uncheck();
     await form.getByLabel('Admin site').check();
@@ -340,6 +342,7 @@ test.describe('admin dashboard', () => {
     const bar = page.getByRole('region', { name: 'Announcement: Admin team: new reports' });
     await expect(bar).toBeVisible();
     await expect(bar.getByRole('link', { name: 'Open reports' })).toHaveAttribute('href', '/reports');
+    await expect(bar.getByRole('button', { name: 'OK', exact: true })).toBeVisible();
 
     // Edit, then end it.
     await page.goto(`${ADMIN_URL}/announcements`);

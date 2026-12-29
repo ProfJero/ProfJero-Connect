@@ -345,6 +345,7 @@ function liveScript(apiUrl: string): string {
     var gone=function(a){try{var s=S(a);return !!s&&s.getItem(K(a))==='1';}catch(e){return false;}};
     var hide=function(a){try{var s=S(a);if(s)s.setItem(K(a),'1');}catch(e){}};
     var t=function(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
+    var closeLabel=function(a){if(a.kind==='popup'&&a.level==='urgent')return 'I understand';var c=(a.closeText||'').trim();return c||(a.kind==='update'?'Later':'Got it');};
     var link=function(a,cls){if(!a.buttonText||!a.buttonUrl)return null;var l=t('a',cls,a.buttonText);l.href=a.buttonUrl;if(/^https:/i.test(a.buttonUrl)){l.target='_blank';l.rel='noopener noreferrer';}return l;};
     fetch(api+'/public/announcements').then(function(r){return r.ok?r.json():null;}).then(function(d){
       var list=(d&&d.announcements)||[];
@@ -357,6 +358,7 @@ function liveScript(apiUrl: string): string {
           var b=t('div','pj-ann-bar pj-ann-'+a.level);b.setAttribute('role','region');b.setAttribute('aria-label','Announcement: '+a.title);
           var p=t('p');p.appendChild(t('strong','',a.title));if(a.message)p.appendChild(t('span','',a.message));b.appendChild(p);
           var l=link(a,'pj-ann-link');if(l)b.appendChild(l);
+          if(a.level!=='urgent'&&a.closeText){var ct=t('button','pj-ann-link pj-ann-close',closeLabel(a));ct.type='button';ct.onclick=function(){hide(a);b.remove();};b.appendChild(ct);}
           if(a.level!=='urgent'){var x=t('button','pj-ann-x','\\u00d7');x.type='button';x.setAttribute('aria-label','Dismiss "'+a.title+'"');x.onclick=function(){hide(a);b.remove();};b.appendChild(x);}
           box.appendChild(b);
         });
@@ -374,7 +376,8 @@ function liveScript(apiUrl: string): string {
         if(pop.message)dlg.appendChild(t('p','',pop.message));
         var row=t('div','pj-ann-row');
         var close=function(){hide(pop);dlg.close();dlg.remove();};
-        var no=t('button','pj-ann-btn',pop.level==='urgent'?'I understand':'Not now');no.type='button';no.onclick=close;row.appendChild(no);
+        var xb=t('button','pj-ann-x pj-ann-popx','\\u00d7');xb.type='button';xb.setAttribute('aria-label','Close "'+pop.title+'"');xb.onclick=function(){close();};dlg.appendChild(xb);
+        var no=t('button','pj-ann-btn',closeLabel(pop));no.type='button';no.onclick=close;row.appendChild(no);
         var go=link(pop,'pj-ann-btn pj-ann-pri');if(go){go.addEventListener('click',function(){hide(pop);});row.appendChild(go);}
         dlg.appendChild(row);
         dlg.addEventListener('cancel',function(e){e.preventDefault();close();});

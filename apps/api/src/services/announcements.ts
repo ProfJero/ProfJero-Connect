@@ -63,6 +63,7 @@ function fromInput(input: AnnouncementInput) {
     message: input.message ?? '',
     buttonText: input.buttonText || null,
     buttonUrl: input.buttonUrl || null,
+    closeText: input.closeText?.trim() || null,
     level: input.level,
     audience: input.audience,
     sites: [...new Set(input.sites)],

@@ -35,6 +35,8 @@ export const AnnouncementInputSchema = z
     message: z.string().trim().max(280).default(''),
     buttonText: z.string().trim().max(30).nullable().optional(),
     buttonUrl: SafeLink.nullable().optional(),
+    /** The close button's words ("Got it", "OK", "Remind me later"…). Empty: the default for its kind. */
+    closeText: z.string().trim().max(24).nullable().optional(),
     level: z.enum(ANNOUNCEMENT_LEVELS),
     audience: z.enum(ANNOUNCEMENT_AUDIENCES),
     sites: z.array(z.enum(ANNOUNCEMENT_SITES)).min(1, 'Choose at least one site.').max(2),
@@ -57,6 +59,7 @@ export const AnnouncementSchema = z.object({
   message: z.string().max(280),
   buttonText: z.string().max(30).nullable(),
   buttonUrl: z.string().max(300).nullable(),
+  closeText: z.string().max(24).nullable().optional(),
   level: z.enum(ANNOUNCEMENT_LEVELS),
   audience: z.enum(ANNOUNCEMENT_AUDIENCES),
   sites: z.array(z.enum(ANNOUNCEMENT_SITES)).min(1).max(2),
@@ -83,8 +86,17 @@ export const DEFAULT_ANNOUNCEMENT_SETTINGS: AnnouncementSettings = { items: [] }
 /** What a browser gets: only what it needs to show it. */
 export type PublicAnnouncement = Pick<
   Announcement,
-  'id' | 'kind' | 'title' | 'message' | 'buttonText' | 'buttonUrl' | 'level' | 'audience' | 'startsAt' | 'endsAt' | 'frequency' | 'minOpenMinutes' | 'rev'
+  'id' | 'kind' | 'title' | 'message' | 'buttonText' | 'buttonUrl' | 'closeText' | 'level' | 'audience' | 'startsAt' | 'endsAt' | 'frequency' | 'minOpenMinutes' | 'rev'
 >;
+
+/** Suggestions for the close button's words. */
+export const CLOSE_TEXT_SUGGESTIONS = ['Got it', 'OK', 'Close', 'Remind me later', 'Thanks'] as const;
+
+/** The words on an announcement's close button. Urgent pop-ups always ask for acknowledgement. */
+export function closeLabel(a: Pick<Announcement, 'kind' | 'level'> & { closeText?: string | null }): string {
+  if (a.kind === 'popup' && a.level === 'urgent') return 'I understand';
+  return a.closeText?.trim() || (a.kind === 'update' ? 'Later' : 'Got it');
+}
 
 export type AnnouncementStatus = 'scheduled' | 'live' | 'ended';
 
@@ -100,8 +112,8 @@ export function liveAnnouncements(items: Announcement[], site: AnnouncementSite,
   return items
     .filter((a) => a.sites.includes(site) && announcementStatus(a, now) === 'live')
     .sort((x, y) => Date.parse(y.startsAt) - Date.parse(x.startsAt))
-    .map(({ id, kind, title, message, buttonText, buttonUrl, level, audience, startsAt, endsAt, frequency, minOpenMinutes, rev }) => ({
-      id, kind, title, message, buttonText, buttonUrl, level, audience, startsAt, endsAt, frequency, minOpenMinutes, rev,
+    .map(({ id, kind, title, message, buttonText, buttonUrl, closeText, level, audience, startsAt, endsAt, frequency, minOpenMinutes, rev }) => ({
+      id, kind, title, message, buttonText, buttonUrl, closeText: closeText ?? null, level, audience, startsAt, endsAt, frequency, minOpenMinutes, rev,
     }));
 }
 
