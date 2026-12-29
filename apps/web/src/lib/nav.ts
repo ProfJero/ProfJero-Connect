@@ -13,7 +13,6 @@ import {
   Package,
   ShoppingBag,
   MessageSquare,
-  Network,
   type LucideIcon,
   GraduationCap,
   Bell,
