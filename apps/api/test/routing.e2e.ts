@@ -1786,7 +1786,8 @@ await step('delivery estimates: DataPlug first → our own wording from its feed
   assert.equal(wordEstimate('MTN', base, now)!.text, 'Usually delivered in about 5 minutes right now.');
   assert.match(wordEstimate('MTN', { ...base, enabled: false }, now)!.text, /^MTN deliveries are delayed right now/);
   assert.equal(wordEstimate('MTN', { ...base, statusColor: 'red', minMinutes: null, maxMinutes: null }, now)!.text, 'Deliveries are slow right now.');
-  assert.equal(wordEstimate('MTN', { ...base, updatedAt: new Date(now - 7 * 3600_000).toISOString() }, now), null, 'older than 6 hours is not shown');
+  assert.equal(wordEstimate('MTN', { ...base, updatedAt: new Date(now - 3 * 86400_000).toISOString(), fetchedAt: new Date(now).toISOString() }, now)!.text, 'Usually delivered in about 5 minutes right now.', 'an old message edit still shows a live estimate');
+  assert.equal(wordEstimate('MTN', { ...base, fetchedAt: new Date(now - 7 * 3600_000).toISOString() }, now), null, 'a fetch older than 6 hours is not shown');
 
   // Our own record stands in when DataPlug has no feed.
   cloud.put('providerStats/current', { rows: [{ provider: 'dataplug', network: 'airteltigo', attempts: 30, delivered: 28, failed: 2, notAccepted: 0, rawSuccessRate: 0.93, successRate: 0.93, medianMinutes: 7.4 }], computedAt: new Date().toISOString(), windowDays: 7 });

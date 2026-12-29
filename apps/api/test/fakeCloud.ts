@@ -713,7 +713,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
         const net = url.searchParams.get('network') ?? '';
         const feed = dp.progress[net];
         if (feed === null) return json({ success: false, error: 'down' }, 500);
-        return json({ success: true, data: { network: net, enabled: true, statusColor: 'green', message: 'MTN PORTAL IS STABLE DELIVERY IS A NORMAL', estimatedDelivery: { minMinutes: 11, maxMinutes: 34, text: '11 minutes – 34 minutes' }, lastDelivered: { customerNumber: '054****252' }, updatedAt: new Date().toISOString(), ...(feed ?? {}) } });
+        return json({ success: true, data: { network: net, enabled: true, statusColor: 'green', message: 'MTN PORTAL IS STABLE DELIVERY IS A NORMAL', estimatedDelivery: { minMinutes: 11, maxMinutes: 34, text: '11 minutes – 34 minutes' }, lastDelivered: { customerNumber: '054****252' }, updatedAt: new Date(Date.now() - 86400_000).toISOString(), ...(feed ?? {}) } });
       }
       if (!(h.get('Authorization') ?? '').startsWith('Bearer ')) return json({ success: false, error: 'Unauthorized' }, 401);
       if (path === '/get-balance') return json({ success: true, data: { balance: dp.balance } });
