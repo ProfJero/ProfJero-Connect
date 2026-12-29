@@ -164,7 +164,7 @@ async function alertOpened(env: Env, reason: string, provider: DataProviderId): 
   if (provider === 'elitedata' && (await getSettings(env)).dataRouting.mode === 'legacy') {
     const text = `All requests to the data bundle provider have been STOPPED automatically to protect the provider account.\n\nReason: ${reason}\n\nNew data purchases are paused for customers. Orders already paid wait on hold and are refunded automatically if not delivered in time.\n\nWhen the provider problem is fixed, resume in admin → Data Orders → "Resume provider".`;
     await notifyAdmins(env, 'emailOnIncidents', 'Data provider requests stopped', text);
-    await notifyAdminsBySms(env, `ProfJero: bundle provider requests STOPPED. ${reason.slice(0, 120)} Resume in admin when fixed.`);
+    await notifyAdminsBySms(env, `ProfJero: provider requests STOPPED. ${reason.slice(0, 120)} Resume in admin when fixed.`);
     return;
   }
   const name = DATA_PROVIDER_NAMES[provider];

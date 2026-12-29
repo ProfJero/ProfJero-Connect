@@ -1892,7 +1892,7 @@ export async function holdOrder(
       const who = order.guest ? `guest${order.customerEmail ? ` (${order.customerEmail})` : ''}` : `project ${order.projectId}`;
       const text = `A paid data order is ON HOLD (not delivered yet).\n\nOrder: ${order.id}\nBundle: ${order.bundleLabel} (${order.network})\nTo: ${displayNumber(order.recipientNumber)}\nAmount: GH₵${amount}\nCustomer: ${who}\nReason: ${HOLD_LABEL[reason]} — ${detail}\n\nIt will be refunded automatically at ${new Date(result.holdUntil).toUTCString()} unless delivered first. Retry or refund it in admin → Data Orders → On hold.`;
       await notifyAdmins(env, 'emailOnDataOrderHeld', `Data order on hold: ${order.bundleLabel} to ${displayNumber(order.recipientNumber)}`, text);
-      await notifyAdminsBySms(env, `ProfJero: bundle order ${order.id} on hold, ${order.network} to ${displayNumber(order.recipientNumber)}, GHS ${amount}. ${HOLD_LABEL[reason]}. Paid back automatically in ${payments.dataHoldHours}h unless delivered.`);
+      await notifyAdminsBySms(env, `ProfJero: order ${order.id} on hold, ${order.network} to ${displayNumber(order.recipientNumber)}, GHS ${amount}. ${HOLD_LABEL[reason]}. Paid back automatically in ${payments.dataHoldHours}h unless delivered.`);
     }
     await withReserve(() => tellBuyer(env, order, {
       id: `data_held__${orderId}`,

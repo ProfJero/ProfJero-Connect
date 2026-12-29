@@ -14,6 +14,8 @@ const RISKY: Array<[RegExp, string]> = [
   [/\bmoney\b/i, 'money'],
   [/\brefund/i, 'refund'],
   [/\b\d+(?:\.\d+)?\s?(?:GB|MB)\b/i, 'bundle size (e.g. 1GB)'],
+  // Refused live on 29 Dec 2026 ("Your bundle (order …) is on its way"); a similar text without the word passed.
+  [/\bbundles?\b/i, 'bundle'],
 ];
 
 /** The filter-prone words in a text (empty when it looks safe). */
@@ -28,12 +30,16 @@ export function smsWordingRisks(text: string): string[] {
  */
 export function smsSafe(text: string): string {
   return text
-    .replace(/\b\d+(?:\.\d+)?\s?(?:GB|MB)\b/gi, 'bundle')
-    .replace(/\bdata\b/gi, 'bundle')
+    .replace(/\b\d+(?:\.\d+)?\s?(?:GB|MB)\b/gi, '')
+    .replace(/\bdata\s+(provider|order)/gi, '$1')
+    .replace(/\bdata\b/gi, '')
+    .replace(/\bbundles?\b/gi, 'order')
     .replace(/\bmoney\b/gi, 'payment')
     .replace(/\brefunded\b/gi, 'returned')
     .replace(/\brefunds?\b/gi, 'return')
-    .replace(/\brefunding\b/gi, 'returning');
+    .replace(/\brefunding\b/gi, 'returning')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ ([,.])/g, '$1');
 }
 
 /** Which automatic text it was, for the admin alert. */
@@ -70,11 +76,13 @@ export function checkerPinSms(o: { examName: string; serial: string; pin: string
 }
 
 export function checkerReturnedSms(o: { examName: string; orderId: string; amount: string }): string {
-  return `ProfJero Connect: we couldn't get your ${o.examName} results checker (order ${o.orderId}), so your payment of ${o.amount} has been returned to you in full. Sorry for the trouble.`;
+  // "GHS", not "GH₵": the ₵ sign switches the text to Unicode, which costs 2-3 times the units.
+  const amount = o.amount.replace(/GH₵\s?/g, 'GHS ');
+  return `ProfJero Connect: we couldn't get your ${o.examName} results checker (order ${o.orderId}), so your payment of ${amount} has been returned to you in full. Sorry for the trouble.`;
 }
 
 export function mtnApprovedSms(orderId: string): string {
-  return `ProfJero Connect: MTN has approved this number. Your bundle (order ${orderId}) is on its way.`;
+  return `ProfJero Connect: MTN has approved this number. Your order ${orderId} is on its way.`;
 }
 
 export function mtnNotApprovedSms(orderId: string): string {

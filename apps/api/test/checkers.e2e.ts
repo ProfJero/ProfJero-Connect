@@ -349,7 +349,7 @@ await step('automatic text refused by the content filter: order still completes,
   assert.equal(cloud.get('systemStatus/smsContent')?.lastTemplate, 'checker_pin');
 });
 
-await step('every automatic text avoids the words the content filter has refused (data, money, refund, bundle sizes)', async () => {
+await step('every automatic text avoids the words the content filter has refused (data, money, refund, bundle, sizes), and costs one plain-text part where it can', async () => {
   const sms = await import('../src/services/autoSms');
   const { VERIFY_SMS } = await import('../src/services/mtnVerification');
   const texts = [
@@ -360,8 +360,9 @@ await step('every automatic text avoids the words the content filter has refused
     sms.mtnNotApprovedSms('pjd_abc'),
   ];
   for (const t of texts) assert.deepEqual(sms.smsWordingRisks(t), [], t);
+  assert.ok(!texts[2].includes('₵'), 'amount in GHS, not the Unicode cedi sign');
   // Admin alert texts carry provider details we don't control: they are cleaned before sending.
-  const raw = 'ProfJero: bundle order pjd_1 on hold, MTN 1GB data. Data provider refused the order: refund pending, money held. Paid back automatically in 24h.';
+  const raw = 'ProfJero: order pjd_1 on hold, MTN 1GB data. Data provider refused the order: refund pending, money held. Network could not deliver the bundle.';
   assert.deepEqual(sms.smsWordingRisks(sms.smsSafe(raw)), [], sms.smsSafe(raw));
   assert.ok(sms.smsWordingRisks(raw).length >= 3, 'the check itself spots them');
 });
