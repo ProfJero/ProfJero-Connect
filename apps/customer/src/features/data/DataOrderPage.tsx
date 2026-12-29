@@ -1,4 +1,5 @@
 import { whenActive } from '../../lib/activity';
+import { maskPhone } from '@profjero/shared';
 import { PromoRows } from '../../components/ui/PromoLine';
 import { WhatsAppChannelRow } from '../../components/WhatsAppChannel';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -194,7 +195,7 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
         </span>
         <h1 className="mt-4 text-xl font-bold text-slate-900 dark:text-slate-100">{heading}</h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-          {order.bundleLabel} to <span className="font-mono font-semibold">{formatPhone(order.recipientNumber)}</span>
+          {order.bundleLabel} to <span className="font-mono font-semibold">{guest ? maskPhone(order.recipientNumber) : formatPhone(order.recipientNumber)}</span>
         </p>
         {order.message && <p className="mt-3 text-xs text-slate-600 dark:text-slate-300 max-w-md mx-auto">{order.message}</p>}
         {sending && !order.message && (

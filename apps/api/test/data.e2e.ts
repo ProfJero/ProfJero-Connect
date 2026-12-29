@@ -1624,6 +1624,9 @@ await step('short order references: PJD-YYMM-NNNN, never repeated (even at the s
   assert.equal(right.body.orders.length, 1);
   assert.equal(right.body.orders[0].id, first.id);
   assert.equal(right.body.orders[0].ref, first.ref);
+  assert.equal(right.body.orders[0].recipientNumber, '024****001', 'public tracking hides the middle of the number');
+  const byPhone = await call('GET', '/public/data/track?q=0249970001', {});
+  assert.ok(byPhone.body.orders.every((o: { recipientNumber: string }) => o.recipientNumber === '024****001'));
 
   // Admin search finds it by either ID, even when it isn't on the loaded page.
   for (const q of [first.ref, first.id]) {

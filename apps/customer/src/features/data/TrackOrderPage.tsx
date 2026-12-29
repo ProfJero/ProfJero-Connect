@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronRight, Inbox, Loader2, Search } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api';
-import { formatDateTime, formatPhone } from '../../lib/format';
+import { formatDateTime } from '../../lib/format';
 import { networkStyle } from '../../lib/services';
 import { dataOrderStatus } from '../../lib/dataOrders';
 import { Badge } from '../../components/ui/Badge';
@@ -117,7 +117,7 @@ export function TrackOrderPage() {
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">{o.bundleLabel}</span>
                           <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                            <span className="font-mono">{formatPhone(o.recipientNumber)}</span> · {formatDateTime(o.createdAt)}
+                            <span className="font-mono">{o.recipientNumber}</span> · {formatDateTime(o.createdAt)}
                           </span>
                         </span>
                         <Badge tone={st.tone} label={st.label} />

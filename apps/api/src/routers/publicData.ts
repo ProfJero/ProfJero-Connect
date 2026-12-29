@@ -1,4 +1,4 @@
-import { parseOrderRef } from '@profjero/shared';
+import { maskPhone, parseOrderRef } from '@profjero/shared';
 import { resolveOrderId } from '../services/orderRefs';
 import { publicMemo } from '../lib/publicMemo';
 import { gatewayStatusOf } from '../providers/paystackClient';
@@ -368,7 +368,8 @@ function toTracked(o: DataOrder): TrackedDataOrder {
     bundleLabel: o.bundleLabel,
     network: o.network,
     size: o.size,
-    recipientNumber: o.recipientNumber,
+    // Public tracking: the number partly hidden (055****207).
+    recipientNumber: maskPhone(o.recipientNumber),
     orderStatus: o.orderStatus,
     paymentStatus: o.paymentStatus,
     createdAt: o.createdAt,

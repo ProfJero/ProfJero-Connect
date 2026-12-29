@@ -756,6 +756,8 @@ await step('short references: PJC-YYMM-NNNN on every new checker; it opens the P
 
   // Status tracking refuses a bare reference: it is easy to guess.
   assert.equal((await call('GET', `/public/checkers/track?q=${refA}`, { headers: freshIp() })).status, 400);
+  const tracked = await call('GET', '/public/checkers/track?q=0241239001', { headers: freshIp() });
+  assert.ok(tracked.body.orders.length >= 1 && tracked.body.orders.every((o: { phone: string }) => o.phone === '024****001'), JSON.stringify(tracked.body));
   // A wrong phone with the reference counts towards the lock, like with the long ID.
   const wrong = await call('POST', '/public/checkers/find', { headers: freshIp(), body: { orderId: refA, phone: '0241239009' } });
   assert.equal(wrong.status, 403);

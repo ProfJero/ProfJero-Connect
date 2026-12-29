@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { gatewayStatusOf } from '../providers/paystackClient';
 import { HTTPException } from 'hono/http-exception';
-import { CheckerAccessInputSchema, CreateCheckerOrderInputSchema, FindCheckerInputSchema, parseOrderRef } from '@profjero/shared';
+import { CheckerAccessInputSchema, CreateCheckerOrderInputSchema, FindCheckerInputSchema, maskPhone, parseOrderRef } from '@profjero/shared';
 import { resolveOrderId } from '../services/orderRefs';
 import { customerAppBaseUrl } from '../lib/origins';
 import { publicMemo } from '../lib/publicMemo';
@@ -163,13 +163,19 @@ router.get('/checkers/track', async (c) => {
   }
   if (q.startsWith('pjk_')) {
     const o = CHECKER_ORDER_RE.test(q) ? await getCheckerOrder(c.env, q) : null;
-    return c.json({ orders: o && o.paymentStatus === 'paid' ? [toCustomerCheckerOrder(o)] : [] });
+    return c.json({ orders: o && o.paymentStatus === 'paid' ? [publicTracked(o)] : [] });
   }
   const phone = normalizePhone(q);
   if (!phone.startsWith('233') || phone.length !== 12 || !isValidNormalizedPhone(phone)) {
     throw new HTTPException(400, { message: 'Enter a valid Ghana number (e.g. 024 123 4567) or an order ID.' });
   }
-  return c.json({ orders: (await listCheckerOrdersForPhone(c.env, phone)).map(toCustomerCheckerOrder) });
+  return c.json({ orders: (await listCheckerOrdersForPhone(c.env, phone)).map(publicTracked) });
 });
+
+/** Status-only tracking shows the phone partly hidden (055****207). */
+function publicTracked(o: Parameters<typeof toCustomerCheckerOrder>[0]) {
+  const v = toCustomerCheckerOrder(o);
+  return { ...v, phone: maskPhone(v.phone) };
+}
 
 export { router as publicCheckersRouter };

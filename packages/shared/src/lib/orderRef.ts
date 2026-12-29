@@ -42,3 +42,14 @@ export function displayOrderRef(o: { id: string; ref?: string | null }): string 
 export function adminOrderLabel(o: { id: string; ref?: string | null }): string {
   return o.ref ? `${o.ref} (${o.id})` : o.id;
 }
+
+/**
+ * A phone number partly hidden for public pages: 055****207. Accepts
+ * 233XXXXXXXXX, +233…, or 0XXXXXXXXX; anything else is fully hidden.
+ */
+export function maskPhone(input: string): string {
+  const d = input.replace(/\D/g, '');
+  const local = d.startsWith('233') && d.length === 12 ? `0${d.slice(3)}` : d;
+  if (local.length !== 10) return '**********';
+  return `${local.slice(0, 3)}****${local.slice(7)}`;
+}

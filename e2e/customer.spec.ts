@@ -528,7 +528,7 @@ test.describe('customer app', () => {
     await expect(note).toContainText("We're still confirming your payment.");
     await expect(note).toContainText("You won't be charged twice.");
     await expect(note.getByRole('link', { name: 'your order page' })).toBeVisible();
-    await expect(note.locator('code')).toHaveText(/^pjd_[a-f0-9]{24}$/);
+    await expect(note.locator('code')).toHaveText(/^PJD-\d{4}-\d{4}$/);
     await expect(page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' })).toHaveCount(0);
     // Never "nothing was charged" while a payment may have gone through.
     await expect(page.getByText(/Nothing was charged/)).toHaveCount(0);
