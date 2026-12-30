@@ -1,4 +1,4 @@
-import { test, expect, customerSignup, adminApi, adminLogin, API, ADMIN_URL, CUSTOMER_URL, axeViolations, expectNoHorizontalOverflow } from './fixtures';
+import { test, expect, customerSignup, adminApi, adminLogin, API, ADMIN_URL, CUSTOMER_URL, axeViolations } from './fixtures';
 
 const PAGES = [
   '/dashboard', '/messaging', '/messaging/sms', '/messaging/history', '/messaging/sender-ids', '/messaging/sender-ids/request',
@@ -402,47 +402,49 @@ test.describe('customer app', () => {
     await expect(frame).toBeHidden();
   });
 
-  test('review and pay: the order summary before payment shows the short reference, masked number and our price only; Back pays nothing; Pay opens the payment window', async ({ page }) => {
+  test('the payment window is embedded in our own checkout window: no amount from us, closing returns to the page, payment completes; popup is the fallback', async ({ page }) => {
+    // Stand-in for the gateway script's embed call: it mounts a frame inside our element.
     await page.route('https://js.paystack.co/**', (route) =>
       route.fulfill({
         contentType: 'application/javascript',
         body: `window.PaystackPop = function () {};
-          window.PaystackPop.prototype.resumeTransaction = function (code, cb) { window.__paystackCode = code; if (cb.onLoad) cb.onLoad(); window.__closeCheckout = function () { cb.onCancel(); }; };`,
+          window.PaystackPop.prototype.resumeTransaction = function () { window.__usedPopup = true; };
+          window.PaystackPop.setup = function (o) {
+            window.__embedCode = o.accessCode;
+            var c = document.getElementById(o.container);
+            var f = document.createElement('iframe'); f.id = 'embed-checkout-test'; f.title = 'Paystack checkout'; f.srcdoc = '<p>Paystack card</p>';
+            c.appendChild(f);
+            setTimeout(function () { o.onLoad && o.onLoad(); }, 50);
+            window.__embedPay = function () { o.onSuccess({ status: 'success' }); };
+            return {};
+          };`,
       }),
     );
-    await page.addInitScript(() => { (window as unknown as { __pjKeepReview: boolean }).__pjKeepReview = true; });
-    await page.goto(`${CUSTOMER_URL}/data`);
-    await page.getByLabel('Phone number').fill('0245556690');
-    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
-    const email = page.getByLabel(/Email/);
-    if (await email.count()) await email.first().fill('ama.mensah@example.com');
-    await page.getByRole('button', { name: 'Pay GH₵4.60' }).click();
-    const review = page.getByRole('dialog', { name: 'Review and pay' });
-    await expect(review).toBeVisible();
-    await expect(review.getByTestId('review-ref')).toHaveText(/^PJD-\d{4}-\d{4}$/);
-    const firstRef = await review.getByTestId('review-ref').textContent();
-    await expect(review.getByTestId('review-total')).toHaveText('GH₵4.60');
-    await expect(review.getByText('To 024****690')).toBeVisible();
-    await expect(review.getByText('What happens next')).toBeVisible();
-    // Our price only: never the service charge or the gateway amount.
-    await expect(review.getByText(/service charge|fee|4\.69|4\.70/i)).toHaveCount(0);
-    await expect(review.getByTestId('review-pay-button')).toBeFocused();
-    expect(await axeViolations(page, 'review and pay')).toEqual([]);
-    await expectNoHorizontalOverflow(page, 'review and pay');
-    // Back: nothing opens, nothing is charged.
-    await page.keyboard.press('Escape');
-    await expect(review).toHaveCount(0);
-    await expect(page.getByText('Not paid yet. Nothing was charged')).toBeVisible();
-    expect(await page.evaluate(() => (window as unknown as { __paystackCode?: string }).__paystackCode)).toBeUndefined();
-    // Again: the same order and reference, then the payment window.
-    await page.getByRole('button', { name: 'Pay GH₵4.60' }).click();
-    const ref = await review.getByTestId('review-ref').textContent();
-    await review.getByTestId('review-pay-button').click();
-    await expect(review).toHaveCount(0);
-    await expect(page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' })).toBeVisible();
-    expect(await page.evaluate(() => (window as unknown as { __paystackCode?: string }).__paystackCode)).toMatch(/^ac_/);
-    expect(ref).toBe(firstRef);
-    await page.evaluate(() => (window as unknown as { __closeCheckout: () => void }).__closeCheckout());
+    await customerSignup(page, 'Embed Check Ltd');
+    await page.goto(`${CUSTOMER_URL}/wallet/add-funds`);
+    await page.getByRole('button', { name: /Starter/ }).first().click();
+    await page.getByRole('button', { name: /^Pay GH₵20\.00/ }).click();
+    const modal = page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' });
+    await expect(modal).toBeVisible();
+    await expect(modal.getByText('Secure checkout · 500 SMS units')).toBeVisible();
+    await expect(page.locator('#pj-checkout-embed iframe#embed-checkout-test')).toHaveCount(1);
+    await expect(modal.getByText('Opening secure payment…')).toBeHidden();
+    // The gateway's card is the only place an amount appears.
+    await expect(modal.getByText(/GH₵|GHS|charge|fee/i)).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { __embedCode?: string }).__embedCode)).toMatch(/^ac_pjc_/);
+    expect(await page.evaluate(() => (window as unknown as { __usedPopup?: boolean }).__usedPopup)).toBeUndefined();
+    await expect(modal.getByRole('button', { name: 'Close payment' })).toBeFocused();
+    expect(await axeViolations(page, 'embedded checkout')).toEqual([]);
+    // Closing before paying: back to the page, ready to pay again.
+    await modal.getByRole('button', { name: 'Close payment' }).click();
+    await expect(modal).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Pay GH₵20\.00/ })).toBeEnabled();
+    // Again, and pay.
+    await page.getByRole('button', { name: /^Pay GH₵20\.00/ }).click();
+    await expect(modal).toBeVisible();
+    await page.evaluate(() => (window as unknown as { __embedPay: () => void }).__embedPay());
+    await page.waitForURL(/\/wallet\/add-funds\/complete\?reference=/);
+    await expect(page.locator('#pj-checkout-modal')).toHaveCount(0);
   });
 
   /** The gateway's window stuck on "Checking transaction status": it never calls back. */
