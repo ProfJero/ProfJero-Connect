@@ -142,8 +142,8 @@ export function RangePicker({ value, onChange, year, years, onYear }: { value: O
           aria-pressed={r.id === 'year' ? value === 'year' && !pastYear : value === r.id}
           onClick={() => { if (r.id === 'year') onYear?.(thisYear); onChange(r.id); }}
           className={cn(
-            'px-3 py-1.5 text-xs font-semibold rounded-md transition',
-            (r.id === 'year' ? value === 'year' && !pastYear : value === r.id) ? 'bg-[#1976d2] text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100',
+            'px-3 py-1.5 text-xs font-semibold rounded-md',
+            (r.id === 'year' ? value === 'year' && !pastYear : value === r.id) ? 'bg-[#1565c0] text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100',
           )}
         >
           {r.label}
