@@ -16,6 +16,7 @@ import { recordRequest } from './lib/monitor';
 import { monitorPublicRouter } from './routers/monitorPublic';
 import { publicDataRouter } from './routers/publicData';
 import { publicCheckersRouter } from './routers/publicCheckers';
+import { hqRouter } from './routers/hq';
 
 import { getUsageMode, quotaExhaustedNow } from './lib/usage';
 import { temporarilyUnavailable } from './middleware/errors';
@@ -61,7 +62,8 @@ app.use('*', async (c, next) => {
 
 // ---- Free database quota used up: answer at once, without touching Firestore ----
 app.use('*', async (c, next) => {
-  if (c.req.method === 'OPTIONS' || c.req.path === '/health') return next();
+  // /hq answers from its saved copy (or "try later") itself.
+  if (c.req.method === 'OPTIONS' || c.req.path === '/health' || c.req.path.startsWith('/hq/')) return next();
   await getUsageMode(c.env).catch(() => null);
   if (quotaExhaustedNow()) return temporarilyUnavailable(c);
   return next();
@@ -79,6 +81,7 @@ app.route('/webhooks', webhooksRouter);
 app.route('/monitor', monitorPublicRouter);
 app.route('/public', publicDataRouter);
 app.route('/public', publicCheckersRouter);
+app.route('/hq', hqRouter);
 app.route('/', healthRouter);
 
 // ---- Default export ----

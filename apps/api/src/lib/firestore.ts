@@ -1,4 +1,5 @@
 import { countDeletes, countReads, countWrites } from './usage';
+import { sharedRead } from './subrequests';
 import { importPKCS8, SignJWT } from 'jose';
 import type { Env } from '../types/env';
 import { DomainError } from './domainError';
@@ -199,18 +200,20 @@ export async function firestoreGetDoc(
   docId: string,
 ): Promise<FirestoreDoc | null> {
   if (!isValidDocId(docId)) return null;
-  const res = await fsFetch(
-    env,
-    baseUrl(env, `${collection}/${encodeURIComponent(docId)}`),
-  );
-  countReads(1);
-  if (res.status === 404) return null;
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`Firestore getDoc failed (${res.status}): ${body}`);
-  }
-  const doc = (await res.json()) as FsDocument;
-  return docFromFs(doc);
+  return sharedRead(`doc:${collection}/${docId}`, async () => {
+    const res = await fsFetch(
+      env,
+      baseUrl(env, `${collection}/${encodeURIComponent(docId)}`),
+    );
+    countReads(1);
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      const body = await res.text();
+      throw new Error(`Firestore getDoc failed (${res.status}): ${body}`);
+    }
+    const doc = (await res.json()) as FsDocument;
+    return docFromFs(doc);
+  });
 }
 
 export async function firestoreListDocs(
@@ -222,20 +225,22 @@ export async function firestoreListDocs(
   if (opts.pageSize) url.searchParams.set('pageSize', String(opts.pageSize));
   if (opts.pageToken) url.searchParams.set('pageToken', opts.pageToken);
 
-  const res = await fsFetch(env, url.toString());
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`Firestore listDocs failed (${res.status}): ${body}`);
-  }
-  const data = (await res.json()) as {
-    documents?: FsDocument[];
-    nextPageToken?: string;
-  };
-  countReads(data.documents?.length ?? 0);
-  return {
-    docs: (data.documents ?? []).map(docFromFs),
-    nextPageToken: data.nextPageToken ?? null,
-  };
+  return sharedRead(`list:${url.toString()}`, async () => {
+    const res = await fsFetch(env, url.toString());
+    if (!res.ok) {
+      const body = await res.text();
+      throw new Error(`Firestore listDocs failed (${res.status}): ${body}`);
+    }
+    const data = (await res.json()) as {
+      documents?: FsDocument[];
+      nextPageToken?: string;
+    };
+    countReads(data.documents?.length ?? 0);
+    return {
+      docs: (data.documents ?? []).map(docFromFs),
+      nextPageToken: data.nextPageToken ?? null,
+    };
+  });
 }
 
 export async function firestoreCreateDoc(
@@ -365,6 +370,37 @@ export async function firestoreCount(env: Env, collection: string, filters: Quer
   const n = Number(rows[0]?.result?.aggregateFields?.n?.integerValue ?? 0);
   countReads(Math.ceil(n / 1000));
   return n;
+}
+
+/**
+ * Sums of number fields over the documents matching the filters, worked out
+ * by Firestore (no documents read: billed like a count, 1 read per 1000).
+ */
+export async function firestoreSum(env: Env, collection: string, filters: QueryFilter[], fields: string[]): Promise<Record<string, number>> {
+  const token = await getFirestoreAccessToken(env);
+  const url = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents:runAggregationQuery`;
+  const where =
+    filters.length === 0
+      ? undefined
+      : filters.length === 1
+        ? encodeFilter(filters[0])
+        : { compositeFilter: { op: 'AND', filters: filters.map(encodeFilter) } };
+  const aggregations = [
+    { alias: 'n', count: {} },
+    ...fields.map((f, i) => ({ alias: `s${i}`, sum: { field: { fieldPath: f } } })),
+  ];
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ structuredAggregationQuery: { structuredQuery: { from: [{ collectionId: collection }], ...(where ? { where } : {}) }, aggregations } }),
+  });
+  if (!res.ok) throw new Error(`Firestore sum failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
+  type Agg = { integerValue?: string; doubleValue?: number };
+  const rows = (await res.json()) as Array<{ result?: { aggregateFields?: Record<string, Agg> } }>;
+  const got = rows[0]?.result?.aggregateFields ?? {};
+  const num = (v: Agg | undefined) => Number(v?.integerValue ?? v?.doubleValue ?? 0);
+  countReads(Math.ceil(num(got.n) / 1000));
+  return Object.fromEntries(fields.map((f, i) => [f, num(got[`s${i}`])]));
 }
 
 export async function firestoreQuery(

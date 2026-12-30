@@ -163,7 +163,7 @@ export async function getBusinessOverview(env: Env, range: OverviewRange, opts: 
 }
 
 /** Saved balances only: no provider is called here. */
-async function getWallets(env: Env): Promise<WalletSummary[]> {
+export async function getWallets(env: Env): Promise<WalletSummary[]> {
   const [settings, providers, supplier, ...guards] = await Promise.all([
     getSettings(env),
     listProviderRecords(env).catch(() => []),

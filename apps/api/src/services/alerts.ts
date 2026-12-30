@@ -64,6 +64,26 @@ export async function computeAlerts(env: Env, seenAt: string | null, reads: Reco
     .sort((a, b) => rank[a.severity] - rank[b.severity] || b.latestAt.localeCompare(a.latestAt));
 }
 
+/** The bell's alerts with the time they were worked out (for the HQ summary: no read state). */
+export async function getAlertsSnapshot(env: Env, maxAgeMs = 60 * 60_000): Promise<{ at: string; alerts: Array<Omit<AdminAlert, 'unread'>> }> {
+  // The bell's shared copy is good enough for a summary while under an hour old.
+  if (alertsCache && alertsBuiltAt && Date.now() - alertsBuiltAt < maxAgeMs) {
+    return { at: new Date(alertsBuiltAt).toISOString(), alerts: alertsCache.alerts };
+  }
+  try {
+    const hit = env.CACHE ? ((await env.CACHE.get(SHARED_KEY, 'json')) as { at: number; alerts: Array<Omit<AdminAlert, 'unread'>> } | null) : null;
+    if (hit && Date.now() - hit.at < maxAgeMs && !(sharedDropped && hit.at <= sharedDropped)) {
+      return { at: new Date(hit.at).toISOString(), alerts: hit.alerts };
+    }
+  } catch (err) {
+    console.error('[alerts] shared cache read failed:', err);
+  }
+  if (!alertsCache || Date.now() - alertsCache.at > ALERTS_TTL_MS) {
+    alertsCache = await sharedAlerts(env);
+  }
+  return { at: new Date(alertsBuiltAt || alertsCache.at).toISOString(), alerts: alertsCache.alerts };
+}
+
 /**
  * Building the bell reads several whole collections (wallets, projects,
  * payments), so one copy is shared by every server through KV for 10 minutes
@@ -75,11 +95,12 @@ async function sharedAlerts(env: Env): Promise<{ at: number; alerts: Array<Omit<
   const maxAge = ((await lowUsageMode(env).catch(() => false)) ? 15 : 10) * 60_000;
   try {
     const hit = env.CACHE ? ((await env.CACHE.get(SHARED_KEY, 'json')) as { at: number; alerts: Array<Omit<AdminAlert, 'unread'>> } | null) : null;
-    if (hit && Date.now() - hit.at < maxAge && !(sharedDropped && hit.at <= sharedDropped)) return { at: Date.now(), alerts: hit.alerts };
+    if (hit && Date.now() - hit.at < maxAge && !(sharedDropped && hit.at <= sharedDropped)) { alertsBuiltAt = hit.at; return { at: Date.now(), alerts: hit.alerts }; }
   } catch (err) {
     console.error('[alerts] shared cache read failed:', err);
   }
   const fresh = { at: Date.now(), alerts: await buildAlerts(env) };
+  alertsBuiltAt = fresh.at;
   try {
     await env.CACHE?.put(SHARED_KEY, JSON.stringify(fresh), { expirationTtl: 3600 });
   } catch (err) {
@@ -89,6 +110,8 @@ async function sharedAlerts(env: Env): Promise<{ at: number; alerts: Array<Omit<
 }
 /** Set when this server dropped the cache: a shared copy older than this is ignored here. */
 let sharedDropped = 0;
+/** When the alerts in use were worked out (a shared copy keeps its own time). */
+let alertsBuiltAt = 0;
 
 /**
  * The inputs that read whole collections (every wallet and project, every
