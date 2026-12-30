@@ -402,7 +402,7 @@ test.describe('customer app', () => {
     await expect(frame).toBeHidden();
   });
 
-  test('the payment window is embedded in our own checkout window: no amount from us, closing returns to the page, payment completes; popup is the fallback', async ({ page }) => {
+  test('customers get the popup; the embedded window (opt-in) shows no amount from us, closing returns to the page, payment completes; popup is the fallback', async ({ page }) => {
     // Stand-in for the gateway script's embed call: it mounts a frame inside our element.
     await page.route('https://js.paystack.co/**', (route) =>
       route.fulfill({
@@ -420,7 +420,14 @@ test.describe('customer app', () => {
           };`,
       }),
     );
+    // Off for customers: by default the gateway's popup opens.
     await customerSignup(page, 'Embed Check Ltd');
+    await page.goto(`${CUSTOMER_URL}/wallet/add-funds`);
+    await page.getByRole('button', { name: /Starter/ }).first().click();
+    await page.getByRole('button', { name: /^Pay GH₵20\.00/ }).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __usedPopup?: boolean }).__usedPopup)).toBe(true);
+    await expect(page.locator('#pj-checkout-modal')).toHaveCount(0);
+    await page.addInitScript(() => { (window as unknown as { __pjCheckoutMode?: string }).__pjCheckoutMode = 'embed'; });
     await page.goto(`${CUSTOMER_URL}/wallet/add-funds`);
     await page.getByRole('button', { name: /Starter/ }).first().click();
     await page.getByRole('button', { name: /^Pay GH₵20\.00/ }).click();
