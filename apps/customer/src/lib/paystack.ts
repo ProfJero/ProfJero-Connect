@@ -39,7 +39,7 @@ type PaystackPopClass = (new () => PaystackPopInstance) & { setup?: (o: Paystack
 declare global {
   interface Window {
     PaystackPop?: PaystackPopClass;
-    /** Test hook: 'popup' skips the embedded window. */
+    /** Test hook: 'embed' uses the embedded window (off for customers). */
     __pjCheckoutMode?: 'embed' | 'popup';
   }
 }
@@ -323,7 +323,10 @@ export async function openCheckout(
     removeFrame();
     return redirect();
   }
-  const canEmbed = window.__pjCheckoutMode !== 'popup' && typeof window.PaystackPop.setup === 'function';
+  // The embedded window is off: Paystack's embed only serves its legacy page,
+  // which won't open a server-created payment (it needs the public key in its
+  // address, and the script drops it). Kept for tests, opt-in only.
+  const canEmbed = window.__pjCheckoutMode === 'embed' && typeof window.PaystackPop.setup === 'function';
 
   const timing = window.__pjCheckoutTiming ?? {};
   // Each check is a server request that reads the database, so ask every 7 s, and
