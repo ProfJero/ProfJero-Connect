@@ -402,6 +402,51 @@ test.describe('customer app', () => {
     await expect(frame).toBeHidden();
   });
 
+  test('the payment window is embedded in our own checkout window: no amount from us, closing returns to the page, payment completes; popup is the fallback', async ({ page }) => {
+    // Stand-in for the gateway script's embed call: it mounts a frame inside our element.
+    await page.route('https://js.paystack.co/**', (route) =>
+      route.fulfill({
+        contentType: 'application/javascript',
+        body: `window.PaystackPop = function () {};
+          window.PaystackPop.prototype.resumeTransaction = function () { window.__usedPopup = true; };
+          window.PaystackPop.setup = function (o) {
+            window.__embedCode = o.accessCode;
+            var c = document.getElementById(o.container);
+            var f = document.createElement('iframe'); f.id = 'embed-checkout-test'; f.title = 'Paystack checkout'; f.srcdoc = '<p>Paystack card</p>';
+            c.appendChild(f);
+            setTimeout(function () { o.onLoad && o.onLoad(); }, 50);
+            window.__embedPay = function () { o.onSuccess({ status: 'success' }); };
+            return {};
+          };`,
+      }),
+    );
+    await customerSignup(page, 'Embed Check Ltd');
+    await page.goto(`${CUSTOMER_URL}/wallet/add-funds`);
+    await page.getByRole('button', { name: /Starter/ }).first().click();
+    await page.getByRole('button', { name: /^Pay GH₵20\.00/ }).click();
+    const modal = page.getByRole('dialog', { name: 'Secure checkout — ProfJero Connect' });
+    await expect(modal).toBeVisible();
+    await expect(modal.getByText('Secure checkout · 500 SMS units')).toBeVisible();
+    await expect(page.locator('#pj-checkout-embed iframe#embed-checkout-test')).toHaveCount(1);
+    await expect(modal.getByText('Opening secure payment…')).toBeHidden();
+    // The gateway's card is the only place an amount appears.
+    await expect(modal.getByText(/GH₵|GHS|charge|fee/i)).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { __embedCode?: string }).__embedCode)).toMatch(/^ac_pjc_/);
+    expect(await page.evaluate(() => (window as unknown as { __usedPopup?: boolean }).__usedPopup)).toBeUndefined();
+    await expect(modal.getByRole('button', { name: 'Close payment' })).toBeFocused();
+    expect(await axeViolations(page, 'embedded checkout')).toEqual([]);
+    // Closing before paying: back to the page, ready to pay again.
+    await modal.getByRole('button', { name: 'Close payment' }).click();
+    await expect(modal).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Pay GH₵20\.00/ })).toBeEnabled();
+    // Again, and pay.
+    await page.getByRole('button', { name: /^Pay GH₵20\.00/ }).click();
+    await expect(modal).toBeVisible();
+    await page.evaluate(() => (window as unknown as { __embedPay: () => void }).__embedPay());
+    await page.waitForURL(/\/wallet\/add-funds\/complete\?reference=/);
+    await expect(page.locator('#pj-checkout-modal')).toHaveCount(0);
+  });
+
   /** The gateway's window stuck on "Checking transaction status": it never calls back. */
   const stuckGateway = (page: import('@playwright/test').Page) =>
     page.route('https://js.paystack.co/**', (route) =>
