@@ -2,7 +2,6 @@ import { useDeferredValue, useEffect, useMemo, useState, useCallback } from 'rea
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, Check, Loader2, Lock, Mail, RotateCcw, Search, ShieldCheck, User, Users, Wifi, Zap } from 'lucide-react';
 import { detectGhanaNetwork } from '@profjero/shared/networks';
-import { maskPhone } from '@profjero/shared';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PaymentMethodSelector } from '../../components/add-funds/PaymentMethodSelector';
 import { api, ApiError, errorMessage, newIdempotencyKey } from '../../lib/api';
@@ -10,7 +9,6 @@ import { PromoCodeField, SalePrice, type AppliedPromo } from '../../components/u
 import { usePromoCodesAvailable } from '../../lib/promotions';
 import { classifyGateway, openCheckout, preloadCheckout, type PaymentCheck } from '../../lib/paystack';
 import { StillConfirming } from '../../components/checkout/StillConfirming';
-import { maskEmail, reviewBeforePay } from '../../components/checkout/ReviewPay';
 import { useApi } from '../../lib/useApi';
 import { NightNoticeBanner, useActiveNightNotice } from '../../components/NightNotice';
 import { DeliveryEstimateLine, useDeliveryEstimates } from '../../components/DeliveryEstimate';
@@ -55,8 +53,6 @@ function isGhanaMobile(raw: string): boolean {
  * same shop without an account (/data), where an email is optional and
  * orders are tracked by order ID or phone number.
  */
-const NETWORK_BADGE: Record<string, string> = { MTN: 'MTN', Telecel: 'TEL', AirtelTigo: 'AT' };
-
 export function BuyDataPage({ guest = false }: { guest?: boolean }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -170,32 +166,10 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
         },
         { idempotencyKey: key },
       );
-      const to = normalizePhone(number);
-      const receipt = guest ? maskEmail(email.trim()) : null;
-      const go = await reviewBeforePay({
-        title: `${selectedBundle.networkKey} ${selectedBundle.size} data bundle`,
-        subtitle: `To ${maskPhone(to)}`,
-        badge: NETWORK_BADGE[selectedBundle.networkKey] ?? selectedBundle.networkKey.slice(0, 3).toUpperCase(),
-        reference: res.order.ref ?? null,
-        rows: [['Bundle', `${selectedBundle.networkKey} ${selectedBundle.size}`], ['Recipient', maskPhone(to)], ...(receipt ? [['Receipt to', receipt] as [string, string]] : [])],
-        totalGhs: totalGhs ?? selectedBundle.sellPriceGhs,
-        method,
-        steps: [
-          ['Approve the payment', method === 'card' ? 'Enter your card details in the secure payment window.' : 'In the secure payment window, then on your phone with your Mobile Money PIN.'],
-          ['We send your bundle', 'As soon as the payment is confirmed. Your order page shows its progress.'],
-          ['Track it any time', res.order.ref ? `With your reference ${res.order.ref} or the phone number.` : 'With your order link or the phone number.'],
-        ],
-        note: "If it can't be delivered, you get your money back automatically.",
-      });
-      if (!go) {
-        setBusy(false);
-        setClosedNote('Not paid yet. Nothing was charged: you can pay whenever you are ready.');
-        return;
-      }
       const outcome = await openCheckout(
         res.accessCode,
         res.checkoutUrl,
-        { item: `${selectedBundle.network} ${selectedBundle.size} to ${formatPhone(to)}` },
+        { item: `${selectedBundle.network} ${selectedBundle.size} to ${formatPhone(normalizePhone(number))}` },
         { check: () => checkPayment(res.order.id) },
       );
       if (outcome === 'paid') {

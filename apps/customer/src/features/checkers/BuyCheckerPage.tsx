@@ -6,8 +6,6 @@ import { PaymentMethodSelector } from '../../components/add-funds/PaymentMethodS
 import { api, errorMessage, newIdempotencyKey } from '../../lib/api';
 import { classifyGateway, openCheckout, preloadCheckout, type PaymentCheck } from '../../lib/paystack';
 import { StillConfirming } from '../../components/checkout/StillConfirming';
-import { maskEmail, reviewBeforePay } from '../../components/checkout/ReviewPay';
-import { maskPhone } from '@profjero/shared';
 import { useApi } from '../../lib/useApi';
 import { useAuth } from '../../lib/auth';
 import { formatGhs } from '../../lib/format';
@@ -26,12 +24,6 @@ type Exam = 'bece' | 'wassce';
  * PIN appear on the next page, and are texted to the number given. Signed-in
  * customers buy through their account so the order is in their history.
  */
-/** The phone the PIN is texted to, masked, when there is one. */
-const PHONE_ROW = (o: { phone?: string | null; email?: string | null }): Array<[string, string]> => [
-  ...(o.phone ? [['Phone', maskPhone(o.phone)] as [string, string]] : []),
-  ...(maskEmail(o.email) ? [['Receipt to', maskEmail(o.email)!] as [string, string]] : []),
-];
-
 export function BuyCheckerPage() {
   const paths = useCheckerPaths();
   const { isAuthenticated } = useAuth();
@@ -101,26 +93,6 @@ export function BuyCheckerPage() {
         { idempotencyKey: key },
       );
       saveCheckerKey(res.order.id, res.accessKey);
-      const go = await reviewBeforePay({
-        title: `${selected.name} results checker`,
-        subtitle: 'Serial and PIN',
-        badge: selected.name.slice(0, 5).toUpperCase(),
-        reference: res.order.ref ?? null,
-        rows: [['Checker', selected.name], ...(PHONE_ROW(res.order))],
-        totalGhs: totalGhs ?? 0,
-        method,
-        steps: [
-          ['Approve the payment', method === 'card' ? 'Enter your card details in the secure payment window.' : 'In the secure payment window, then on your phone with your Mobile Money PIN.'],
-          ['Get your serial and PIN', 'They appear on screen as soon as the payment is confirmed.'],
-          ['Find it again any time', res.order.ref ? `With your reference ${res.order.ref} and your phone number.` : 'From your order link.'],
-        ],
-        note: "If a PIN can't be issued, you get your money back automatically.",
-      });
-      if (!go) {
-        setBusy(false);
-        setClosedNote('Not paid yet. Nothing was charged: you can pay whenever you are ready.');
-        return;
-      }
       const outcome = await openCheckout(res.accessCode, res.checkoutUrl, { item: `${selected.name} results checker` }, { check: () => checkPayment(res.order.id) });
       if (outcome === 'paid') navigate(paths.order(res.order.id));
       else if (outcome === 'unconfirmed') {
