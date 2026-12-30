@@ -13,6 +13,7 @@ import { inputClass } from '../../components/ui/buttons';
 import { api, errorMessage, newIdempotencyKey } from '../../lib/api';
 import { classifyGateway, openCheckout, preloadCheckout, type PaymentCheck } from '../../lib/paystack';
 import { StillConfirming } from '../../components/checkout/StillConfirming';
+import { reviewBeforePay } from '../../components/checkout/ReviewPay';
 import { useApi } from '../../lib/useApi';
 import { usePlatformConfig, useWallet } from '../../lib/account';
 import { formatGhs } from '../../lib/format';
@@ -130,7 +131,27 @@ export function AddFundsPage() {
         { idempotencyKey: keyRef.current.key },
       );
       const reference = res.payment.reference;
-      const outcome = await openCheckout(res.accessCode, res.checkoutUrl, { item: `${summary.units.toLocaleString('en-US')} SMS units` }, { check: () => checkTopup(reference) });
+      const units = summary.units.toLocaleString('en-US');
+      const go = await reviewBeforePay({
+        title: `${units} SMS units`,
+        subtitle: active.kind === 'package' ? `${active.pkg.name} package` : 'Custom amount',
+        badge: 'SMS',
+        reference: res.payment.ref ?? null,
+        rows: [['Units', units], ['Added to', 'Your SMS wallet']],
+        totalGhs: payGhs,
+        method,
+        steps: [
+          ['Approve the payment', method === 'card' ? 'Enter your card details in the secure payment window.' : 'In the secure payment window, then on your phone with your Mobile Money PIN.'],
+          ['Units are added to your wallet', 'As soon as the payment is confirmed, ready to send.'],
+          ['Keep your receipt', 'It appears in your payment history, with this reference.'],
+        ],
+        note: 'Units never expire.',
+      });
+      if (!go) {
+        setSubmitting(false);
+        return;
+      }
+      const outcome = await openCheckout(res.accessCode, res.checkoutUrl, { item: `${units} SMS units` }, { check: () => checkTopup(reference) });
       if (outcome === 'paid') {
         navigate(`/wallet/add-funds/complete?reference=${encodeURIComponent(reference)}`);
       } else if (outcome === 'unconfirmed') {

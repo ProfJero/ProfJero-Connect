@@ -1816,4 +1816,47 @@ await step('delivery estimates: DataPlug first → our own wording from its feed
   clearPublicMemo();
 });
 
+await step('DataPlug switched off overnight: the notice uses the next provider (red only when nobody can deliver); new orders go to the next provider; DataPlug is the last resort', async () => {
+  await routing({ mode: 'priority', priority: ['dataplug', 'ordermart', 'elitedata'], dataplugMtnNetwork: 'mtn', providers: providersCfg(true, true), smartShadow: false });
+  clearRoutingMemo();
+  clearPublicMemo();
+  cloud.dataplug.progress = { mtn: { enabled: false }, telecel: { enabled: false } };
+  cloud.put('providerStats/current', { rows: [{ provider: 'ordermart', network: 'mtn', attempts: 30, delivered: 29, failed: 1, notAccepted: 0, rawSuccessRate: 0.97, successRate: 0.97, medianMinutes: 9.2 }], computedAt: new Date().toISOString(), windowDays: 7 });
+  const r = await call('GET', '/public/data/delivery-estimates', {});
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.estimates.MTN, { network: 'MTN', tone: 'green', text: 'Usually delivered in about 9 minutes.', minMinutes: null, maxMinutes: null, source: 'record' }, 'the next provider\'s record');
+  assert.equal(r.body.estimates.Telecel, null, 'no record for the next provider: say nothing, not red');
+  assert.equal(r.body.estimates.AirtelTigo.tone, 'green', 'a network DataPlug has on is unchanged');
+
+  // A new MTN order goes to OrderMart, with DataPlug kept as the last resort.
+  await resetCheckoutLimits();
+  const id = await buyAndPay('mtn_1gb', '0241112233');
+  assert.equal(attempts(id)[0].provider, 'ordermart', JSON.stringify(attempts(id)));
+  const dec = order(id).routing as { chosen: string; candidates: Array<{ provider: string; reason: string }> };
+  assert.equal(dec.chosen, 'ordermart');
+  assert.match(dec.candidates.find((c) => c.provider === 'dataplug')!.reason, /switched off right now/);
+
+  // Only DataPlug on: it still takes the order (it holds it till morning), and the notice turns red.
+  await routing({ providers: providersCfg(false, true) });
+  clearRoutingMemo();
+  clearPublicMemo();
+  const red = await call('GET', '/public/data/delivery-estimates', {});
+  assert.equal(red.body.estimates.MTN.tone, 'red');
+  assert.match(red.body.estimates.MTN.text, /^MTN deliveries are delayed right now/);
+  await resetCheckoutLimits();
+  const solo = await buyAndPay('mtn_1gb', '0241112244');
+  assert.equal(attempts(solo)[0].provider, 'dataplug');
+
+  // DataPlug back on: it's first again.
+  cloud.dataplug.progress = {};
+  await routing({ providers: providersCfg(true, true) });
+  clearRoutingMemo();
+  clearPublicMemo();
+  await resetCheckoutLimits();
+  const day = await buyAndPay('mtn_1gb', '0241112255');
+  assert.equal(attempts(day)[0].provider, 'dataplug');
+  cloud.put('providerStats/current', { rows: [], computedAt: null, windowDays: 7 });
+  clearPublicMemo();
+});
+
 finish('Routing suite');

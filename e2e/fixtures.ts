@@ -110,6 +110,17 @@ export const test = base.extend<{ problems: string[] }>({
       const problems: string[] = [];
       await fetch(`${API}/__test/reset-limits`);
       await fakeFirebaseAuth(page);
+      // Checkout's "Review and pay" step: confirm it straight away, so tests written
+      // before it existed still reach the payment window. A test that checks the step
+      // itself sets window.__pjKeepReview first.
+      await page.addInitScript(() => {
+        const watch = () => new MutationObserver(() => {
+          if ((window as unknown as { __pjKeepReview?: boolean }).__pjKeepReview) return;
+          document.querySelector<HTMLButtonElement>('[data-testid="review-pay-button"]')?.click();
+        }).observe(document.documentElement, { childList: true, subtree: true });
+        if (document.documentElement) watch();
+        else document.addEventListener('DOMContentLoaded', watch, { once: true });
+      });
       page.on('pageerror', (e) => problems.push(`pageerror ${page.url()}: ${e.message}`));
       page.on('console', (m) => {
         if (m.type() === 'error' && !/favicon|Failed to load resource: (the server responded with a status of 4\d\d|net::ERR_BLOCKED_BY_CLIENT)/.test(m.text())) {
