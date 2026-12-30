@@ -169,7 +169,7 @@ function OrderList({ orders }: { orders: CustomerCheckerOrder[] }) {
               <span className="px-1.5 py-px rounded text-[10px] font-bold shrink-0 bg-blue-100 text-blue-800 dark:bg-blue-500/20 dark:text-blue-200">{o.examName}</span>
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">{o.examName} results checker{o.quantity > 1 ? ` × ${o.quantity}` : ''}</span>
-                <span className="block text-[11px] text-slate-500 dark:text-slate-400"><span className="font-mono">{o.phone}</span> · {formatDateTime(o.createdAt)}</span>
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400">{o.ref && <><span className="font-mono" title={o.id}>{o.ref}</span> · </>}<span className="font-mono">{o.phone}</span> · {formatDateTime(o.createdAt)}</span>
               </span>
               <Badge tone={st.tone} label={st.label} />
               <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />

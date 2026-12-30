@@ -122,7 +122,10 @@ router.get('/wallet/transactions', async (c) => {
       // Ledger text is written for operators and may name a provider.
       description: scrubProviderNames((d.description as string | null) ?? null),
       createdBy: scrubProviderNames(String(d.createdBy ?? '')),
-      metadata: null,
+      // Only the short reference (e.g. PJS-2612-0003) leaves the ledger metadata.
+      metadata: typeof (d.metadata as { ref?: unknown } | null)?.ref === 'string'
+        ? { ref: (d.metadata as { ref: string }).ref }
+        : null,
     })),
     count: page.length,
     nextCursor,

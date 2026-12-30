@@ -5,7 +5,7 @@ import { PromoRows } from '../../components/ui/PromoLine';
 import { WhatsAppChannelRow } from '../../components/WhatsAppChannel';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { Check, CheckCircle2, CircleDashed, Clock, Copy, CreditCard, Hourglass, Loader2, RefreshCw, RotateCcw, Wifi, XCircle } from 'lucide-react';
+import { CheckCircle2, CircleDashed, Clock, CreditCard, Hourglass, Loader2, RefreshCw, RotateCcw, Wifi, XCircle } from 'lucide-react';
 import { ApiError, api, errorMessage } from '../../lib/api';
 import { formatDateTime, formatGhs, formatPhone } from '../../lib/format';
 import { networkStyle } from '../../lib/services';
@@ -14,6 +14,7 @@ import { cn } from '../../lib/utils';
 import type { DataOrder } from '../../lib/types';
 import { NightNoticeBanner, useNightNotice } from '../../components/NightNotice';
 import { DeliveryEstimateLine, useDeliveryEstimates } from '../../components/DeliveryEstimate';
+import { RefChip } from '../../components/ui/RefChip';
 
 const FINAL = new Set(['delivered', 'refunded']);
 
@@ -30,7 +31,6 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState(0);
   const estimates = useDeliveryEstimates(order !== null && order.paymentStatus === 'paid' && !['delivered', 'failed', 'refunded'].includes(order.orderStatus));
   const nightMessage = useNightNotice(order !== null && order.paymentStatus === 'paid' && !['delivered', 'failed', 'refunded'].includes(order.orderStatus));
@@ -94,16 +94,6 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
       window.clearTimeout(timer);
     };
   }, [id, apiBase, manual]);
-
-  const copyId = async () => {
-    try {
-      await navigator.clipboard.writeText(order?.ref ?? id);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      /* clipboard blocked — the ID is visible to copy by hand */
-    }
-  };
 
   if (!id) {
     return <Shell><p className="text-sm text-slate-600 dark:text-slate-300">No order was specified. <Link className="text-[#1764e0] dark:text-blue-400 font-semibold" to={ordersPath}>Find your order</Link>.</p></Shell>;
@@ -260,11 +250,8 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
           </>
         )}
         <dt className="text-slate-500 dark:text-slate-400">{order.ref ? 'Order reference' : 'Order ID'}</dt>
-        <dd className="text-right">
-          <button type="button" onClick={copyId} className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-700 dark:text-slate-200 break-all hover:text-[#1764e0] dark:hover:text-blue-400" aria-label="Copy order reference">
-            {order.ref ?? order.id}
-            {copied ? <Check className="w-3 h-3 text-emerald-600 shrink-0" strokeWidth={3} /> : <Copy className="w-3 h-3 shrink-0" strokeWidth={2} />}
-          </button>
+        <dd className="text-right text-[11px] text-slate-700 dark:text-slate-200 break-all">
+          <RefChip shortRef={order.ref ?? order.id} fullId={order.id} align="right" />
         </dd>
       </dl>
 

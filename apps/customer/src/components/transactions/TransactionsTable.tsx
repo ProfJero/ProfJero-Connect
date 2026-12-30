@@ -12,10 +12,11 @@ import {
   getStatus,
   getTxLink,
   formatDateTime,
-  shortRef,
+  txnRef,
   type DisplayTxType,
 } from '../../lib/format';
 import { cn } from '../../lib/utils';
+import { RefChip } from '../ui/RefChip';
 
 const TYPE_STYLES: Record<
   DisplayTxType,
@@ -110,7 +111,7 @@ export function TransactionsTable({ types }: { types?: string }) {
                       {formatDateTime(tx.createdAt)}
                     </td>
                     <td className="py-4 px-6 font-mono text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                      {shortRef(tx.id)}
+                      <RefChip shortRef={txnRef(tx)} fullId={tx.id} />
                     </td>
                     <td className="py-4 px-6 whitespace-nowrap">
                       <span

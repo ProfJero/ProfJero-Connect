@@ -272,6 +272,10 @@ await step('ledger text is scrubbed of provider names', async () => {
   const purchase = t.body.transactions.find((x: any) => x.type === 'purchase');
   assert.ok(purchase);
   assert.doesNotMatch(JSON.stringify(t.body), /paystack|arkesel/i);
+  // The history shows the short reference: it's the one ledger detail customers get.
+  const short = cloud.get(`payments/${reference}`)!.ref as string;
+  assert.match(short, /^PJS-\d{4}-\d{4}$/);
+  assert.deepEqual(purchase.metadata, { ref: short });
 });
 
 // ---------- sender IDs (CP6) ----------
