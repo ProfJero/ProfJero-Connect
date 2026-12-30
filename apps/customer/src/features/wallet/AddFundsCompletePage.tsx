@@ -9,6 +9,7 @@ import { api, errorMessage } from '../../lib/api';
 import { useRefreshAccount } from '../../lib/account';
 import { formatGhs } from '../../lib/format';
 import type { CustomerPayment } from '../../lib/types';
+import { RefChip } from '../../components/ui/RefChip';
 
 /** Checks at 0s, 3s, 6s, … — a mobile money approval can take a while. */
 const MAX_ATTEMPTS = 8;
@@ -85,7 +86,7 @@ export function AddFundsCompletePage() {
               {view.payment.units.toLocaleString()} units have been added to your wallet.
             </p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-              {formatGhs(view.payment.amountGhs)} · Ref <span className="font-mono" title={view.payment.ref ? view.payment.reference : undefined}>{view.payment.ref ?? view.payment.reference}</span>
+              {formatGhs(view.payment.amountGhs)} · Ref <RefChip shortRef={view.payment.ref ?? view.payment.reference} fullId={view.payment.reference} />
             </p>
             {promoText(view.payment.promo) && <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 mt-1" data-testid="receipt-discount">{promoText(view.payment.promo)}</p>}
             <WhatsAppChannelRow className="text-left" />

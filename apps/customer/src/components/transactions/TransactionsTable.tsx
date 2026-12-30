@@ -16,6 +16,7 @@ import {
   type DisplayTxType,
 } from '../../lib/format';
 import { cn } from '../../lib/utils';
+import { RefChip } from '../ui/RefChip';
 
 const TYPE_STYLES: Record<
   DisplayTxType,
@@ -109,8 +110,8 @@ export function TransactionsTable({ types }: { types?: string }) {
                     <td className="py-4 px-6 font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
                       {formatDateTime(tx.createdAt)}
                     </td>
-                    <td className="py-4 px-6 font-mono text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap" title={tx.id}>
-                      {txnRef(tx)}
+                    <td className="py-4 px-6 font-mono text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      <RefChip shortRef={txnRef(tx)} fullId={tx.id} />
                     </td>
                     <td className="py-4 px-6 whitespace-nowrap">
                       <span

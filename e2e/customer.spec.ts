@@ -70,12 +70,27 @@ test.describe('customer app', () => {
     await expect(page.getByText('Payment successful')).toBeVisible();
     await page.goto(`${CUSTOMER_URL}/wallet`);
     await expect(page.getByText(/1,303/).first()).toBeVisible(); // 3 welcome + 1,300 bought
-    // Transaction history: the short reference, the long ID on hover.
+    // Transaction history: the short reference; the long ID on hover, or on a tap (phones).
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${CUSTOMER_URL}/transactions`);
-    const refCell = page.getByRole('cell', { name: /^PJS-\d{4}-\d{4}$/ }).first();
-    await expect(refCell).toBeVisible();
-    await expect(refCell).toHaveAttribute('title', `purchase__${reference}`);
+    const refBtn = page.getByRole('button', { name: /^PJS-\d{4}-\d{4}: show the full ID$/ }).first();
+    await expect(refBtn).toBeVisible();
+    await expect(refBtn).toHaveAttribute('title', `purchase__${reference}`);
     await expect(page.getByText(reference.slice(0, 12))).toHaveCount(0);
+    await refBtn.click();
+    await expect(refBtn).toHaveAttribute('aria-expanded', 'true');
+    const panel = page.getByRole('group', { name: 'Full ID' });
+    await expect(panel.getByTestId('ref-full-id')).toHaveText(`purchase__${reference}`);
+    await expect(panel.getByRole('button', { name: 'Copy full ID' })).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Copy reference' })).toBeVisible();
+    const box = (await panel.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    expect(await axeViolations(page, 'reference panel')).toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(panel).toHaveCount(0);
+    await expect(refBtn).toBeFocused();
+    await page.setViewportSize({ width: 1280, height: 800 });
 
     // Sender ID request → approved by the operator.
     await page.goto(`${CUSTOMER_URL}/messaging/sender-ids/request`);
@@ -636,7 +651,7 @@ test.describe('customer app', () => {
     await expect(page.getByText(/service charge|GH₵4\.69/i)).toHaveCount(0);
     const orderId = page.url().split('/').pop()!;
     // The short reference is what the customer sees; the long ID stays in the address.
-    const ref = (await page.getByRole('button', { name: 'Copy order reference' }).innerText()).trim();
+    const ref = (await page.getByRole('button', { name: /^PJD-\d{4}-\d{4}: show the full ID$/ }).innerText()).trim();
     expect(ref).toMatch(/^PJD-\d{4}-\d{4}$/);
 
     await page.getByRole('link', { name: 'Track order' }).first().click();
