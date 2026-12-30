@@ -231,7 +231,7 @@ export function CheckerOrderPage() {
       {order.paymentStatus === 'paid' && <WhatsAppChannelRow />}
 
       <dl className="mt-6 grid grid-cols-2 gap-x-4 gap-y-2 text-xs border-t border-slate-100 dark:border-slate-800 pt-4">
-        <dt className="text-slate-500 dark:text-slate-400">{order.ref ? 'Order reference' : 'Order ID'}</dt><dd className="font-mono text-slate-800 dark:text-slate-200 break-all">{order.ref ?? order.id}</dd>
+        <dt className="text-slate-500 dark:text-slate-400">{order.ref ? 'Order reference' : 'Order ID'}</dt><dd className="font-mono text-slate-800 dark:text-slate-200 break-all" title={order.ref ? order.id : undefined}>{order.ref ?? order.id}</dd>
         <dt className="text-slate-500 dark:text-slate-400">Paid</dt><dd className="text-slate-800 dark:text-slate-200">{formatGhs(order.amountGhs)}</dd>
         <PromoRows promo={order.promo} dt="text-slate-500 dark:text-slate-400" dd="text-emerald-800 dark:text-emerald-300 font-semibold" />
         <dt className="text-slate-500 dark:text-slate-400">Phone</dt><dd className="text-slate-800 dark:text-slate-200">{displayPhone(order.phone)}</dd>

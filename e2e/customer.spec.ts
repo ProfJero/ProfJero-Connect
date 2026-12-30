@@ -70,6 +70,12 @@ test.describe('customer app', () => {
     await expect(page.getByText('Payment successful')).toBeVisible();
     await page.goto(`${CUSTOMER_URL}/wallet`);
     await expect(page.getByText(/1,303/).first()).toBeVisible(); // 3 welcome + 1,300 bought
+    // Transaction history: the short reference, the long ID on hover.
+    await page.goto(`${CUSTOMER_URL}/transactions`);
+    const refCell = page.getByRole('cell', { name: /^PJS-\d{4}-\d{4}$/ }).first();
+    await expect(refCell).toBeVisible();
+    await expect(refCell).toHaveAttribute('title', `purchase__${reference}`);
+    await expect(page.getByText(reference.slice(0, 12))).toHaveCount(0);
 
     // Sender ID request → approved by the operator.
     await page.goto(`${CUSTOMER_URL}/messaging/sender-ids/request`);

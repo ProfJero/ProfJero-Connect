@@ -202,6 +202,7 @@ export async function markPaymentSuccessful(
     const result = await creditFromPayment(env, {
       projectId: payment.projectId,
       reference: payment.reference,
+      ref: payment.ref ?? null,
       units: payment.units,
       amountPesewas: payment.amountPesewas,
       currency: payment.currency,

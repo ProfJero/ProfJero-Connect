@@ -378,6 +378,8 @@ export interface PaymentCreditArgs {
   /** Unique payment reference. Used as part of the ledger doc ID so a
    *  webhook replay can't double-credit. */
   reference: string;
+  /** Short reference shown to people (e.g. PJS-2612-0003), when the payment has one. */
+  ref?: string | null;
   units: number;
   amountPesewas: number;
   currency: string;
@@ -409,6 +411,7 @@ export async function creditFromPayment(
         createdBy: 'system:paystack',
         metadata: {
           reference: args.reference,
+          ...(args.ref ? { ref: args.ref } : {}),
           amountPesewas: args.amountPesewas,
           currency: args.currency,
         },

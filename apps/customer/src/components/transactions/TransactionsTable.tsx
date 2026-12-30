@@ -12,7 +12,7 @@ import {
   getStatus,
   getTxLink,
   formatDateTime,
-  shortRef,
+  txnRef,
   type DisplayTxType,
 } from '../../lib/format';
 import { cn } from '../../lib/utils';
@@ -109,8 +109,8 @@ export function TransactionsTable({ types }: { types?: string }) {
                     <td className="py-4 px-6 font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
                       {formatDateTime(tx.createdAt)}
                     </td>
-                    <td className="py-4 px-6 font-mono text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                      {shortRef(tx.id)}
+                    <td className="py-4 px-6 font-mono text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap" title={tx.id}>
+                      {txnRef(tx)}
                     </td>
                     <td className="py-4 px-6 whitespace-nowrap">
                       <span

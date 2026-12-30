@@ -117,7 +117,7 @@ export function TrackOrderPage() {
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">{o.bundleLabel}</span>
                           <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                            <span className="font-mono">{o.recipientNumber}</span> · {formatDateTime(o.createdAt)}
+                            {o.ref && <><span className="font-mono" title={o.id}>{o.ref}</span> · </>}<span className="font-mono">{o.recipientNumber}</span> · {formatDateTime(o.createdAt)}
                           </span>
                         </span>
                         <Badge tone={st.tone} label={st.label} />

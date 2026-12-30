@@ -119,6 +119,18 @@ export function shortRef(id: string): string {
   return last.length > 14 ? last.slice(0, 14) + '…' : last;
 }
 
+const SHORT_REF = /\bPJ[A-Z]-\d{4}-\d{4}\b/;
+
+/**
+ * What a wallet entry is called on screen: the short order reference when it
+ * has one (stored on new entries; older purchases carry it in their
+ * description), otherwise a shortened ID.
+ */
+export function txnRef(tx: { id: string; description?: string | null; metadata?: Record<string, unknown> | null }): string {
+  const stored = tx.metadata && typeof tx.metadata.ref === 'string' ? tx.metadata.ref : null;
+  return stored ?? tx.description?.match(SHORT_REF)?.[0] ?? shortRef(tx.id);
+}
+
 // Type re-export so consumers don't need to import from two places.
 export type { WalletTransactionType };
 /** e.g. "just now", "5 min ago", "3 h ago", "2 days ago", then a date. */
