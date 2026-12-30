@@ -4,6 +4,7 @@ import { feesFor, orderCostGhs, orderProvider } from './dataCost';
 import { type BatchWrite, firestoreBatchGet, firestoreBatchWrite, firestoreDeleteDoc, firestoreGetDoc, firestoreListDocs, firestoreQuery } from '../lib/firestore';
 import { getProviderRecord } from '../repositories/providers';
 import { getSettings } from './settings';
+import { sharedMemo } from '../lib/sharedCache';
 import type { Env } from '../types/env';
 
 /**
@@ -706,6 +707,48 @@ export async function getYearProfitReport(env: Env, year: number, opts: { force?
   };
   cache.set(key, { at: Date.now(), value: report });
   return report;
+}
+
+/**
+ * Today, yesterday, this month and last month (Ghana time, UTC+0), for the ProfJero HQ
+ * summary. The same sums as the dashboard and Reports, read cheaply:
+ * this month is the stored running total plus the last few days; last month
+ * is its stored total (1 read) or, until it is stored, worked out and kept in
+ * the shared cache for 12 hours. Customer names and wallets aren't read.
+ */
+export async function getPeriodReports(env: Env, now = new Date()): Promise<{ today: ProfitReport; yesterday: ProfitReport; thisMonth: ProfitReport; lastMonth: ProfitReport }> {
+  const [settings, provider] = await Promise.all([
+    getSettings(env),
+    getProviderRecord(env, env.DEFAULT_SMS_PROVIDER_ID ?? 'sms_gw_01').catch(() => null),
+  ]);
+  const lite = { costPerUnit: provider?.costPerUnitGhs ?? null, unitsInWallets: 0, names: new Map<string, string>() };
+  const y = now.getUTCFullYear();
+  const m = now.getUTCMonth();
+  const ly = m === 0 ? y - 1 : y;
+  const lm = m === 0 ? 11 : m - 1;
+  const dayStart = new Date(Date.UTC(y, m, now.getUTCDate())).toISOString();
+  const yesterdayStart = new Date(Date.UTC(y, m, now.getUTCDate() - 1)).toISOString();
+  const lastKey = monthKey(ly, lm);
+  const [todayAcc, yesterdayAcc, cm, lastAcc] = await Promise.all([
+    collect(env, settings, dayStart, null),
+    collect(env, settings, yesterdayStart, dayStart),
+    currentMonth(env, settings, y, m, now, false),
+    (async (): Promise<Accum> => {
+      const doc = await firestoreGetDoc(env, MONTHS, lastKey).catch(() => null);
+      if (doc && doc.data.v === ACC_VERSION) {
+        try { return JSON.parse(String(doc.data.json)) as Accum; } catch { /* work it out below */ }
+      }
+      return sharedMemo(env, `hq:month:${lastKey}:v${ACC_VERSION}`, 12 * 3600_000, () => collect(env, settings, monthStart(ly, lm), monthStart(ly, lm + 1)));
+    })(),
+  ]);
+  const days = (from: string, to: string) => Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / 86400_000));
+  const make = (acc: Accum, from: string, to: string) => finalize(acc, { from, to, days: days(from, to), granularity: 'day', keys: [], ...lite });
+  return {
+    today: make(todayAcc, dayStart, now.toISOString()),
+    yesterday: make(yesterdayAcc, yesterdayStart, dayStart),
+    thisMonth: make(cm.acc, monthStart(y, m), now.toISOString()),
+    lastMonth: make(lastAcc, monthStart(ly, lm), monthStart(ly, lm + 1)),
+  };
 }
 
 /**

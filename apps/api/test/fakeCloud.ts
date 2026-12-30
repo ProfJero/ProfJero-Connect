@@ -350,11 +350,20 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     if (url.pathname.endsWith(':runAggregationQuery')) {
       const q = body.structuredAggregationQuery.structuredQuery;
       const filters: FieldFilter[] = whereFilters(q.where);
-      const n = collectionDocs(q.from[0].collectionId)
+      const docs = collectionDocs(q.from[0].collectionId)
         .map((r) => decodeFields(r.doc.fields))
-        .filter((d) => filters.every((f) => matches(d, f))).length;
+        .filter((d) => filters.every((f) => matches(d, f)));
+      const n = docs.length;
       bill('reads', q.from[0].collectionId, Math.max(1, Math.ceil(n / 1000)));
-      return json([{ result: { aggregateFields: { n: { integerValue: String(n) } } }, readTime: now() }]);
+      const aggs = (body.structuredAggregationQuery.aggregations ?? [{ alias: 'n', count: {} }]) as Array<{ alias: string; count?: object; sum?: { field: { fieldPath: string } } }>;
+      const fields: Record<string, FsValue> = {};
+      for (const a of aggs) {
+        if (a.sum) {
+          const total = docs.reduce((t, d) => t + (typeof d[a.sum!.field.fieldPath] === 'number' ? (d[a.sum!.field.fieldPath] as number) : 0), 0);
+          fields[a.alias] = Number.isInteger(total) ? { integerValue: String(total) } : { doubleValue: total };
+        } else fields[a.alias] = { integerValue: String(n) };
+      }
+      return json([{ result: { aggregateFields: fields }, readTime: now() }]);
     }
 
     if (url.pathname.endsWith(':runQuery')) {

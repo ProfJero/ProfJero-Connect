@@ -81,6 +81,8 @@ export interface Env {
   /** Web Push (VAPID) keys for admin push notifications, base64url. Secrets. */
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
+  /** ProfJero HQ summary key (GET /hq/summary). Unset or under 32 characters: the address is off. */
+  HQ_SUMMARY_KEY?: string;
   /** VAPID contact (https URL or mailto:), sent to push services. */
   VAPID_SUBJECT?: string;
   /** The API's own public address, for webhook URLs (default: the workers.dev address). */

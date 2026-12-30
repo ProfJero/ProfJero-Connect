@@ -28,6 +28,11 @@ export interface Budget {
   reserve: boolean;
   /** Admin alert emails/SMS are queued for the minute job instead of sent (payment webhooks). */
   deferNotices?: boolean;
+  /**
+   * Read-only runs (the HQ summary): the same document or collection read
+   * twice in this run is fetched once. Never set on runs that write.
+   */
+  readMemo?: Map<string, Promise<unknown>>;
   /** Tests only: what each request was for. */
   urls?: string[];
 }
@@ -127,4 +132,25 @@ export async function withReserve<T>(fn: () => Promise<T>): Promise<T> {
   } finally {
     if (b) b.reserve = false;
   }
+}
+
+/**
+ * In a run with a read memo (see Budget.readMemo), share one fetch for the
+ * same key; anywhere else, just run it.
+ */
+export function sharedRead<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const memo = als.getStore()?.readMemo;
+  if (!memo) return fn();
+  const hit = memo.get(key) as Promise<T> | undefined;
+  if (hit) return hit;
+  const p = fn();
+  memo.set(key, p);
+  p.catch(() => memo.delete(key));
+  return p;
+}
+
+/** Switch the read memo on for the rest of this run (read-only routes only). */
+export function shareReadsInThisRun(): void {
+  const b = als.getStore();
+  if (b && !b.readMemo) b.readMemo = new Map();
 }
