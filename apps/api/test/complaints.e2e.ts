@@ -253,6 +253,41 @@ await step('DataPlug refunding a reported order sends it to Refunds needing acti
   assert.equal(cloud.refunds.length, refundsBefore + 1);
 });
 
+await step('with no webhook at all, the 6-hourly check brings in DataPlug\'s reply, question and resolution', async () => {
+  const [id, tok] = await delivered('0241110013', 'dataplug');
+  assert.equal((await report(id, tok)).status, 201);
+  const cid = complaint(id)!.providerComplaintId as string;
+  const c = cloud.dataplug.complaints.get(cid)!;
+  const gets = () => cloud.dataplug.requests.filter((r) => r.startsWith('GET /api-complaints') && r.includes(cid)).length;
+  const backdate = (hours: number) => cloud.put(`dataComplaints/${id}`, { ...complaint(id)!, lastCheckedAt: new Date(Date.now() - hours * 3600_000).toISOString() });
+  // Support asks a question; no webhook is sent.
+  c.status = 'in_progress';
+  c.replies.push({ reply_id: 'rep_poll_1', message: 'Which phone did you check the balance on?', needs_your_response: true, your_response: null, created_at: new Date().toISOString() });
+  // Checked less than 6 hours ago: not asked again yet (saves requests).
+  backdate(5);
+  const g0 = gets();
+  await runComplaintChecks(h.env);
+  assert.equal(gets(), g0, 'no lookup before 6 hours');
+  assert.equal(complaint(id)!.status, 'received');
+  // After 6 hours: one lookup picks up the question and the customer is told.
+  backdate(6.1);
+  await runComplaintChecks(h.env);
+  assert.equal(gets(), g0 + 1);
+  assert.equal(complaint(id)!.status, 'needs_reply');
+  assert.ok(cloud.list('notifications').some((n) => String(n.data.title).includes('Support has a question')), 'customer notified');
+  // Resolved at DataPlug, still no webhook: the next 6-hourly check closes it.
+  c.status = 'resolved';
+  c.replies.push({ reply_id: 'rep_poll_2', message: 'Confirmed delivered on the network side.', needs_your_response: false, your_response: null, created_at: new Date().toISOString() });
+  backdate(6.1);
+  await runComplaintChecks(h.env);
+  assert.deepEqual([complaint(id)!.status, complaint(id)!.outcome, complaint(id)!.open], ['resolved', 'closed', false]);
+  // Resolved complaints are never looked up again.
+  const g1 = gets();
+  backdate(48);
+  await runComplaintChecks(h.env);
+  assert.equal(gets(), g1);
+});
+
 await step('DataPlug down when reporting: the report is kept and sent by the hourly job', async () => {
   const [id, tok] = await delivered('0241110012', 'dataplug');
   cloud.dataplug.complaintsDown = true;
