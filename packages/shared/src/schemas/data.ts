@@ -390,7 +390,7 @@ export const CustomerDataBundleSchema = z.object({
   sellPriceGhs: z.number().nonnegative(),
   displayOrder: z.number().int(),
   /** On sale now: the sale price and badge (limits are checked at checkout). */
-  sale: z.object({ promotionId: z.string(), badge: z.string().nullable(), priceGhs: z.number(), wasGhs: z.number(), bonusUnits: z.number() }).nullable().optional(),
+  sale: z.object({ promotionId: z.string(), badge: z.string().nullable(), priceGhs: z.number(), wasGhs: z.number(), bonusUnits: z.number(), newCustomersOnly: z.boolean().optional() }).nullable().optional(),
 });
 export type CustomerDataBundle = z.infer<typeof CustomerDataBundleSchema>;
 

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { resolveServiceBadges } from '@profjero/shared';
 import { getSettings } from '../../services/settings';
+import { promoStanding } from '../../services/promotions';
 import type { AuthVariables, Env } from '../../types/env';
 
 const router = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
@@ -24,6 +25,17 @@ router.get('/config', async (c) => {
     serviceBadges: resolveServiceBadges(s.services),
     contentRules: s.sms.contentRules.filter((r) => r.enabled).map((r) => ({ id: r.id, label: r.label, action: r.action, terms: r.terms, enabled: true })),
   });
+});
+
+/**
+ * GET /customer/promotions/standing — live offers this customer can't have,
+ * and why ("new_customers_only", "limit_reached", "used_up"), so the buy
+ * pages show the normal price with a label. Checkout applies the same rules.
+ */
+router.get('/promotions/standing', async (c) => {
+  const standing = await promoStanding(c.env, { customerUid: c.get('customer')!.uid, projectId: c.get('projectId')! });
+  c.header('Cache-Control', 'private, max-age=60');
+  return c.json({ standing });
 });
 
 export { router as customerConfigRouter };

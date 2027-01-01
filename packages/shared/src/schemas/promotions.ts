@@ -167,6 +167,8 @@ export function bestSale(promos: Promotion[], t: PromoTarget, now = Date.now()):
 /** What the public catalogue shows for an item on sale (no codes, no limits). */
 export interface PublicSale {
   promotionId: string;
+  /** The offer is for first-time buyers only: shown as a "New customers only" label. */
+  newCustomersOnly?: boolean;
   badge: string | null;
   priceGhs: number;
   wasGhs: number;
@@ -202,4 +204,15 @@ export type CustomerPromo = z.infer<typeof CustomerPromoSchema>;
 export function toCustomerPromo(p: OrderPromo | null | undefined): CustomerPromo | null {
   if (!p) return null;
   return { name: p.name, badge: p.badge, code: p.code, fullPriceGhs: p.fullPricePesewas / 100, discountGhs: p.discountPesewas / 100, bonusUnits: p.bonusUnits };
+}
+
+/** Why a signed-in customer can't have a live offer (shown as a label instead of the offer price). */
+export type PromoBlock = 'new_customers_only' | 'limit_reached' | 'used_up';
+
+/** The label for an offer's rule, or for why this customer can't have it. */
+export function promoLabel(block: PromoBlock | null | undefined, newCustomersOnly?: boolean): string | null {
+  if (block === 'new_customers_only') return 'New customers only';
+  if (block === 'limit_reached') return 'Limit reached';
+  if (block === 'used_up') return 'Offer used up';
+  return newCustomersOnly ? 'New customers only' : null;
 }

@@ -46,6 +46,7 @@ router.post('/checkers/orders', async (c) => {
     channels: body.method ? [body.method] : undefined,
     serviceChargePercent: payments.serviceChargePercent,
     promoCode: body.promoCode,
+    expectedPricePesewas: body.expectedPricePesewas,
   });
   c.header('Cache-Control', 'no-store');
   return c.json({ order: toCustomerCheckerOrder(r.order), checkoutUrl: r.checkoutUrl, accessCode: r.accessCode, accessKey: r.accessKey }, 201);

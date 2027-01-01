@@ -254,6 +254,50 @@ await step('new customers only: someone who has paid before is refused; a first-
   assert.equal(ok.body.order.amountGhs, 23.4, '5% code loses to the 10% sale');
 });
 
+await step('offer labels: a "new customers only" sale is flagged; a returning customer is told they can\'t have it (and is charged the normal price they are shown); a customer over the limit sees "limit reached"', async () => {
+  const { resetPromoStanding } = await import('../src/services/promotions');
+  const r = await create({ name: 'First timers', kind: 'sale', badge: 'Welcome', discountType: 'percent', value: 10, service: 'data', networks: ['TELECEL'], newCustomersOnly: true, perCustomer: 1 });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const id = r.body.promotion.id as string;
+  const pub = await call('GET', '/public/promotions');
+  assert.equal(pub.body.sales.find((x: { id: string }) => x.id === id).newCustomersOnly, true);
+  const cat = await call('GET', '/public/data/bundles');
+  assert.equal(cat.body.bundles.find((b: { id: string }) => b.id === 'tel_2gb').sale.newCustomersOnly, true, 'guests see the offer with its label');
+
+  // Kojo has bought before: not for him.
+  resetPromoStanding();
+  const old = await call('GET', '/customer/promotions/standing', { token: kojo });
+  assert.equal(old.status, 200, JSON.stringify(old.body));
+  assert.equal(old.body.standing[id], 'new_customers_only');
+  const full = await buyData(kojo, 'tel_2gb', '0201100060', { expectedPricePesewas: 1000 });
+  assert.equal(full.status, 201, JSON.stringify(full.body));
+  assert.equal(full.body.order.amountGhs, 10, 'the normal price he was shown');
+  assert.equal(cloud.gatewayAmounts.get(full.body.order.id), gatewayAmountPesewas(1000, 2));
+
+  // A first-time buyer qualifies, uses it once, then has reached the limit.
+  const ama = await h.signUp('ama', 'ama@example.com', 'Ama Foods');
+  resetPromoStanding();
+  assert.equal((await call('GET', '/customer/promotions/standing', { token: ama })).body.standing[id], undefined);
+  const first = await buyData(ama, 'tel_2gb', '0201100061', { expectedPricePesewas: 900 });
+  assert.equal(first.status, 201, JSON.stringify(first.body));
+  await paidWebhook(first.body.order.id);
+  resetPromoStanding();
+  assert.equal((await call('GET', '/customer/promotions/standing', { token: ama })).body.standing[id], 'limit_reached');
+  assert.equal((await call('GET', '/customer/promotions/standing', {})).status, 401);
+  assert.equal((await call('POST', `/admin/promotions/${id}/end`, { token: root })).status, 200);
+  fresh();
+});
+
+await step('SMS top-ups and checkers also refuse to charge a price other than the one shown', async () => {
+  const before = cloud.gatewayAmounts.size;
+  const sms = await call('POST', '/customer/payments', { token: esi, headers: { 'Idempotency-Key': ikey() }, body: { packageId: 'starter', expectedPricePesewas: 1 } });
+  assert.equal(sms.status, 409, JSON.stringify(sms.body));
+  assert.match(JSON.stringify(sms.body), /price_changed/);
+  assert.equal(cloud.gatewayAmounts.size, before);
+  const ok = await call('POST', '/customer/payments', { token: esi, headers: { 'Idempotency-Key': ikey() }, body: { packageId: 'starter', expectedPricePesewas: 2000 } });
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+});
+
 // =====================================================================
 section('SMS top-ups, bonus units and the API');
 // =====================================================================

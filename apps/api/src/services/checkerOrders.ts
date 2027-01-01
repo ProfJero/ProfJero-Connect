@@ -1,6 +1,6 @@
 import { toCustomerPromo } from '@profjero/shared';
 import { adminOrderLabel, displayOrderRef } from '@profjero/shared';
-import { livePromotions, parseOrderPromo, promoUseWrites, quoteCheckout, rejectBadCode, saleFor, toOrderPromo } from './promotions';
+import { assertShownPrice, livePromotions, parseOrderPromo, promoUseWrites, quoteCheckout, rejectBadCode, saleFor, toOrderPromo } from './promotions';
 import { invalidateReportMonth } from './profitReport';
 /**
  * Results checkers (BECE, WASSCE): checkout, purchase from iDataGH, PIN
@@ -365,6 +365,8 @@ export async function startCheckerCheckout(
     serviceChargePercent: number;
     /** A promo code the buyer typed. The price is always worked out here. */
     promoCode?: string | null;
+    /** The price the buyer was shown (pesewas). Only compared, never charged. */
+    expectedPricePesewas?: number;
   },
 ): Promise<{ order: CheckerOrder; checkoutUrl: string; accessCode: string | null; accessKey: string }> {
   if (!env.PAYSTACK_SECRET_KEY) throw new DomainError('Payments are not configured.', 500);
@@ -406,6 +408,8 @@ export async function startCheckerCheckout(
   rejectBadCode(args.promoCode, quote);
   const promo = quote.effect ? toOrderPromo(quote.effect, fullPricePesewas, quote.customerKey) : null;
   const amountPesewas = quote.effect ? quote.effect.pricePesewas : fullPricePesewas;
+  // Never charge a price the buyer wasn't shown.
+  assertShownPrice(args.expectedPricePesewas, amountPesewas);
   const chargePesewas = gatewayAmountPesewas(amountPesewas, args.serviceChargePercent);
   const examName = CHECKER_EXAM_NAMES[args.exam];
   // Short reference for people (PJC-2612-0001), taken once the checkout is valid.

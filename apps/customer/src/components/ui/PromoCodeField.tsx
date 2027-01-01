@@ -103,3 +103,19 @@ export function SalePrice({ priceGhs, wasGhs, className }: { priceGhs: number; w
     </span>
   );
 }
+
+/**
+ * The rule behind an offer ("New customers only") or why this customer can't
+ * have it ("Limit reached"): muted when the offer isn't theirs.
+ */
+export function OfferLabel({ label, blocked, className = '' }: { label: string | null; blocked?: boolean; className?: string }) {
+  if (!label) return null;
+  return (
+    <span
+      data-testid="offer-label"
+      className={`inline-block text-[10px] font-bold px-1.5 py-0.5 rounded ${blocked ? 'bg-slate-100 text-slate-700 dark:bg-slate-700/60 dark:text-slate-200' : 'bg-sky-100 text-sky-900 dark:bg-sky-500/20 dark:text-sky-100'} ${className}`}
+    >
+      {label}
+    </span>
+  );
+}

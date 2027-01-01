@@ -250,6 +250,8 @@ export interface SaleInfo {
   priceGhs: number;
   wasGhs: number;
   bonusUnits: number;
+  /** For first-time buyers only (shown as a label). */
+  newCustomersOnly?: boolean;
 }
 
 /** A discount on a paid order or top-up, for receipts. */
