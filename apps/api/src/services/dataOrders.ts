@@ -1,5 +1,6 @@
 import { toCustomerPromo } from '@profjero/shared';
 import { adminOrderLabel, displayOrderRef } from '@profjero/shared';
+import { logSend } from '../lib/sendLog';
 import { assertShownPrice, promoUseWrites, quoteCheckout, rejectBadCode, toOrderPromo } from './promotions';
 import { marginCostGhs } from './dataRouting';
 import { invalidateReportMonth } from './profitReport';
@@ -723,6 +724,14 @@ async function purchaseAttempt(
   const ms = Date.now() - t0;
   count({ data_prov_calls: 1, data_prov_ms: ms, ...(res.kind === 'accepted' ? {} : { data_prov_err: 1 }) });
   const outcome = legacyOutcome(res);
+  logSend({
+    service: 'data', ref: displayOrderRef(order), provider, attempt: calls, trigger,
+    result: res.kind === 'accepted' ? 'accepted' : res.kind === 'not_accepted' || res.kind === 'number_problem' ? `${res.kind}:${res.reason}` : res.kind === 'needs_attention' ? `needs_attention:${res.code ?? ''}` : res.kind,
+    status: res.kind === 'accepted' ? res.status : null,
+    httpStatus: res.httpStatus ?? null,
+    costGhs: res.kind === 'accepted' ? (res.chargedGhs ?? cand.costGhs) : null,
+    ms,
+  });
   const logBase = { provider, kind: 'purchase' as const, orderId, recipient: order.recipientNumber, attempt: calls, trigger, ms };
   if (res.kind === 'accepted') {
     await logProviderCall(env, { ...logBase, httpStatus: 200, outcome, message: res.providerStatus ?? null });
