@@ -161,6 +161,8 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
           recipientNumber: number,
           method,
           ...(promo ? { promoCode: promo.code } : {}),
+          // The price on screen: the server refuses to charge anything else.
+          ...(totalGhs !== null ? { expectedPricePesewas: Math.round(totalGhs * 100) } : {}),
           ...(needsRisk && riskOk ? { acceptDeliveryRisk: true } : {}),
           ...(guest && email.trim() ? { email: email.trim() } : {}),
         },
@@ -188,6 +190,10 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
         setNumberCheck({ sig: checkSig, result: { status: 'not_approved', canBuy: err.code !== 'number_not_approved', needsConfirm: err.code === 'number_not_approved_confirm', hold: /hold your order/.test(err.message), verify: /isn't verified by MTN/.test(err.message), message: err.message } });
       } else if (err instanceof ApiError && checkSig && err.code === 'number_already_waiting') {
         setNumberCheck({ sig: checkSig, result: { status: 'not_approved', canBuy: false, needsConfirm: false, message: err.message } });
+      } else if (err instanceof ApiError && err.code === 'price_changed') {
+        // Show the real price before they pay: reload the prices and explain.
+        setError(err.message);
+        catalog.refresh();
       } else {
         setError(errorMessage(err));
       }

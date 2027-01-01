@@ -130,6 +130,29 @@ await step('the server always works out the price: a price sent by the browser i
   assert.equal(cloud.gatewayAmounts.get(r.body.order.id), gatewayAmountPesewas(2340, 2));
 });
 
+await step('the amount sent to Paystack is the sale price shown, plus 2%, for members and guests (what the page shows is what is charged)', async () => {
+  const shown = 2340; // GH₵23.40 on the Buy data page
+  const m = await buyData(kojo, 'mtn_5gb', '0241100002', { expectedPricePesewas: shown });
+  assert.equal(m.status, 201, JSON.stringify(m.body));
+  assert.equal(m.body.order.amountGhs, 23.4);
+  assert.equal(cloud.gatewayAmounts.get(m.body.order.id), gatewayAmountPesewas(shown, 2));
+  fresh();
+  const g = await call('POST', '/public/data/orders', { headers: { 'Idempotency-Key': ikey(), ...freshIp() }, body: { bundleId: 'mtn_5gb', recipientNumber: '0241100003', expectedPricePesewas: shown } });
+  assert.equal(g.status, 201, JSON.stringify(g.body));
+  assert.equal(g.body.order.amountGhs, 23.4);
+  assert.equal(g.body.order.promo.discountGhs, 2.6);
+  assert.equal(cloud.gatewayAmounts.get(g.body.order.id), gatewayAmountPesewas(shown, 2), 'guest: GH₵23.87, not GH₵26.52');
+});
+
+await step('if the price shown differs from the price the server would charge, nothing is charged: 409 price_changed with the real price', async () => {
+  const before = cloud.gatewayAmounts.size;
+  const r = await buyData(kojo, 'mtn_5gb', '0241100004', { expectedPricePesewas: 2600 });
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(r.body.error?.code ?? r.body.code, 'price_changed', JSON.stringify(r.body));
+  assert.match(JSON.stringify(r.body), /GH₵23\.40/);
+  assert.equal(cloud.gatewayAmounts.size, before, 'Paystack was never asked');
+});
+
 await step('a code replaces the sale only if it is cheaper; a smaller code still checks out at the sale price; an unknown code stops the checkout', async () => {
   assert.equal((await create({ name: 'Big code', kind: 'code', code: 'SAVE4', discountType: 'fixed', value: 3, service: 'data', networks: ['MTN'] })).status, 201);
   assert.equal((await create({ name: 'Small code', kind: 'code', code: 'SAVE1', discountType: 'fixed', value: 1, service: 'data' })).status, 201);
@@ -279,11 +302,36 @@ await step('if a saved promo now loses money (cost went up), checkout charges th
   assert.equal(r.body.order.amountGhs, 26, 'no loss-making sale applied');
   assert.equal(r.body.order.promo, null);
   assert.ok(cloud.get('systemStatus/promoLoss')?.lastAt, 'recorded for the bell');
+  // Our own pages send the price they showed: the buyer is stopped before paying, never charged more.
+  const before = cloud.gatewayAmounts.size;
+  const shown = await buyData(abena, 'mtn_5gb', '0241100051', { expectedPricePesewas: 2340 });
+  assert.equal(shown.status, 409, JSON.stringify(shown.body));
+  assert.match(JSON.stringify(shown.body), /now GH₵26\.00 \(you were shown GH₵23\.40\)/);
+  assert.equal(cloud.gatewayAmounts.size, before);
   const { resetAlertsCache } = await import('../src/services/alerts');
   resetAlertsCache?.();
   const bell = await call('GET', '/admin/alerts', { token: root });
   assert.ok(JSON.stringify(bell.body).includes('promo_loss'), JSON.stringify(bell.body).slice(0, 400));
   cloud.put('dataBundles/mtn_5gb', { ...cloud.get('dataBundles/mtn_5gb')!, providerCostGhs: 20.5 });
+});
+
+await step('incident report: finds paid orders a sale covered but charged in full (overpaid = paid − sale price + 2%), and orders sent past DataPlug by its feed flag', async () => {
+  const { overchargedOrders, nightRoutedOrders } = await import('../src/services/incidentReport');
+  const at = new Date(now).toISOString();
+  const promo = { id: 'promo_x', name: 'NY', kind: 'sale', code: null, badge: null, discountType: 'percent', value: 6, service: 'data', networks: ['MTN'], bundleIds: [], minPurchaseGhs: 0, startsAt: new Date(now - 3600_000).toISOString(), endsAt: null, maxUses: null, perCustomer: 5, newCustomersOnly: false, applyToApi: false, allowLoss: false, active: true, createdAt: '', createdBy: '', updatedAt: '' } as never;
+  const rows = overchargedOrders([
+    { id: 'a', ref: 'PJD-2701-0001', paymentStatus: 'paid', amountPesewas: 1910, chargePesewas: 1948, network: 'MTN', bundleId: 'b4', createdAt: at, guest: false },
+    { id: 'b', ref: 'PJD-2701-0002', paymentStatus: 'paid', amountPesewas: 1795, chargePesewas: 1831, network: 'MTN', createdAt: at, promo: { promotionId: 'promo_x' } },
+    { id: 'c', ref: 'PJD-2701-0003', paymentStatus: 'pending', amountPesewas: 1910, network: 'MTN', createdAt: at },
+    { id: 'd', ref: 'PJD-2701-0004', paymentStatus: 'paid', amountPesewas: 1910, chargePesewas: 1948, network: 'TELECEL', createdAt: at },
+  ], 'data', [promo], 2);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.deepEqual([rows[0].ref, rows[0].promoItemPesewas, rows[0].shouldPayPesewas, rows[0].overpaidPesewas], ['PJD-2701-0001', 1795, 1831, 117], 'GH₵19.48 paid, GH₵18.31 due: GH₵1.17 over');
+  const night = nightRoutedOrders([
+    { id: 'n1', ref: 'PJD-2701-0001', provider: 'elitedata', routing: { chosen: 'elitedata', candidates: [{ provider: 'dataplug', reason: 'DataPlug has this network switched off right now (last resort)', costGhs: 15.5 }, { provider: 'elitedata', reason: 'First eligible while DataPlug is off for this network', costGhs: 16.4 }] } },
+    { id: 'n2', ref: 'PJD-2701-0005', provider: 'dataplug', routing: { chosen: 'dataplug', candidates: [{ provider: 'dataplug', reason: 'First eligible in priority order', costGhs: 3.9 }] } },
+  ]);
+  assert.deepEqual(night, [{ ref: 'PJD-2701-0001', chosen: 'elitedata', chosenCostGhs: 16.4, dataplugCostGhs: 15.5, extraGhs: 0.9 }]);
 });
 
 await step('ending a promo stops it at once; the report shows uses, discount given, sales and profit (money roles only)', async () => {

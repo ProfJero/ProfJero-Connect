@@ -1,6 +1,7 @@
 import { toCustomerPromo } from '@profjero/shared';
 import { adminOrderLabel, displayOrderRef } from '@profjero/shared';
-import { promoUseWrites, quoteCheckout, rejectBadCode, toOrderPromo } from './promotions';
+import { assertShownPrice, promoUseWrites, quoteCheckout, rejectBadCode, toOrderPromo } from './promotions';
+import { marginCostGhs } from './dataRouting';
 import { invalidateReportMonth } from './profitReport';
 import { currentBudget, subrequestsLeft, withReserve } from '../lib/subrequests';
 import { gatewayAmountPesewas, type CustomerDataOrder, type DataOrder, type DataOrderStatus, type EliteDataOrder, type EliteDataWebhook } from '@profjero/shared';
@@ -193,6 +194,8 @@ export async function startDataCheckout(
     acceptDeliveryRisk?: boolean;
     /** A promo code the buyer typed. The price is always worked out here. */
     promoCode?: string | null;
+    /** The price the buyer was shown (pesewas). Only compared, never charged. */
+    expectedPricePesewas?: number;
   },
 ): Promise<{ order: DataOrder; checkoutUrl: string; accessCode: string | null }> {
   if (!env.PAYSTACK_SECRET_KEY) throw new DomainError('Payments are not configured.', 500);
@@ -227,11 +230,14 @@ export async function startDataCheckout(
     env,
     { service: 'data', pricePesewas: fullPricePesewas, network: bundle.network, bundleId: bundle.id },
     { customerUid: args.customerUid, guest: args.guest, phone: recipient, projectId: args.projectId },
-    { code: args.promoCode, costGhs: bundle.providerCostGhs },
+    // The margin check uses the cheapest provider that would really deliver it, not only the catalogue cost.
+    { code: args.promoCode, costGhs: await marginCostGhs(env, bundle) },
   );
   rejectBadCode(args.promoCode, quote);
   const promo = quote.effect ? toOrderPromo(quote.effect, fullPricePesewas, quote.customerKey) : null;
   const amountPesewas = quote.effect ? quote.effect.pricePesewas : fullPricePesewas;
+  // Never charge a price the buyer wasn't shown: stop before Paystack and show the real price.
+  assertShownPrice(args.expectedPricePesewas, amountPesewas);
   const chargePesewas = gatewayAmountPesewas(amountPesewas, args.serviceChargePercent ?? 0);
   // MTN only delivers to numbers it has approved: check before taking money.
   const numberCheck = await requireNumberCanReceive(env, recipient, bundle.network, args.acceptDeliveryRisk);

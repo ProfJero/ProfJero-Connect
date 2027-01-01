@@ -21,7 +21,6 @@ import { getProviderGuardState, logProviderCall, setCachedBalance, acquireProvid
 import { notifyAdmins } from './adminNotify';
 import { resetAlertsCache } from './alerts';
 import { effectiveCost, getObservedCharges, scoreProviders, type ObservedCharge } from './routingPerformance';
-import { dataplugNetworkOff } from './deliveryEstimate';
 import type { Env } from '../types/env';
 
 /**
@@ -136,6 +135,33 @@ export function resolvePackage(
   return { code: hits[0].code, costGhs: hits[0].costGhs, source: 'auto' };
 }
 
+/**
+ * What a bundle would really cost us: the lowest cost among providers that
+ * are switched on, set up and offer it (recent real charges, else the list
+ * price). Used by the promo margin check so a sale isn't refused at checkout
+ * on a catalogue cost we wouldn't pay. Falls back to the catalogue cost.
+ */
+export async function marginCostGhs(env: Env, bundle: Pick<DataBundle, 'id' | 'network' | 'size' | 'providerCostGhs' | 'active'>): Promise<number> {
+  try {
+    const { dataRouting: s } = await getSettings(env);
+    if (s.mode === 'legacy') return bundle.providerCostGhs;
+    const overrides = await getMappingOverrides(env, bundle.id);
+    let charges: Map<string, ObservedCharge> | undefined;
+    let best: number | null = null;
+    for (const id of s.priority) {
+      if (!s.providers[id].enabled || !DATA_PROVIDERS[id].configured(env)) continue;
+      if (DATA_PROVIDERS[id].testMode(env) && env.ENVIRONMENT === 'production') continue;
+      const pkg = resolvePackage(bundle, id, (await getProviderPackages(env, id)).packages, overrides[id], s);
+      if (!pkg) continue;
+      const cost = effectiveCost(charges ??= await getObservedCharges(env).catch(() => new Map()), id, pkg.code, pkg.costGhs).costGhs;
+      if (cost > 0 && (best === null || cost < best)) best = cost;
+    }
+    return best ?? bundle.providerCostGhs;
+  } catch {
+    return bundle.providerCostGhs;
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────
 // Choosing providers for an order
 // ─────────────────────────────────────────────────────────────────────
@@ -224,20 +250,6 @@ export async function chooseProviders(env: Env, order: DataOrder, skip: Set<Data
       // Scores are an optimisation: priority order still works without them.
       console.error('[routing] scoring failed, using priority order:', err instanceof Error ? err.message : err);
     }
-  }
-  // DataPlug switches networks off overnight: new orders then go to the next provider
-  // that's on, and DataPlug stays as the last resort (it holds the order till morning).
-  // Verification orders are DataPlug-only and keep waiting there.
-  const dpAt = eligible.findIndex((e) => e.provider === 'dataplug');
-  const net = canonicalNetwork(order.network ?? bundle?.network ?? '');
-  if (!verify && dpAt >= 0 && eligible.length > 1 && net && (await dataplugNetworkOff(env, net, s.dataplugMtnNetwork).catch(() => false))) {
-    const [dp] = eligible.splice(dpAt, 1);
-    eligible.push(dp);
-    decision.chosen = eligible[0].provider;
-    const c = candidates.find((x) => x.provider === 'dataplug');
-    if (c) c.reason = 'DataPlug has this network switched off right now (last resort)';
-    const first = candidates.find((x) => x.provider === decision.chosen);
-    if (first) first.reason = 'First eligible while DataPlug is off for this network';
   }
   return { eligible, decision };
 }

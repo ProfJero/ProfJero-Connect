@@ -1768,8 +1768,8 @@ await step('delivery estimates: DataPlug first → our own wording from its feed
   const r = await call('GET', '/public/data/delivery-estimates', {});
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(r.body.estimates.MTN, { network: 'MTN', tone: 'green', text: 'Usually delivered in 11–34 minutes right now.', minMinutes: 11, maxMinutes: 34, source: 'live' });
-  assert.equal(r.body.estimates.Telecel.tone, 'amber');
-  assert.equal(r.body.estimates.Telecel.text, 'Deliveries are a little slower than usual: usually 40–90 minutes.');
+  assert.equal(r.body.estimates.Telecel.tone, 'green', 'a status colour is not shown as a delay');
+  assert.equal(r.body.estimates.Telecel.text, 'Usually delivered in 40–90 minutes right now.');
   assert.equal(r.body.estimates.AirtelTigo, null, 'a failed feed with no delivery record shows nothing');
   const raw = JSON.stringify(r.body);
   assert.ok(!/PORTAL|054|252|dataplug|DataPlug/i.test(raw), raw);
@@ -1784,8 +1784,9 @@ await step('delivery estimates: DataPlug first → our own wording from its feed
   const now = Date.now();
   const base = { network: 'mtn', enabled: true, statusColor: 'green', message: 'x', minMinutes: 5, maxMinutes: 5, updatedAt: new Date(now).toISOString(), fetchedAt: '' };
   assert.equal(wordEstimate('MTN', base, now)!.text, 'Usually delivered in about 5 minutes right now.');
-  assert.match(wordEstimate('MTN', { ...base, enabled: false }, now)!.text, /^MTN deliveries are delayed right now/);
-  assert.equal(wordEstimate('MTN', { ...base, statusColor: 'red', minMinutes: null, maxMinutes: null }, now)!.text, 'Deliveries are slow right now.');
+  assert.equal(wordEstimate('MTN', { ...base, enabled: false }, now)!.text, 'Usually delivered in about 5 minutes right now.', 'the "enabled" flag is ignored');
+  assert.equal(wordEstimate('MTN', { ...base, enabled: false, statusColor: 'red' }, now)!.tone, 'green', 'no delayed notice');
+  assert.equal(wordEstimate('MTN', { ...base, statusColor: 'red', minMinutes: null, maxMinutes: null }, now), null, 'no times: say nothing');
   assert.equal(wordEstimate('MTN', { ...base, updatedAt: new Date(now - 3 * 86400_000).toISOString(), fetchedAt: new Date(now).toISOString() }, now)!.text, 'Usually delivered in about 5 minutes right now.', 'an old message edit still shows a live estimate');
   assert.equal(wordEstimate('MTN', { ...base, fetchedAt: new Date(now - 7 * 3600_000).toISOString() }, now), null, 'a fetch older than 6 hours is not shown');
 
@@ -1816,47 +1817,54 @@ await step('delivery estimates: DataPlug first → our own wording from its feed
   clearPublicMemo();
 });
 
-await step('DataPlug switched off overnight: the notice uses the next provider (red only when nobody can deliver); new orders go to the next provider; DataPlug is the last resort', async () => {
+await step('DataPlug\'s progress-feed "enabled" flag is ignored: routing stays in plain priority and no delayed notice is shown', async () => {
   await routing({ mode: 'priority', priority: ['dataplug', 'ordermart', 'elitedata'], dataplugMtnNetwork: 'mtn', providers: providersCfg(true, true), smartShadow: false });
   clearRoutingMemo();
   clearPublicMemo();
-  cloud.dataplug.progress = { mtn: { enabled: false }, telecel: { enabled: false } };
+  cloud.dataplug.progress = { mtn: { enabled: false, statusColor: 'red', estimatedDelivery: { minMinutes: 25, maxMinutes: 37 } }, telecel: { enabled: false } };
   cloud.put('providerStats/current', { rows: [{ provider: 'ordermart', network: 'mtn', attempts: 30, delivered: 29, failed: 1, notAccepted: 0, rawSuccessRate: 0.97, successRate: 0.97, medianMinutes: 9.2 }], computedAt: new Date().toISOString(), windowDays: 7 });
   const r = await call('GET', '/public/data/delivery-estimates', {});
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.deepEqual(r.body.estimates.MTN, { network: 'MTN', tone: 'green', text: 'Usually delivered in about 9 minutes.', minMinutes: null, maxMinutes: null, source: 'record' }, 'the next provider\'s record');
-  assert.equal(r.body.estimates.Telecel, null, 'no record for the next provider: say nothing, not red');
-  assert.equal(r.body.estimates.AirtelTigo.tone, 'green', 'a network DataPlug has on is unchanged');
+  assert.deepEqual(r.body.estimates.MTN, { network: 'MTN', tone: 'green', text: 'Usually delivered in 25–37 minutes right now.', minMinutes: 25, maxMinutes: 37, source: 'live' }, 'only the time estimate');
+  assert.ok(!/delayed|slow/i.test(JSON.stringify(r.body)), JSON.stringify(r.body));
 
-  // A new MTN order goes to OrderMart, with DataPlug kept as the last resort.
+  // New MTN orders go to DataPlug first, whatever the flag says.
   await resetCheckoutLimits();
   const id = await buyAndPay('mtn_1gb', '0241112233');
-  assert.equal(attempts(id)[0].provider, 'ordermart', JSON.stringify(attempts(id)));
+  assert.equal(attempts(id)[0].provider, 'dataplug', JSON.stringify(attempts(id)));
   const dec = order(id).routing as { chosen: string; candidates: Array<{ provider: string; reason: string }> };
-  assert.equal(dec.chosen, 'ordermart');
-  assert.match(dec.candidates.find((c) => c.provider === 'dataplug')!.reason, /switched off right now/);
+  assert.equal(dec.chosen, 'dataplug');
+  assert.ok(!dec.candidates.some((c) => /switched off right now/.test(c.reason)), JSON.stringify(dec));
+  assert.equal(dec.candidates.find((c) => c.provider === 'ordermart')!.reason, 'Eligible (lower priority)');
 
-  // Only DataPlug on: it still takes the order (it holds it till morning), and the notice turns red.
-  await routing({ providers: providersCfg(false, true) });
+  // A real reason still moves an order on: DataPlug switched off by admin → OrderMart.
+  await routing({ providers: providersCfg(true, false) });
   clearRoutingMemo();
-  clearPublicMemo();
-  const red = await call('GET', '/public/data/delivery-estimates', {});
-  assert.equal(red.body.estimates.MTN.tone, 'red');
-  assert.match(red.body.estimates.MTN.text, /^MTN deliveries are delayed right now/);
   await resetCheckoutLimits();
-  const solo = await buyAndPay('mtn_1gb', '0241112244');
-  assert.equal(attempts(solo)[0].provider, 'dataplug');
-
-  // DataPlug back on: it's first again.
-  cloud.dataplug.progress = {};
+  const next = await buyAndPay('mtn_1gb', '0241112244');
+  assert.equal(attempts(next)[0].provider, 'ordermart');
   await routing({ providers: providersCfg(true, true) });
   clearRoutingMemo();
-  clearPublicMemo();
-  await resetCheckoutLimits();
-  const day = await buyAndPay('mtn_1gb', '0241112255');
-  assert.equal(attempts(day)[0].provider, 'dataplug');
+  cloud.dataplug.progress = {};
   cloud.put('providerStats/current', { rows: [], computedAt: null, windowDays: 7 });
   clearPublicMemo();
+});
+
+await step('the promo margin check uses the cheapest provider that would really deliver the bundle, not only the catalogue cost', async () => {
+  const { marginCostGhs, chooseProviders } = await import('../src/services/dataRouting');
+  await routing({ mode: 'priority', priority: ['dataplug', 'ordermart', 'elitedata'], dataplugMtnNetwork: 'mtn', providers: providersCfg(true, true), smartShadow: false });
+  clearRoutingMemo();
+  const bundle = { ...(cloud.get('dataBundles/mtn_1gb') as unknown as { network: string; size: string; providerCostGhs: number; active: boolean; sellPriceGhs: number }), id: 'mtn_1gb' };
+  const { decision } = await chooseProviders(h.env, { id: 'x', bundleId: bundle.id, network: bundle.network, sellPriceGhs: 1000, providerCostGhs: bundle.providerCostGhs } as never);
+  const costs = decision.candidates.filter((c) => c.provider !== 'elitedata' && typeof c.costGhs === 'number').map((c) => c.costGhs as number);
+  assert.ok(costs.length >= 2, JSON.stringify(decision.candidates));
+  const cheapest = Math.min(...costs);
+  assert.equal(await marginCostGhs(h.env, { ...bundle, providerCostGhs: 99 }), cheapest, 'a high catalogue cost does not block the sale');
+  await routing({ providers: providersCfg(false, false) });
+  clearRoutingMemo();
+  assert.equal(await marginCostGhs(h.env, { ...bundle, providerCostGhs: 99 }), 99, 'no provider on: the catalogue cost');
+  await routing({ providers: providersCfg(true, true) });
+  clearRoutingMemo();
 });
 
 finish('Routing suite');
