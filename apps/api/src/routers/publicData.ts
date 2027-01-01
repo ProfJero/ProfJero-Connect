@@ -335,6 +335,7 @@ router.post('/data/orders', async (c) => {
     serviceChargePercent: payments.serviceChargePercent,
     acceptDeliveryRisk: body.acceptDeliveryRisk,
     promoCode: body.promoCode,
+    expectedPricePesewas: body.expectedPricePesewas,
   });
   return c.json({ order: toCustomerOrder(order), checkoutUrl, accessCode }, 201);
 });

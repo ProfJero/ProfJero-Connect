@@ -117,29 +117,18 @@ export async function fetchProgress(env: Env, dpNetwork: string): Promise<Progre
 
 const range = (a: number, b: number) => (a === b ? `about ${a} minutes` : `${a}–${b} minutes`);
 
-/** Our customer wording for a progress answer. Pure, for tests. */
+/**
+ * Our customer wording for a progress answer. Pure, for tests.
+ * Only the delivery time: DataPlug's "enabled" flag and status colour are
+ * not shown as delays (they don't mean orders stop).
+ */
 export function wordEstimate(network: GhanaNetwork, p: ProgressSnapshot, now = Date.now()): DeliveryEstimate | null {
   // updatedAt is when DataPlug last edited its message, not when the estimate
   // was worked out (that is live on every call), so freshness is our own fetch.
   if (p.fetchedAt && now - Date.parse(p.fetchedAt) > STALE_MS) return null;
-  if (!p.enabled) {
-    return { network, tone: 'red', text: `${network} deliveries are delayed right now. Orders are kept safe and delivered as soon as they can be, or refunded.`, minMinutes: null, maxMinutes: null, source: 'live' };
-  }
-  const tone: EstimateTone = p.statusColor === 'red' ? 'red' : p.statusColor === 'amber' || p.statusColor === 'orange' || p.statusColor === 'yellow' ? 'amber' : 'green';
-  const has = p.minMinutes !== null && p.maxMinutes !== null && p.maxMinutes >= p.minMinutes;
-  if (tone === 'green') {
-    if (!has) return null;
-    return { network, tone, text: `Usually delivered in ${range(p.minMinutes!, p.maxMinutes!)} right now.`, minMinutes: p.minMinutes, maxMinutes: p.maxMinutes, source: 'live' };
-  }
-  const base = tone === 'red' ? 'Deliveries are slow right now' : 'Deliveries are a little slower than usual';
-  return {
-    network,
-    tone,
-    text: has ? `${base}: usually ${range(p.minMinutes!, p.maxMinutes!)}.` : `${base}.`,
-    minMinutes: has ? p.minMinutes : null,
-    maxMinutes: has ? p.maxMinutes : null,
-    source: 'live',
-  };
+  const has = p.minMinutes !== null && p.maxMinutes !== null && p.maxMinutes >= p.minMinutes && p.maxMinutes > 0;
+  if (!has) return null;
+  return { network, tone: 'green', text: `Usually delivered in ${range(p.minMinutes!, p.maxMinutes!)} right now.`, minMinutes: p.minMinutes, maxMinutes: p.maxMinutes, source: 'live' };
 }
 
 /** From our own recent deliveries, when there's no live feed for the network's provider. */
@@ -151,29 +140,6 @@ async function fromRecord(env: Env, network: GhanaNetwork, provider: DataProvide
   return { network, tone: 'green', text: `Usually delivered in about ${m} minute${m === 1 ? '' : 's'}.`, minMinutes: null, maxMinutes: null, source: 'record' };
 }
 
-/**
- * True only when DataPlug's own feed says it has this network switched off
- * right now (it does this overnight). Unknown (no key, feed down) is false.
- */
-export async function dataplugNetworkOff(env: Env, network: GhanaNetwork, mtnNetwork?: 'mtn' | 'mtn_express'): Promise<boolean> {
-  if (!env.DATAPLUG_PROGRESS_KEY) return false;
-  const mtn = mtnNetwork ?? (await getSettings(env)).dataRouting.dataplugMtnNetwork;
-  const snap = await fetchProgress(env, network === 'MTN' ? mtn : DATAPLUG_NETWORK[network]);
-  return snap !== null && snap.enabled === false;
-}
-
-/** Providers after DataPlug, in priority order, that could take an order now. */
-async function othersOn(env: Env): Promise<DataProviderId[]> {
-  const { dataRouting: s } = await getSettings(env);
-  const out: DataProviderId[] = [];
-  for (const id of s.priority) {
-    if (id === 'dataplug' || !s.providers[id].enabled || !DATA_PROVIDERS[id].configured(env)) continue;
-    if ((await getProviderGuardState(env, id)).open) continue;
-    out.push(id);
-  }
-  return out;
-}
-
 export async function deliveryEstimate(env: Env, networkInput: string): Promise<DeliveryEstimate | null> {
   const network = canonicalNetwork(networkInput);
   if (!network) return null;
@@ -183,13 +149,6 @@ export async function deliveryEstimate(env: Env, networkInput: string): Promise<
     const { dataRouting } = await getSettings(env);
     const dp = network === 'MTN' ? dataRouting.dataplugMtnNetwork : DATAPLUG_NETWORK[network];
     const snap = await fetchProgress(env, dp);
-    if (snap && !snap.enabled) {
-      // DataPlug is off for this network, so new orders go to the next provider:
-      // use its record, or say nothing. Red only when nobody else can deliver.
-      const next = (await othersOn(env))[0];
-      if (next) return fromRecord(env, network, next);
-      return wordEstimate(network, snap);
-    }
     const live = snap ? wordEstimate(network, snap) : null;
     if (live) return live;
   }

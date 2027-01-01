@@ -238,6 +238,12 @@ export const CreateDataOrderInputSchema = z.object({
   acceptDeliveryRisk: z.boolean().optional(),
   /** A promo code the buyer typed (the server works out the price). */
   promoCode: z.string().trim().max(24).optional(),
+  /**
+   * The price (in pesewas, before the gateway) the buyer was shown. Never used
+   * to charge: if the server's price differs, the checkout stops with
+   * 409 price_changed so nobody pays more (or less) than they saw.
+   */
+  expectedPricePesewas: z.number().int().positive().max(10_000_000).optional(),
 });
 export type CreateDataOrderInput = z.infer<typeof CreateDataOrderInputSchema>;
 

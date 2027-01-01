@@ -225,6 +225,20 @@ export async function quoteCheckout(
   return { effect: codeEffect, codeError, customerKey };
 }
 
+/**
+ * The buyer's screen showed `expected`; the server worked out `actual`. Any
+ * difference stops the checkout before payment (a sale that ended, a limit
+ * reached, a price change), so what is charged always matches what was shown.
+ */
+export function assertShownPrice(expected: number | undefined | null, actual: number): void {
+  if (expected === undefined || expected === null || expected === actual) return;
+  throw new DomainError(
+    `The price of this item is now GH₵${(actual / 100).toFixed(2)}${expected > actual ? '' : ` (you were shown GH₵${(expected / 100).toFixed(2)})`}. Nothing was charged. Check the price and tap Pay again.`,
+    409,
+    'price_changed',
+  );
+}
+
 /** A typed code that can't be used stops the checkout with the reason (no surprise full price). */
 export function rejectBadCode(code: string | null | undefined, q: PromoQuote): void {
   if (!code?.trim() || !q.codeError) return;

@@ -59,6 +59,8 @@ export async function handleScheduled(
       await runReconciliation(env);
       // Paid orders with the provider: ask for their status (only orders still in progress).
       await runDataOrderReconciliation(env);
+      // One-off, read-only incident report (1 Jan 2027): runs once, then a KV flag stops it.
+      await import('./incidentReport').then((m) => m.runIncidentReportOnce(env)).catch((err) => console.error('[incident] report failed:', err instanceof Error ? err.message : err));
     } finally {
       await flushJobBatch(env);
       await flushMetrics(env);
