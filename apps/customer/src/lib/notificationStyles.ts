@@ -1,4 +1,4 @@
-import { CreditCard, AtSign, AlertTriangle, MessageSquare, KeyRound, UserRound, type LucideIcon } from 'lucide-react';
+import { CreditCard, AtSign, AlertTriangle, MessageSquare, KeyRound, UserRound, Wifi, type LucideIcon } from 'lucide-react';
 import type { NotificationSeverity, NotificationType } from './types';
 
 export const NOTIFICATION_TYPES: Record<NotificationType, { label: string; icon: LucideIcon }> = {
@@ -8,6 +8,7 @@ export const NOTIFICATION_TYPES: Record<NotificationType, { label: string; icon:
   sms: { label: 'Messages', icon: MessageSquare },
   api_key: { label: 'API', icon: KeyRound },
   account: { label: 'Account', icon: UserRound },
+  data: { label: 'Data orders', icon: Wifi },
 };
 
 export const SEVERITY_STYLES: Record<NotificationSeverity, string> = {

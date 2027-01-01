@@ -103,6 +103,9 @@ export interface FakeCloud {
     precheckDown: boolean;
     /** Registered webhook (GET /webhook). */
     webhook: { url: string; active: boolean; events: string[] } | null;
+    /** "Not received" reports by OrderMart order id. reportMode: what POST /orders/{id}/report does. */
+    reports: Map<string, { order_id: string; reference: string; status: string; status_text: string; note: string; reported_at: string }>;
+    reportMode: 'ok' | 'tooLate' | 'http500';
   };
   /** DataPlug / JustBuy (api.dataplug.store). No references: orders are found by phone, network, size and time. */
   dataplug: {
@@ -115,6 +118,9 @@ export interface FakeCloud {
     webhookUrl: string | null;
     /** Delivery Progress feed per DataPlug network (dpk_ key); null makes the call fail with 500. */
     progress: Record<string, Record<string, unknown> | null>;
+    /** Complaints API. complaintsDown: POST /api-complaints answers 500. */
+    complaints: Map<string, { complaint_id: string; order_id: string; external_reference: string | null; status: string; details: string; issue: string; replies: Array<{ reply_id: string; message: string; needs_your_response: boolean; your_response: string | null; created_at: string }>; evidence: Array<{ type: string; url: string; added_at: string }> }>;
+    complaintsDown: boolean;
   };
   /** Amount (pesewas) each checkout was initialised with at the gateway, by reference. */
   gatewayAmounts: Map<string, number>;
@@ -219,6 +225,8 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     approvals: new Map(),
     precheckDown: false,
     webhook: null,
+    reports: new Map(),
+    reportMode: 'ok',
   };
   const dataplug: FakeCloud['dataplug'] = {
     mode: 'processing',
@@ -235,6 +243,8 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     requests: [],
     webhookUrl: null,
     progress: {},
+    complaints: new Map(),
+    complaintsDown: false,
   };
   const refunds: string[] = [];
   const missingIndexes = new Set<string>();
@@ -704,6 +714,21 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
           return { index, phone_number: n, valid, ready: st === 'approved', status: st, ...(st === 'not_approved' ? { error: { code: 'NEW_NUMBER', message: 'First-time MTN number' } } : {}) };
         }) } });
       }
+      const rep = /^\/orders\/([^/]+)\/report$/.exec(path);
+      if (rep && method === 'POST') {
+        const o = [...om.orders.values()].find((x) => x.id === decodeURIComponent(rep[1]));
+        if (!o) return err(404, 'NOT_FOUND', 'Order not found');
+        if (om.reportMode === 'http500') return err(500, 'INTERNAL_ERROR', 'Something went wrong');
+        if (om.reportMode === 'tooLate') return err(422, 'REPORT_TOO_LATE', 'Reports are accepted up to 3 days after delivery');
+        if (o.status !== 'delivered') return err(422, 'NOT_REPORTABLE', 'Only delivered orders can be reported');
+        const body = JSON.parse(String(init.body ?? '{}'));
+        const prev = om.reports.get(o.id) ?? { order_id: o.id, reference: o.reference, status: 'pending', status_text: 'Reported, waiting for review', note: String(body.note ?? ''), reported_at: new Date().toISOString() };
+        om.reports.set(o.id, prev);
+        return json({ success: true, data: { ...orderJson(o), report: prev } }, 201);
+      }
+      if (path === '/reports' && method === 'GET') {
+        return json({ success: true, data: [...om.reports.values()].reverse(), meta: { page: 1, per_page: 100, total: om.reports.size, last_page: 1 } });
+      }
       const byRef = /^\/orders\/reference\/(.+)$/.exec(path);
       if (byRef && method === 'GET') {
         const o = om.orders.get(decodeURIComponent(byRef[1]));
@@ -731,6 +756,36 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
         if (body.action === 'get') return json({ success: true, data: { url: dp.webhookUrl, enabled: dp.webhookUrl !== null, secret: 'whsec_****' } });
       }
       if (path === '/get-packages') return json({ success: true, data: dp.packages });
+      if (path === '/api-complaints') {
+        const out = (c: NonNullable<ReturnType<typeof dp.complaints.get>>, status = 200, extra: Record<string, unknown> = {}) =>
+          json({ success: true, ...extra, data: { complaint_id: c.complaint_id, type: 'order', order_id: c.order_id, external_reference: c.external_reference, status: c.status, replies: c.replies, evidence: c.evidence } }, status);
+        if (method === 'GET') {
+          const cid = url.searchParams.get('complaint_id');
+          const ext = url.searchParams.get('external_reference');
+          const c = [...dp.complaints.values()].find((x) => (cid && x.complaint_id === cid) || (ext && x.external_reference === ext));
+          return c ? out(c) : json({ success: false, error: 'COMPLAINT_NOT_FOUND', message: 'No such complaint' }, 404);
+        }
+        const body = JSON.parse(String(init.body ?? '{}'));
+        if (body.action === 'respond') {
+          const c = [...dp.complaints.values()].find((x) => x.complaint_id === body.complaint_id);
+          if (!c) return json({ success: false, error: 'COMPLAINT_NOT_FOUND', message: 'No such complaint' }, 404);
+          const q = c.replies.find((r) => r.needs_your_response && !r.your_response);
+          if (!q) return json({ success: false, error: 'NO_QUESTION_PENDING', message: 'Nothing to answer' }, 409);
+          q.your_response = String(body.message);
+          c.status = 'in_progress';
+          return out(c);
+        }
+        if (dp.complaintsDown) return json({ success: false, error: 'INTERNAL', message: 'Internal error' }, 500);
+        const o = dp.orders.find((x) => x.order_id === body.order_id);
+        if (!o) return json({ success: false, error: 'ORDER_NOT_FOUND', message: 'Order not found' }, 404);
+        if (o.status !== 'delivered') return json({ success: false, error: 'ORDER_NOT_DELIVERED', message: 'Only delivered orders can be reported' }, 409);
+        if (typeof body.details !== 'string' || body.details.length < 10) return json({ success: false, error: 'VALIDATION_ERROR', message: 'details too short' }, 400);
+        const prev = [...dp.complaints.values()].find((x) => x.order_id === body.order_id);
+        if (prev) return out(prev, 200, { duplicate: true });
+        const c = { complaint_id: `cmp_${dp.complaints.size + 1}`, order_id: body.order_id, external_reference: body.external_reference ?? null, status: 'pending', details: body.details, issue: body.issue, replies: [], evidence: [] };
+        dp.complaints.set(c.complaint_id, c);
+        return out(c, 201);
+      }
       if (path === '/purchase' && method === 'POST') {
         if (dp.mode === 'network') throw new TypeError('fetch failed: ECONNRESET');
         const body = JSON.parse(String(init.body));

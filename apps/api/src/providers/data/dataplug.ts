@@ -146,6 +146,9 @@ async function verify(env: Env, raw: string, h: Headers): Promise<WebhookEvent |
   const type = str(body.event) ?? h.get('X-Webhook-Event') ?? '';
   const eventId = h.get('X-Webhook-Id') ?? str(body.id) ?? '';
   const data = (body.data ?? {}) as Record<string, unknown>;
+  if (type === 'complaint.updated' && str(data.complaint_id)) {
+    return { eventId, type, reference: null, providerOrderId: str(data.order_id), status: null, complaint: { complaintId: str(data.complaint_id)!, status: str(data.status), change: str(data.change) } };
+  }
   if (type !== 'order.status_changed') return { eventId, type, reference: null, providerOrderId: null, status: null };
   return { eventId, type, reference: null, providerOrderId: str(data.order_id), status: dataPlugOrderStatus(data) };
 }
@@ -222,4 +225,83 @@ export async function dataPlugWebhookSettings(env: Env): Promise<{ url: string |
   if (r.status !== 200) throw new ProviderHttpError(r.status, `Webhook settings: HTTP ${r.status}`, r.json);
   const enabled = d.enabled ?? d.active ?? d.is_active;
   return { url: str(d.url ?? d.webhook_url), active: typeof enabled === 'boolean' ? enabled : null, events: [] };
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Complaints API ("Report a problem" on a delivered order)
+// ─────────────────────────────────────────────────────────────────────
+
+export interface DataPlugComplaint {
+  complaintId: string;
+  status: 'pending' | 'in_progress' | 'resolved' | string;
+  replies: Array<{ id: string; message: string; needsResponse: boolean; response: string | null; at: string }>;
+  evidence: Array<{ url: string; at: string | null }>;
+  duplicate: boolean;
+}
+
+export type DataPlugComplaintResult =
+  | { ok: true; complaint: DataPlugComplaint }
+  /** Refused: code is DataPlug's (ORDER_NOT_DELIVERED, ALREADY_REPORTED, ...). */
+  | { ok: false; status: number | null; code: string; message: string };
+
+export function parseDataPlugComplaint(d: Record<string, unknown>, duplicate = false): DataPlugComplaint | null {
+  const id = str(d.complaint_id);
+  if (!id) return null;
+  const replies = Array.isArray(d.replies) ? (d.replies as Array<Record<string, unknown>>) : [];
+  const evidence = Array.isArray(d.evidence) ? (d.evidence as Array<Record<string, unknown>>) : [];
+  return {
+    complaintId: id,
+    status: str(d.status) ?? 'pending',
+    replies: replies
+      .map((r) => ({ id: str(r.reply_id) ?? '', message: str(r.message) ?? '', needsResponse: r.needs_your_response === true, response: str(r.your_response), at: str(r.created_at) ?? '' }))
+      .filter((r) => r.id && r.message),
+    evidence: evidence.map((e) => ({ url: str(e.url) ?? '', at: str(e.added_at) })).filter((e) => /^https:\/\//.test(e.url)),
+    duplicate,
+  };
+}
+
+async function complaintCall(env: Env, init: { method: 'GET' | 'POST'; query?: string; body?: unknown }): Promise<DataPlugComplaintResult> {
+  let r: HttpReply;
+  try {
+    r = await jsonRequest(`${base(env)}/api-complaints${init.query ?? ''}`, { method: init.method, headers: headers(env), body: init.body, timeoutMs: 15_000 });
+  } catch (err) {
+    return { ok: false, status: null, code: 'NO_REPLY', message: err instanceof Error ? err.message : String(err) };
+  }
+  const data = (r.json?.data ?? null) as Record<string, unknown> | null;
+  if (r.status >= 200 && r.status < 300 && r.json?.success === true && data) {
+    const c = parseDataPlugComplaint(data, r.json.duplicate === true || data.duplicate === true);
+    if (c) return { ok: true, complaint: c };
+  }
+  return { ok: false, status: r.status, code: str(r.json?.error) ?? `HTTP_${r.status}`, message: (str(r.json?.message) ?? messageOf(r)).slice(0, 300) };
+}
+
+/** POST /api-complaints (type order). Sending the same order again returns the same complaint. */
+export function dataPlugSubmitComplaint(env: Env, c: { orderId: string; details: string; issue: string; owingAirtime: boolean; owingBundle: boolean; owingMomo: boolean; externalReference: string }): Promise<DataPlugComplaintResult> {
+  return complaintCall(env, {
+    method: 'POST',
+    body: {
+      type: 'order',
+      order_id: c.orderId,
+      details: c.details,
+      issue: c.issue,
+      owing_airtime: c.owingAirtime,
+      owing_bundle: c.owingBundle,
+      owing_momo: c.owingMomo,
+      external_reference: c.externalReference.replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 64),
+    },
+  });
+}
+
+export function dataPlugGetComplaint(env: Env, complaintId: string): Promise<DataPlugComplaintResult> {
+  return complaintCall(env, { method: 'GET', query: `?complaint_id=${encodeURIComponent(complaintId)}` });
+}
+
+/** Answer support's question (only when a reply needs_your_response). */
+export function dataPlugRespondComplaint(env: Env, complaintId: string, message: string): Promise<DataPlugComplaintResult> {
+  return complaintCall(env, { method: 'POST', body: { action: 'respond', complaint_id: complaintId, message } });
+}
+
+/** Find a complaint by our own reference (after ALREADY_REPORTED). */
+export function dataPlugGetComplaintByReference(env: Env, ref: string): Promise<DataPlugComplaintResult> {
+  return complaintCall(env, { method: 'GET', query: `?external_reference=${encodeURIComponent(ref.replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 64))}` });
 }

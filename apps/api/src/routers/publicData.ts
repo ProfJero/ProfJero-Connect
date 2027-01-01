@@ -24,6 +24,7 @@ import { checkerPrices, livePromotions, quoteCheckout } from '../services/promot
 import { priceCustomTopup } from '../services/topups';
 import { parseBody, requireIdempotencyKey, scopedId } from './customer/helpers';
 import type { AuthVariables, Env } from '../types/env';
+import { complaintView, createComplaint, replyComplaint } from './complaintRoutes';
 
 /**
  * Data bundles without an account (/public/data/*): browse, buy, follow
@@ -351,6 +352,17 @@ async function loadById(env: Env, id: string): Promise<DataOrder> {
 router.get('/data/orders/:id', async (c) => {
   return c.json({ order: toCustomerOrder(await loadById(c.env, c.req.param('id'))) });
 });
+
+/**
+ * "Report a problem" for guests. Needs the long private order ID (from the
+ * order link or receipt); a short reference never opens a report.
+ */
+router.get('/data/orders/:id/complaint', async (c) => c.json(await complaintView(c.env, await loadById(c.env, c.req.param('id')))));
+router.post('/data/orders/:id/complaint', async (c) => {
+  const order = await loadById(c.env, c.req.param('id'));
+  return c.json(await createComplaint(c.env, order, await c.req.json().catch(() => null), 'guest'), 201);
+});
+router.post('/data/orders/:id/complaint/reply', async (c) => c.json(await replyComplaint(c.env, await loadById(c.env, c.req.param('id')), await c.req.json().catch(() => null))));
 
 /** POST /public/data/orders/:id/refresh — confirm payment / check delivery. */
 router.post('/data/orders/:id/refresh', async (c) => {

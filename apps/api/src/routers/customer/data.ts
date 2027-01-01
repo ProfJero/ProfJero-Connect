@@ -11,6 +11,7 @@ import { getOrder, listOrdersForProject } from '../../repositories/dataOrders';
 import { getSettings } from '../../services/settings';
 import { parseBody, parseLimit, requireIdempotencyKey, scopedId } from './helpers';
 import type { AuthVariables, Env } from '../../types/env';
+import { complaintView, createComplaint, replyComplaint } from '../complaintRoutes';
 
 /**
  * Data bundles for customers: catalogue, checkout and order tracking.
@@ -99,5 +100,13 @@ router.post('/data/orders/:id/refresh', async (c) => {
   const fresh = await refreshDataOrder(c.env, order.id);
   return c.json({ order: toCustomerOrder(fresh), gatewayStatus: fresh.orderStatus === 'pending_payment' ? gatewayStatusOf(fresh.paymentReference ?? fresh.id) : null });
 });
+
+/** "Report a problem" on a delivered order. */
+router.get('/data/orders/:id/complaint', async (c) => c.json(await complaintView(c.env, await loadOwn(c, c.req.param('id')))));
+router.post('/data/orders/:id/complaint', async (c) => {
+  const order = await loadOwn(c, c.req.param('id'));
+  return c.json(await createComplaint(c.env, order, await c.req.json().catch(() => null), `customer:${c.get('customer')?.uid ?? 'unknown'}`), 201);
+});
+router.post('/data/orders/:id/complaint/reply', async (c) => c.json(await replyComplaint(c.env, await loadOwn(c, c.req.param('id')), await c.req.json().catch(() => null))));
 
 export { router as customerDataRouter };

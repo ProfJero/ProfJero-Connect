@@ -134,6 +134,7 @@ async function verify(env: Env, raw: string, h: Headers): Promise<WebhookEvent |
     return { eventId, deliveryId, type, reference: null, providerOrderId: null, status: null, approvedNumber: str(data.phone_number) };
   }
   const isOrder = type.startsWith('order.');
+  const rep = isOrder && data.report && typeof data.report === 'object' ? (data.report as Record<string, unknown>) : null;
   return {
     eventId,
     deliveryId,
@@ -141,6 +142,7 @@ async function verify(env: Env, raw: string, h: Headers): Promise<WebhookEvent |
     reference: isOrder ? str(data.reference) : null,
     providerOrderId: isOrder ? (str(data.order_id) ?? str(data.id)) : null,
     status: isOrder ? orderMartOrderStatus(data) : null,
+    report: rep ? { status: (str(rep.status) ?? 'pending').toLowerCase(), statusText: str(rep.status_text) } : null,
   };
 }
 
@@ -232,4 +234,54 @@ export async function orderMartWebhookSettings(env: Env): Promise<{ url: string 
   const d = (r.json?.data ?? null) as Record<string, unknown> | null;
   if (r.status !== 200 || !d) throw new ProviderHttpError(r.status, `Webhook settings: ${errorOf(r).message}`, r.json);
   return { url: str(d.url), active: typeof d.active === 'boolean' ? d.active : null, events: Array.isArray(d.events) ? d.events.map(String) : [] };
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// "Not received" reports (POST /orders/{id}/report, GET /reports)
+// ─────────────────────────────────────────────────────────────────────
+
+export interface OrderMartReport {
+  orderId: string | null;
+  reference: string | null;
+  /** pending | refunded | confirmed_sent | resolved (unknown values are treated as pending). */
+  status: string;
+  statusText: string | null;
+  closedAt: string | null;
+}
+
+export type OrderMartReportResult = { ok: true; report: OrderMartReport } | { ok: false; status: number | null; code: string; message: string };
+
+export function parseOrderMartReport(d: Record<string, unknown>, fallback: { orderId?: string | null; reference?: string | null } = {}): OrderMartReport {
+  return {
+    orderId: str(d.order_id) ?? fallback.orderId ?? null,
+    reference: str(d.reference) ?? fallback.reference ?? null,
+    status: (str(d.status) ?? 'pending').toLowerCase(),
+    statusText: str(d.status_text),
+    closedAt: str(d.closed_at),
+  };
+}
+
+/** Report a delivered order as not received (reporting twice returns the same report). */
+export async function orderMartReportNotReceived(env: Env, providerOrderId: string, note: string): Promise<OrderMartReportResult> {
+  let r: HttpReply;
+  try {
+    r = await jsonRequest(`${base(env)}/orders/${encodeURIComponent(providerOrderId)}/report`, { method: 'POST', headers: headers(env), body: { note: note.slice(0, 500) }, timeoutMs: 15_000 });
+  } catch (err) {
+    return { ok: false, status: null, code: 'NO_REPLY', message: err instanceof Error ? err.message : String(err) };
+  }
+  const data = (r.json?.data ?? null) as Record<string, unknown> | null;
+  if (r.status >= 200 && r.status < 300 && data) {
+    // The answer is the order (with its report) or the report itself.
+    const rep = (data.report && typeof data.report === 'object' ? data.report : data) as Record<string, unknown>;
+    return { ok: true, report: parseOrderMartReport(rep, { orderId: str(data.id) ?? providerOrderId, reference: str(data.reference) }) };
+  }
+  const e = errorOf(r);
+  return { ok: false, status: r.status, code: e.code || `HTTP_${r.status}`, message: e.message };
+}
+
+/** Our not-received reports made since `from` (newest first, one page of up to 100). */
+export async function orderMartListReports(env: Env, from: string): Promise<OrderMartReport[]> {
+  const r = await jsonRequest(`${base(env)}/reports?from=${encodeURIComponent(from.slice(0, 10))}&per_page=100`, { method: 'GET', headers: headers(env), timeoutMs: 15_000 });
+  if (r.status !== 200 || !Array.isArray(r.json?.data)) throw new ProviderHttpError(r.status, `Reports: ${errorOf(r).message}`);
+  return (r.json!.data as Array<Record<string, unknown>>).map((d) => parseOrderMartReport(d));
 }

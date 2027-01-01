@@ -29,6 +29,8 @@ interface RoutingSettings {
   reconcileWindowMin: number;
   priceSyncMinutes: number;
   providerRefundAlertHours: number;
+  complaintWindowDays?: number;
+  complaintAlertHours?: number;
   mtnNotApprovedPolicy: 'block' | 'allow_with_warning' | 'hold_until_approved' | 'dataplug_verification';
   approvalWaitHours: number;
   verificationAlertDays?: number;
@@ -375,6 +377,13 @@ function ProvidersTab({ canOperate }: { canOperate: boolean }) {
           </label>
           <label className="text-xs font-semibold text-slate-800">Alert when a provider hasn't refunded a failed order after (hours)
             <input type="number" min={1} max={720} className={input} disabled={!canOperate} value={settings.providerRefundAlertHours} onChange={(e) => edit({ providerRefundAlertHours: Number(e.target.value) || 48 })} />
+          </label>
+          <label className="text-xs font-semibold text-slate-800">Customers can report a problem for (days after delivery)
+            <input type="number" min={1} max={30} className={input} disabled={!canOperate} value={settings.complaintWindowDays ?? 7} onChange={(e) => edit({ complaintWindowDays: Math.min(30, Math.max(1, Number(e.target.value) || 7)) })} />
+            <span className="block mt-1 text-[11px] font-normal text-slate-600">OrderMart orders: 3 days at most (their limit).</span>
+          </label>
+          <label className="text-xs font-semibold text-slate-800">Alert when a complaint has no answer after (hours)
+            <input type="number" min={6} max={240} className={input} disabled={!canOperate} value={settings.complaintAlertHours ?? 48} onChange={(e) => edit({ complaintAlertHours: Math.min(240, Math.max(6, Number(e.target.value) || 48)) })} />
           </label>
           <label className="text-xs font-semibold text-slate-800">Check MTN numbers before payment
             <select className={input} disabled={!canOperate} value={settings.mtnPrecheck ? 'on' : 'off'} onChange={(e) => edit({ mtnPrecheck: e.target.value === 'on' })}>

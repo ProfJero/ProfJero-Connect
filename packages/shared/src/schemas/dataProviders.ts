@@ -77,6 +77,10 @@ export const DataRoutingSettingsSchema = z.object({
   priceSyncMinutes: z.number().int().min(15).max(360).default(15),
   /** A provider order that failed but whose cost the provider hasn't refunded to us after this long raises an alert. */
   providerRefundAlertHours: z.number().int().min(6).max(240).default(48),
+  /** "Report a problem": days after delivery a customer may report (OrderMart allows 3 at most). */
+  complaintWindowDays: z.number().int().min(1).max(30).default(7),
+  /** Alert admins when a complaint has had no answer for this long. */
+  complaintAlertHours: z.number().int().min(6).max(240).default(48),
   /**
    * MTN numbers MTN hasn't approved yet, found by the number check at
    * checkout: block the sale, allow it with a warning that delivery may

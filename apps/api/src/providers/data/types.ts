@@ -84,6 +84,10 @@ export interface WebhookEvent {
   approvedNumber?: string | null;
   /** The provider's delivery id (same on its retries of this event). */
   deliveryId?: string | null;
+  /** DataPlug complaint.updated: which complaint changed (the reply text is fetched separately). */
+  complaint?: { complaintId: string; status: string | null; change: string | null } | null;
+  /** OrderMart order events carry the order's "not received" report, once there is one. */
+  report?: { status: string; statusText: string | null } | null;
 }
 
 export interface DataProviderAdapter {
