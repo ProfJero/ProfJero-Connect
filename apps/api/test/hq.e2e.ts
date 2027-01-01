@@ -205,6 +205,35 @@ await step('status figures: SMS units, held orders, refunds needing action', asy
   assert.ok(b.alerts.some((a: any) => a.title === '1 data refund needs action' && a.level === 'error'));
 });
 
+await step('SMS units are added up one field per query (summing two fields in one query needs an index Firestore does not have)', async () => {
+  // The fake Firestore refuses multi-field sums exactly as the real one did on 1 Jan 2027.
+  reset();
+  const r = await h.call('GET', '/hq/summary?part=status', { headers: auth(), env: ON });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.smsUnits.heldByCustomers, 1000);
+});
+
+await step('if the SMS units sum fails, they show as unknown and wallets, refunds and alerts still load', async () => {
+  reset();
+  h.cloud.aggregationDown.add('wallets');
+  const realError = console.error;
+  console.error = () => {};
+  try {
+    const r = await h.call('GET', '/hq/summary?part=status', { headers: auth(), env: ON });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.smsUnits.heldByCustomers, null, 'unknown, not 0');
+    assert.equal(r.body.smsUnits.withArkesel, 1840);
+    assert.ok(r.body.wallets.length > 0);
+    assert.equal(r.body.openRefunds.data, 1);
+    assert.deepEqual(r.body.heldOrders, { data: 1, checkers: 0 });
+    assert.ok(r.body.alerts.some((a: any) => a.title === '1 data refund needs action'));
+  } finally {
+    console.error = realError;
+    h.cloud.aggregationDown.delete('wallets');
+    reset();
+  }
+});
+
 await step('alert titles are fixed wording: a promotion name or a refund error never passes through', async () => {
   assert.equal(hqAlertTitle({ id: 'promo_loss', type: 'promo_loss', count: 1 }), '1 promotion selling below cost');
   assert.equal(hqAlertTitle({ id: 'data_provider_paused_dataplug', type: 'data_provider_paused', count: 1 }), 'DataPlug requests are stopped');

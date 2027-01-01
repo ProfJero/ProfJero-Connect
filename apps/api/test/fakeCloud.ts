@@ -126,6 +126,8 @@ export interface FakeCloud {
   gatewayAmounts: Map<string, number>;
   /** Collections whose composite indexes are "not deployed": such queries fail like Firestore's 400. */
   missingIndexes: Set<string>;
+  /** Collections whose aggregation (count/sum) queries fail with a 500. */
+  aggregationDown: Set<string>;
   /** Gateway refunds requested (transaction references). refundMode 'error' makes them fail. */
   refunds: string[];
   refundMode: 'ok' | 'error';
@@ -248,6 +250,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
   };
   const refunds: string[] = [];
   const missingIndexes = new Set<string>();
+  const aggregationDown = new Set<string>();
   const refundState = { mode: 'ok' as 'ok' | 'error' };
   const provider: FakeCloud['provider'] = { mode: 'ok', reports: new Map(), balance: 50_000, sent: 0, calls: 0, delayMs: 0, senderIds: new Map(), registrationMode: 'api', requireApprovedSender: false, autoApproveRegistrations: false, messages: [] };
   const idatagh: FakeCloud['idatagh'] = {
@@ -360,6 +363,12 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     if (url.pathname.endsWith(':runAggregationQuery')) {
       const q = body.structuredAggregationQuery.structuredQuery;
       const filters: FieldFilter[] = whereFilters(q.where);
+      const aggList = (body.structuredAggregationQuery.aggregations ?? []) as Array<{ sum?: { field: { fieldPath: string } } }>;
+      // Like Firestore: summing two or more different fields in one query needs a composite index.
+      if (new Set(aggList.filter((a) => a.sum).map((a) => a.sum!.field.fieldPath)).size > 1) {
+        return json({ error: { code: 400, message: `The query requires an index. You can create it here: https://console.firebase.google.com/v1/r/project/${opts.projectId}/firestore/indexes?create_composite=abc`, status: 'FAILED_PRECONDITION' } }, 400);
+      }
+      if (aggregationDown.has(q.from[0].collectionId)) return json({ error: { code: 500, message: 'internal', status: 'INTERNAL' } }, 500);
       const docs = collectionDocs(q.from[0].collectionId)
         .map((r) => decodeFields(r.doc.fields))
         .filter((d) => filters.every((f) => matches(d, f)));
@@ -909,6 +918,7 @@ export function createFakeCloud(opts: { projectId: string; certPem: string; kid:
     gatewayStatus,
     gatewayAmounts,
     missingIndexes,
+    aggregationDown,
     push: pushState,
     authUsers,
     provider,

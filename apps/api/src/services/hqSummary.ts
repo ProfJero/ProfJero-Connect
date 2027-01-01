@@ -43,7 +43,8 @@ export interface HqSales {
 export interface HqStatus {
   at: string;
   wallets: Array<{ name: string; balance: number | null; unit: 'GHS' | 'credits'; low: boolean; checkedAt: string | null }>;
-  smsUnits: { withArkesel: number | null; heldByCustomers: number };
+  /** heldByCustomers is null when the database couldn't add it up this time. */
+  smsUnits: { withArkesel: number | null; heldByCustomers: number | null };
   openRefunds: { data: number; checkers: number; owedByProviders: number };
   heldOrders: { data: number; checkers: number };
   alerts: Array<{ level: 'error' | 'warning' | 'info'; title: string }>;
@@ -130,10 +131,29 @@ export function hqAlertTitle(a: { id: string; type: string; count: number }): st
 
 const level = (v: unknown): 'error' | 'warning' | 'info' => (v === 'error' || v === 'warning' ? v : 'info');
 
+/**
+ * SMS units held by customers: available + reserved over every wallet.
+ * One sum per field: Firestore needs a composite index to sum two fields in
+ * one query (the 1 Jan 2027 outage). If either sum fails the figure is
+ * unknown (null) rather than failing the whole status part.
+ */
+async function unitsHeldByCustomers(env: Env): Promise<number | null> {
+  try {
+    const [a, r] = await Promise.all([
+      firestoreSum(env, 'wallets', [], ['availableUnits']),
+      firestoreSum(env, 'wallets', [], ['reservedUnits']),
+    ]);
+    return Math.round(a.availableUnits + r.reservedUnits);
+  } catch (err) {
+    console.error('[hq] SMS units sum failed:', String(err).slice(0, 200));
+    return null;
+  }
+}
+
 export async function buildHqStatus(env: Env, now = new Date()): Promise<HqStatus> {
-  const [wallets, units, heldData, heldCheckers, owed, snap] = await Promise.all([
+  const [wallets, heldByCustomers, heldData, heldCheckers, owed, snap] = await Promise.all([
     getWallets(env),
-    firestoreSum(env, 'wallets', [], ['availableUnits', 'reservedUnits']),
+    unitsHeldByCustomers(env),
     firestoreCount(env, 'dataOrders', [{ field: 'orderStatus', op: 'EQUAL', value: 'on_hold' }]),
     firestoreCount(env, 'checkerOrders', [{ field: 'orderStatus', op: 'EQUAL', value: 'on_hold' }]).catch(() => 0),
     listProviderRefundsDue(env).catch(() => []),
@@ -152,7 +172,7 @@ export async function buildHqStatus(env: Env, now = new Date()): Promise<HqStatu
     })),
     smsUnits: {
       withArkesel: typeof arkesel?.balance === 'number' ? arkesel.balance : null,
-      heldByCustomers: Math.round(units.availableUnits + units.reservedUnits),
+      heldByCustomers,
     },
     openRefunds: { data: countOf('data_refunds_failed'), checkers: countOf('checker_refunds_failed'), owedByProviders: owed.length },
     heldOrders: { data: heldData, checkers: heldCheckers },
