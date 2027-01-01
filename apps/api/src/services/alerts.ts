@@ -43,6 +43,12 @@ export function resetAlertsCache(): void {
   sharedDropped = Date.now();
 }
 
+/** For tests: forget this server's copy only (as on another server), keeping the shared one. */
+export function resetAlertsMemoryForTests(): void {
+  alertsCache = null;
+  alertsBuiltAt = 0;
+}
+
 /**
  * Read state is per admin: `reads` maps an alert id to the newest event the
  * admin had seen when they marked it read. If the problem gets worse (a newer
@@ -82,6 +88,28 @@ export async function getAlertsSnapshot(env: Env, maxAgeMs = 60 * 60_000): Promi
     alertsCache = await sharedAlerts(env);
   }
   return { at: new Date(alertsBuiltAt || alertsCache.at).toISOString(), alerts: alertsCache.alerts };
+}
+
+/**
+ * The last saved copy of the bell's alerts (this server's memory, else the
+ * shared KV copy), at most an hour old, without ever building it. null when
+ * there is none. Used where building them would cost too many requests.
+ */
+export async function getSavedAlerts(env: Env, maxAgeMs = 60 * 60_000): Promise<{ at: string; alerts: Array<Omit<AdminAlert, 'unread'>> } | null> {
+  const builtAt = alertsBuiltAt || alertsCache?.at || 0;
+  // resetAlertsCache clears this copy itself, so it needs no drop check.
+  if (alertsCache && builtAt && Date.now() - builtAt < maxAgeMs) {
+    return { at: new Date(builtAt).toISOString(), alerts: alertsCache.alerts };
+  }
+  try {
+    const hit = env.CACHE ? ((await env.CACHE.get(SHARED_KEY, 'json')) as { at: number; alerts: Array<Omit<AdminAlert, 'unread'>> } | null) : null;
+    if (hit && Date.now() - hit.at < maxAgeMs && !(sharedDropped && hit.at <= sharedDropped)) {
+      return { at: new Date(hit.at).toISOString(), alerts: hit.alerts };
+    }
+  } catch (err) {
+    console.error('[alerts] shared cache read failed:', err);
+  }
+  return null;
 }
 
 /**
