@@ -50,6 +50,7 @@ import { subrequestsLeft, withReserve } from '../lib/subrequests';
 import { constantTimeEqual, hmacSha256Hex } from '../providers/data/http';
 import { initializeTransaction, refundTransaction, verifyTransaction } from '../providers/paystackClient';
 import { sendAutoSms, checkerPinSms, checkerReturnedSms } from './autoSms';
+import { logSend } from '../lib/sendLog';
 import { buyChecker, getChecker, idataghConfigured, type CheckerPurchaseResult } from '../providers/vas/idatagh';
 import { notifyAdmins, notifyAdminsBySms } from './adminNotify';
 import { resetAlertsCache } from './alerts';
@@ -644,6 +645,13 @@ export async function fulfilCheckerOrder(env: Env, orderId: string, trigger: str
     if (!slot.ok) { outcome = 'blocked'; detail = slot.reason === 'paused' ? 'iDataGH requests are paused.' : 'iDataGH request limit for this minute reached.'; break; }
     const t0 = Date.now();
     const r = await buyChecker(env, { exam: order.exam, clientReference: line.clientReference, phone: checkers.sendPhoneToSupplier ? localNumber(order.phone) : null });
+    logSend({
+      service: 'checker', ref: displayOrderRef(order), provider: 'idatagh', trigger,
+      result: r.kind === 'bought' ? (r.duplicate ? 'bought_repeat' : 'bought') : r.kind === 'unavailable' ? `unavailable:${r.code}` : r.kind,
+      httpStatus: r.kind === 'bought' ? 200 : r.kind === 'busy' ? 409 : (r as { status?: number | null }).status ?? null,
+      costGhs: r.kind === 'bought' ? r.costGhs : null,
+      ms: Date.now() - t0,
+    });
     await logSupplierCall(env, {
       kind: 'purchase',
       orderId: order.id,

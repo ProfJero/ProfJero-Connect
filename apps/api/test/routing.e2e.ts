@@ -266,6 +266,29 @@ await step('an order goes to the first provider in priority order, with our refe
   assert.equal((o.routing as { chosen: string }).chosen, 'ordermart');
 });
 
+await step('every provider send logs one short line: order reference, provider and result, never the phone number', async () => {
+  const { sendLogLine } = await import('../src/lib/sendLog');
+  assert.equal(
+    sendLogLine({ service: 'data', ref: 'PJD-2701-0002', provider: 'dataplug', attempt: 1, trigger: 'payment', result: 'accepted', status: 'processing', httpStatus: 200, costGhs: 3.89, ms: 812.4 }),
+    '[send] data PJD-2701-0002 provider=dataplug attempt=1 trigger=payment result=accepted status=processing http=200 cost=3.89 ms=812',
+  );
+  assert.doesNotMatch(sendLogLine({ service: 'data', ref: '0241234567 x', provider: 'a b', result: 'rejected: 0241234567', ms: 1 }), /0241234567|rejected: /);
+  const lines: string[] = [];
+  const orig = console.log;
+  console.log = (...a: unknown[]) => { const t = a.map(String).join(' '); if (t.startsWith('[send]')) lines.push(t); else orig(...a); };
+  let id = '';
+  try {
+    cloud.ordermart.mode = 'processing';
+    id = await buyAndPay('mtn_1gb', '0241234577');
+  } finally {
+    console.log = orig;
+  }
+  const o = order(id);
+  assert.equal(lines.length, 1, lines.join('\n'));
+  assert.match(lines[0], new RegExp(`^\\[send\\] data ${String(o.ref ?? id).replace(/[-]/g, '\\-')} provider=ordermart attempt=1 trigger=\\S+ result=accepted status=processing http=20[01] cost=3\\.90 ms=\\d+$`));
+  assert.doesNotMatch(lines[0], /0241234577|233241234577/);
+});
+
 await step('a signed webhook delivers it; repeats, forged, stale and wrong-path events change nothing', async () => {
   cloud.ordermart.mode = 'processing';
   const id = await buyAndPay('mtn_1gb', '0241234502');
