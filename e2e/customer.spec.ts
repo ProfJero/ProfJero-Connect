@@ -1130,8 +1130,9 @@ test.describe('customer app', () => {
       await expect(line).toHaveText('Usually delivered in 11–34 minutes right now.');
       await expect(line).toHaveAttribute('data-tone', 'green');
       await page.getByRole('tab', { name: /^Telecel/ }).click();
-      await expect(line).toHaveText('Deliveries are a little slower than usual: usually 40–90 minutes.');
-      await expect(line).toHaveAttribute('data-tone', 'amber');
+      // Only the time estimate: no "slower"/"delayed" notice from the provider's feed.
+      await expect(line).toHaveText('Usually delivered in 40–90 minutes right now.');
+      await expect(line).toHaveAttribute('data-tone', 'green');
       // Never the provider's own words or name.
       const body = await page.locator('main').innerText();
       expect(body).not.toMatch(/PORTAL|TELECEL SLOW|DataPlug/i);
