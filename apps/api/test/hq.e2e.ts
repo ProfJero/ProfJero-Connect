@@ -12,7 +12,7 @@ import { createHarness, finish, section, step, type Harness } from './harness';
 import type { Env } from '../src/types/env';
 import { subrequestTrace } from '../src/lib/subrequests';
 import { setUsageMode, quotaDay } from '../src/lib/usage';
-import { resetAlertsCache } from '../src/services/alerts';
+import { getAlertsSnapshot, resetAlertsCache } from '../src/services/alerts';
 import { buildHqSales, hasPersonalData, hqAlertTitle, resetHqCache } from '../src/services/hqSummary';
 import { resetHqFailures } from '../src/routers/hq';
 
@@ -85,6 +85,8 @@ const h = await createHarness();
 await h.seedAdmin('root', 'super_admin');
 const root = await h.token('root', 'root@ops.example');
 const reset = () => { resetHqCache(); resetHqFailures(); resetAlertsCache(); };
+/** The admin bell works the alerts out (as it does whenever an admin has the site open). */
+const bellBuildsAlerts = () => getAlertsSnapshot(h.env);
 
 await step('no key set on the Worker: the address is off (404), with or without a key', async () => {
   reset();
@@ -150,7 +152,7 @@ const SALES_SHAPE = (() => {
 })();
 const STATUS_SHAPE = {
   alerts: [{ level: 'string', title: 'string' }],
-  alertsAt: 'string', at: 'string', cached: 'boolean',
+  alertsAt: 'string', alertsAvailable: 'boolean', at: 'string', cached: 'boolean',
   heldOrders: { checkers: 'number', data: 'number' },
   openRefunds: { checkers: 'number', data: 'number', owedByProviders: 'number' },
   smsUnits: { heldByCustomers: 'number', withArkesel: 'number' },
@@ -162,6 +164,7 @@ let sales: any;
 let status: any;
 await step('both parts answer 200 with the key', async () => {
   reset();
+  await bellBuildsAlerts();
   sales = await h.call('GET', '/hq/summary?part=sales', { headers: auth(), env: ON });
   status = await h.call('GET', '/hq/summary?part=status', { headers: auth(), env: ON });
   assert.equal(sales.status, 200, JSON.stringify(sales.body));
@@ -203,6 +206,37 @@ await step('status figures: SMS units, held orders, refunds needing action', asy
   assert.equal(b.openRefunds.data, 1);
   assert.ok(b.alerts.some((a: any) => a.title === '1 paid data order on hold'));
   assert.ok(b.alerts.some((a: any) => a.title === '1 data refund needs action' && a.level === 'error'));
+});
+
+await step('SMS units are added up one field per query (summing two fields in one query needs an index Firestore does not have)', async () => {
+  // The fake Firestore refuses multi-field sums exactly as the real one did on 1 Jan 2027.
+  reset();
+  await bellBuildsAlerts();
+  const r = await h.call('GET', '/hq/summary?part=status', { headers: auth(), env: ON });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.smsUnits.heldByCustomers, 1000);
+});
+
+await step('if the SMS units sum fails, they show as unknown and wallets, refunds and alerts still load', async () => {
+  reset();
+  await bellBuildsAlerts();
+  h.cloud.aggregationDown.add('wallets');
+  const realError = console.error;
+  console.error = () => {};
+  try {
+    const r = await h.call('GET', '/hq/summary?part=status', { headers: auth(), env: ON });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.smsUnits.heldByCustomers, null, 'unknown, not 0');
+    assert.equal(r.body.smsUnits.withArkesel, 1840);
+    assert.ok(r.body.wallets.length > 0);
+    assert.equal(r.body.openRefunds.data, 1);
+    assert.deepEqual(r.body.heldOrders, { data: 1, checkers: 0 });
+    assert.ok(r.body.alerts.some((a: any) => a.title === '1 data refund needs action'));
+  } finally {
+    console.error = realError;
+    h.cloud.aggregationDown.delete('wallets');
+    reset();
+  }
 });
 
 await step('alert titles are fixed wording: a promotion name or a refund error never passes through', async () => {
@@ -303,8 +337,9 @@ const platform = (c: string) => c === 'usageDay' || c.startsWith('metrics');
 const writesOutside = (byCol: Map<string, { writes: number }>) => [...byCol].filter(([c]) => !platform(c)).reduce((t, [, v]) => t + v.writes, 0);
 const ownReads = (byCol: Map<string, { reads: number }>) => [...byCol].filter(([c]) => !platform(c)).reduce((t, [, v]) => t + v.reads, 0);
 
+const CAP = { sales: 35, status: 33 } as const;
 for (const part of ['sales', 'status'] as const) {
-  await step(`a full ${part} call: reads measured, at most 35 outside requests, nothing written`, async () => {
+  await step(`a full ${part} call${part === 'status' ? ' with no saved alerts (the worst case)' : ''}: reads measured, at most ${CAP[part]} outside requests, nothing written`, async () => {
     reset();
     h.cloud.resetUsage();
     const r = await h.call('GET', `/hq/summary?part=${part}`, { headers: auth(), env: ON });
@@ -312,20 +347,56 @@ for (const part of ['sales', 'status'] as const) {
     assert.equal(r.body.cached, false);
     const run = lastRun('/hq/summary')!;
     measured[part] = { reads: ownReads(h.cloud.usage.byCollection), requests: run.count, writes: writesOutside(h.cloud.usage.byCollection) };
-    if (run.count > 35) console.log(run.urls?.join('\n'));
-    assert.ok(run.count <= 35, `${part}: ${run.count} outside requests`);
+    if (run.count > CAP[part]) console.log(run.urls?.join('\n'));
+    assert.ok(run.count <= CAP[part], `${part}: ${run.count} outside requests`);
+    if (part === 'status') {
+      // The alerts were skipped rather than worked out here, and said so.
+      assert.equal(r.body.alertsAvailable, false);
+      assert.deepEqual(r.body.alerts, []);
+      assert.equal(r.body.alertsAt, null);
+      assert.equal(r.body.openRefunds.data, null, 'unknown, not 0');
+      assert.equal(r.body.openRefunds.checkers, null);
+      // Everything else still loads.
+      assert.equal(r.body.smsUnits.heldByCustomers, 1000);
+      assert.deepEqual(r.body.heldOrders, { data: 1, checkers: 0 });
+      assert.ok(r.body.wallets.length > 0);
+      assert.equal(typeof r.body.openRefunds.owedByProviders, 'number');
+    }
     assert.equal(measured[part].writes, 0, `${part} wrote ${measured[part].writes}`);
   });
 }
 
 await step('status with the bell\'s alerts already worked out (the usual case): far fewer requests', async () => {
   resetHqCache();
+  await bellBuildsAlerts();
   h.cloud.resetUsage();
   const r = await h.call('GET', '/hq/summary?part=status', { headers: auth(), env: ON });
   assert.equal(r.status, 200);
   const run = lastRun('/hq/summary')!;
   measured['status (alerts already worked out)'] = { reads: ownReads(h.cloud.usage.byCollection), requests: run.count, writes: writesOutside(h.cloud.usage.byCollection) };
   assert.ok(run.count <= 15, `${run.count} requests`);
+  assert.equal(r.body.alertsAvailable, true);
+  assert.ok(r.body.alerts.length > 0);
+  assert.equal(r.body.openRefunds.data, 1);
+});
+
+await step('the bell\'s alerts saved by another server (KV) are used, and never worked out by the summary', async () => {
+  const { binding, kv } = memKv();
+  const env = { ...ON, CACHE: binding };
+  reset();
+  await new Promise((r) => setTimeout(r, 5)); // the bell builds after the reset, not in the same millisecond
+  await getAlertsSnapshot({ ...h.env, CACHE: binding } as Env); // the bell on another server
+  assert.ok(kv.has('alerts:v1'));
+  const saved = kv.get('alerts:v1');
+  resetHqCache();
+  // This server's memory is empty: only the KV copy is there.
+  const { resetAlertsMemoryForTests } = await import('../src/services/alerts');
+  resetAlertsMemoryForTests();
+  const r = await h.call('GET', '/hq/summary?part=status', { headers: auth(), env });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.alertsAvailable, true);
+  assert.ok(r.body.alerts.length > 0);
+  assert.equal(kv.get('alerts:v1'), saved, 'the summary did not rebuild the alerts');
 });
 
 await step('a second call within the hour: 0 database reads (memory), and from another server (KV) also 0', async () => {

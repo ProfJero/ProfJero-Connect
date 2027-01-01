@@ -3,7 +3,7 @@ import { firestoreCount, firestoreSum } from '../lib/firestore';
 import { lowUsageMode, quotaExhaustedNow } from '../lib/usage';
 import { getPeriodReports, type ProfitReport } from './profitReport';
 import { getWallets } from './businessOverview';
-import { getAlertsSnapshot } from './alerts';
+import { getSavedAlerts } from './alerts';
 import { listProviderRefundsDue } from './dataRouting';
 
 /**
@@ -43,11 +43,19 @@ export interface HqSales {
 export interface HqStatus {
   at: string;
   wallets: Array<{ name: string; balance: number | null; unit: 'GHS' | 'credits'; low: boolean; checkedAt: string | null }>;
-  smsUnits: { withArkesel: number | null; heldByCustomers: number };
-  openRefunds: { data: number; checkers: number; owedByProviders: number };
+  /** heldByCustomers is null when the database couldn't add it up this time. */
+  smsUnits: { withArkesel: number | null; heldByCustomers: number | null };
+  /** data and checkers come from the bell's alerts: null when alertsAvailable is false. */
+  openRefunds: { data: number | null; checkers: number | null; owedByProviders: number };
   heldOrders: { data: number; checkers: number };
   alerts: Array<{ level: 'error' | 'warning' | 'info'; title: string }>;
-  alertsAt: string;
+  /**
+   * false when the bell's alerts have not been worked out in the last hour:
+   * working them out here could take more than 33 outside requests, so the
+   * summary skips them. Then alerts is [] and alertsAt is null.
+   */
+  alertsAvailable: boolean;
+  alertsAt: string | null;
 }
 
 export type HqReply<T> = T & { cached: boolean; stale: boolean };
@@ -130,16 +138,35 @@ export function hqAlertTitle(a: { id: string; type: string; count: number }): st
 
 const level = (v: unknown): 'error' | 'warning' | 'info' => (v === 'error' || v === 'warning' ? v : 'info');
 
+/**
+ * SMS units held by customers: available + reserved over every wallet.
+ * One sum per field: Firestore needs a composite index to sum two fields in
+ * one query (the 1 Jan 2027 outage). If either sum fails the figure is
+ * unknown (null) rather than failing the whole status part.
+ */
+async function unitsHeldByCustomers(env: Env): Promise<number | null> {
+  try {
+    const [a, r] = await Promise.all([
+      firestoreSum(env, 'wallets', [], ['availableUnits']),
+      firestoreSum(env, 'wallets', [], ['reservedUnits']),
+    ]);
+    return Math.round(a.availableUnits + r.reservedUnits);
+  } catch (err) {
+    console.error('[hq] SMS units sum failed:', String(err).slice(0, 200));
+    return null;
+  }
+}
+
 export async function buildHqStatus(env: Env, now = new Date()): Promise<HqStatus> {
-  const [wallets, units, heldData, heldCheckers, owed, snap] = await Promise.all([
+  const [wallets, heldByCustomers, heldData, heldCheckers, owed, snap] = await Promise.all([
     getWallets(env),
-    firestoreSum(env, 'wallets', [], ['availableUnits', 'reservedUnits']),
+    unitsHeldByCustomers(env),
     firestoreCount(env, 'dataOrders', [{ field: 'orderStatus', op: 'EQUAL', value: 'on_hold' }]),
     firestoreCount(env, 'checkerOrders', [{ field: 'orderStatus', op: 'EQUAL', value: 'on_hold' }]).catch(() => 0),
     listProviderRefundsDue(env).catch(() => []),
-    getAlertsSnapshot(env),
+    getSavedAlerts(env),
   ]);
-  const countOf = (type: string) => snap.alerts.filter((a) => a.type === type).reduce((t, a) => t + (Number(a.count) || 0), 0);
+  const countOf = (type: string): number | null => !snap ? null : snap.alerts.filter((a) => a.type === type).reduce((t, a) => t + (Number(a.count) || 0), 0);
   const arkesel = wallets.find((w) => w.unit === 'credits');
   return {
     at: now.toISOString(),
@@ -152,12 +179,13 @@ export async function buildHqStatus(env: Env, now = new Date()): Promise<HqStatu
     })),
     smsUnits: {
       withArkesel: typeof arkesel?.balance === 'number' ? arkesel.balance : null,
-      heldByCustomers: Math.round(units.availableUnits + units.reservedUnits),
+      heldByCustomers,
     },
     openRefunds: { data: countOf('data_refunds_failed'), checkers: countOf('checker_refunds_failed'), owedByProviders: owed.length },
     heldOrders: { data: heldData, checkers: heldCheckers },
-    alerts: snap.alerts.map((a) => ({ level: level(a.severity), title: hqAlertTitle({ id: String(a.id), type: String(a.type), count: Number(a.count) }) })),
-    alertsAt: snap.at,
+    alerts: (snap?.alerts ?? []).map((a) => ({ level: level(a.severity), title: hqAlertTitle({ id: String(a.id), type: String(a.type), count: Number(a.count) }) })),
+    alertsAvailable: snap !== null,
+    alertsAt: snap?.at ?? null,
   };
 }
 
