@@ -29,6 +29,7 @@ import { SettingsPage } from './features/settings/SettingsPage';
 import { SendSmsPage } from './features/send-sms/SendSmsPage';
 import { DataBundlesPage } from './features/providers/DataBundlesPage';
 import { DataOrdersPage } from './features/providers/DataOrdersPage';
+import { ComplaintsPage } from './features/providers/ComplaintsPage';
 import { CheckerSuppliersPage } from './features/providers/CheckerSuppliersPage';
 import { AirtimeSuppliersPage } from './features/providers/AirtimeSuppliersPage';
 import { RedirectKeepQuery } from './components/RedirectKeepQuery';
@@ -71,6 +72,7 @@ export default function App() {
                   path="/providers/data/orders"
                   element={<DataOrdersPage />}
                 />
+                <Route path="/providers/data/complaints" element={<ComplaintsPage />} />
                 <Route path="/providers/data" element={<DataProvidersPage />} />
                 <Route path="/providers/checkers" element={<CheckerSuppliersPage />} />
                 <Route path="/providers/airtime" element={<AirtimeSuppliersPage />} />

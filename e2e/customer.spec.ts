@@ -290,6 +290,57 @@ test.describe('customer app', () => {
     await expect(page.getByRole('link', { name: /Buy data/ }).last()).toBeVisible();
   });
 
+  test('report a problem on a delivered data order; the team sees it in admin Complaints', async ({ page }) => {
+    await customerSignup(page, 'Complaint Buyers Ltd');
+    await page.goto(`${CUSTOMER_URL}/services/data`);
+    await page.getByLabel('Phone number').fill('0241239876');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    const [checkout] = await Promise.all([
+      page.waitForRequest((r) => r.url().includes('checkout.example')),
+      page.getByRole('button', { name: 'Pay GH₵4.60' }).click(),
+    ]);
+    const reference = checkout.url().split('/').pop()!;
+    await page.waitForURL(/checkout\.example/);
+    await fetch(`${API}/__test/paid`);
+    await page.goto(`${CUSTOMER_URL}/services/data/complete?reference=${reference}`);
+    await expect(page.getByRole('heading', { name: 'Data delivered' })).toBeVisible({ timeout: 15_000 });
+    const panel = page.getByTestId('report-problem');
+    await panel.getByRole('button', { name: /Didn’t get it\? Report a problem/ }).click();
+    await expect(panel.getByText(/check the data balance/)).toBeVisible();
+    const send = panel.getByRole('button', { name: 'Send report' });
+    await expect(send).toBeDisabled();
+    await panel.getByRole('radio', { name: 'I received less than I paid for' }).check();
+    await panel.getByLabel('Tell us more').fill('Only part of the bundle showed on my balance.');
+    await send.click();
+    const status = page.getByTestId('complaint-status');
+    await expect(status.getByRole('heading', { name: 'Your report' })).toBeVisible();
+    await expect(status.getByText('Only part of the bundle showed on my balance.')).toBeVisible();
+    await expect(status.getByText(/dataplug|ordermart|elite/i)).toHaveCount(0);
+    // Reload: the report is still there, and there's no second "Report a problem".
+    await page.reload();
+    await expect(page.getByTestId('complaint-status')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('report-problem')).toHaveCount(0);
+
+    // Admin: the complaint is listed and can be answered and closed.
+    const orderUrl = page.url();
+    const admin = page;
+    await adminLogin(admin);
+    await admin.goto(`${ADMIN_URL}/providers/data/complaints`);
+    const card = admin.getByTestId('complaint-card').filter({ hasText: 'Only part of the bundle showed on my balance.' });
+    await expect(card).toBeVisible({ timeout: 15_000 });
+    await expect(card.getByText('Received less')).toBeVisible();
+    await card.getByLabel('Reply to the customer').fill('We are checking this with the network now.');
+    await card.getByRole('button', { name: 'Send' }).click();
+    await expect(card.getByText('We are checking this with the network now.')).toBeVisible();
+    await card.getByLabel('Outcome note').fill('Network confirms the bundle was delivered in full.');
+    await card.getByRole('button', { name: 'Save outcome' }).click();
+    await admin.getByRole('tab', { name: 'Resolved' }).click();
+    await expect(admin.getByTestId('complaint-card').filter({ hasText: 'Only part of the bundle' }).getByText('Network confirms it was delivered')).toBeVisible();
+    await page.goto(orderUrl);
+    await expect(page.getByTestId('complaint-status').getByText('We are checking this with the network now.')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('complaint-status').getByText(/The network confirms the data was delivered/)).toBeVisible();
+  });
+
   test('buy a data bundle: number → network detected → bundle → pay → delivered', async ({ page }) => {
     await customerSignup(page, 'Data Buyers Ltd');
     await page.goto(`${CUSTOMER_URL}/services/data`);

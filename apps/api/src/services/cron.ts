@@ -185,6 +185,14 @@ export async function runQuarterHourSlot(env: Env, slot: number, opts: { low?: b
     case 6: await runBalanceRefresh(env); await runSupplierBalance(env); break;
     case 7: {
       await checkIncidents(env);
+      // "Report a problem" complaints: provider answers, retries, the no-answer alert (1 read when none are open).
+      try {
+        const { runComplaintChecks } = await import('./complaints');
+        const r = await runComplaintChecks(env);
+        if (r.open) console.log(`[cron] complaints: open=${r.open} checked=${r.checked} alerted=${r.alerted}`);
+      } catch (err) {
+        console.error('[cron] complaint checks failed:', jobErrorSummary(err));
+      }
       // Orders marked delivered on the customer's word: ask the provider until it confirms (or alert on a failure).
       try {
         const { checkManualDeliveries } = await import('./dataOrders');

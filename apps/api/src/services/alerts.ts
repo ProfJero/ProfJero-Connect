@@ -155,10 +155,11 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       getProviderGuardState(env),
       listRefundsNeedingAction(env, 50),
     ]);
-  const [otherGuards, providerRefundsDue, longWaits] = await Promise.all([
+  const [otherGuards, providerRefundsDue, longWaits, complaints] = await Promise.all([
     Promise.all((['ordermart', 'dataplug'] as const).map(async (id) => ({ id, g: await getProviderGuardState(env, id) }))),
     listProviderRefundsDue(env).catch(() => []),
     listLongVerificationWaits(env, settings.dataRouting.verificationAlertDays ?? 14).catch(() => []),
+    import('./complaints').then((m) => m.complaintAlertCounts(env, settings.dataRouting.complaintAlertHours ?? 48)).catch(() => null),
   ]);
   // Results checkers: paid but not delivered, needing a person, failed refunds; the supplier's state.
   const [checkersHeld, checkersReview, supplier, checkersSmsFailed] = await Promise.all([
@@ -266,6 +267,25 @@ async function buildAlerts(env: Env): Promise<Array<Omit<AdminAlert, 'unread'>>>
       link: '/providers/data/orders?filter=refunds',
       count: failedRefunds.length,
       latestAt: newest(failedRefunds.map((o) => o.updatedAt)),
+    });
+  }
+
+  // "Report a problem" complaints needing our team, or with no answer for too long.
+  if (complaints && (complaints.needsTeam > 0 || complaints.overdue > 0)) {
+    const n = Math.max(complaints.needsTeam, complaints.overdue);
+    const parts = [
+      complaints.needsTeam ? `${plural(complaints.needsTeam, 'complaint')} to handle (no provider API, or the customer replied)` : null,
+      complaints.overdue ? `${plural(complaints.overdue, 'complaint')} with no answer for ${settings.dataRouting.complaintAlertHours ?? 48} hours` : null,
+    ].filter(Boolean);
+    alerts.push({
+      id: 'data_complaints',
+      type: 'data_complaints',
+      severity: complaints.overdue ? 'error' : 'warning',
+      title: `${plural(n, 'customer complaint')} need${n === 1 ? 's' : ''} attention`,
+      body: `${parts.join('; ')}. Open Data orders → Complaints.`,
+      link: '/providers/data/complaints',
+      count: n,
+      latestAt: complaints.latestAt ?? new Date().toISOString(),
     });
   }
 

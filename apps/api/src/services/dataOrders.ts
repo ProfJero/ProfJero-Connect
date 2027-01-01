@@ -128,6 +128,7 @@ export function toCustomerOrder(o: DataOrder): CustomerDataOrder {
     paidAt: o.paymentConfirmedAt,
     completedAt: o.completedAt,
     createdAt: o.createdAt,
+    ...(o.complaintOpen ? { complaintOpen: true } : {}),
   };
 }
 
@@ -1554,6 +1555,11 @@ async function applyDataProviderWebhook(env: Env, provider: DataProviderId, ev: 
     for (const o of verifying) await logOrderEvent(env, o.id, 'approved', 'MTN approved the number. DataPlug delivers the waiting order.');
     return { matched: verifying.length > 0, ignored: verifying.length ? undefined : 'number event', ...(verifying[0] ? { orderId: verifying[0].id, orderStatus: verifying[0].orderStatus } : {}) };
   }
+  if (ev.complaint) {
+    const { handleComplaintWebhook } = await import('./complaints');
+    const r = await handleComplaintWebhook(env, ev.complaint.complaintId);
+    return r.matched ? { matched: true, orderId: r.orderId, ignored: 'complaint update' } : { matched: false, ignored: 'complaint update (unknown complaint)' };
+  }
   const st = ev.status;
   if (!st) return { matched: false, ignored: `event ${ev.type}` };
   let attempt = ev.reference ? await findAttemptByReference(env, provider, ev.reference) : null;
@@ -1564,6 +1570,18 @@ async function applyDataProviderWebhook(env: Env, provider: DataProviderId, ev: 
   const result = (ignored?: string) => ({ matched: true, orderId: order.id, orderStatus: order.orderStatus, ...(ignored ? { ignored } : {}) });
 
   if (st.at && attempt.lastEventAt && st.at < attempt.lastEventAt) return result('older than the last event applied');
+  if (attempt.status === 'delivered' && order.complaintOpen) {
+    // A delivered order someone reported: the provider's answer to the report.
+    const { applyReportFromOrderEvent, providerRefundedDeliveredOrder } = await import('./complaints');
+    if (provider === 'ordermart' && (ev.report || st.refunded === true)) {
+      await applyReportFromOrderEvent(env, order, ev.report ?? null, st.refunded === true);
+      return result('complaint report update');
+    }
+    if (provider === 'dataplug' && (st.refunded === true || st.state === 'failed')) {
+      await providerRefundedDeliveredOrder(env, order, DATA_PROVIDER_NAMES[provider]);
+      return result('refunded after a complaint');
+    }
+  }
   if (FINAL_ATTEMPT.has(attempt.status)) {
     if (attempt.status === 'failed' && st.refunded === true && attempt.providerRefunded !== true) {
       await updateAttempt(env, attempt.id, { providerRefunded: true, providerRefundedAt: new Date().toISOString() });
@@ -1778,7 +1796,7 @@ export async function refundDataOrderByAdmin(env: Env, orderId: string, actor = 
   if (order.paymentStatus !== 'paid') throw new DomainError('Only paid orders can be refunded.', 409);
   // Before refunding an order the provider accepted (or may have, after a
   // lost reply), make sure the network didn't deliver it.
-  if (lastAttemptMayDeliver(order) || order.needsReview) {
+  if ((lastAttemptMayDeliver(order) || order.needsReview) && !order.providerConfirmedNotReceived) {
     let delivered: Awaited<ReturnType<typeof deliveredOnProvider>>;
     try {
       delivered = await deliveredOnProvider(env, order, actor);

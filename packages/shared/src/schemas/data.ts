@@ -185,6 +185,10 @@ export const DataOrderSchema = z.object({
     .optional(),
   /** Marked delivered by an operator on the customer's word (provider hadn't confirmed). */
   manualDelivery: z.object({ by: z.string(), at: z.string(), note: z.string() }).nullable().optional(),
+  /** A "Report a problem" complaint exists on this order. */
+  complaintOpen: z.boolean().optional(),
+  /** The provider confirmed (after a complaint) that the data didn't arrive, and refunded us. */
+  providerConfirmedNotReceived: z.boolean().optional(),
   /** Still asking the provider to confirm a manual delivery. */
   providerConfirmPending: z.boolean().optional(),
   providerConfirmedAt: z.string().nullable().optional(),
@@ -223,6 +227,8 @@ export const CustomerDataOrderSchema = z.object({
   paidAt: z.string().nullable(),
   completedAt: z.string().nullable(),
   createdAt: z.string(),
+  /** A "Report a problem" complaint exists on this order. */
+  complaintOpen: z.boolean().optional(),
 });
 export type CustomerDataOrder = z.infer<typeof CustomerDataOrderSchema>;
 

@@ -85,6 +85,8 @@ function parse(id: string, d: Record<string, unknown>): DataOrder {
     verifySms: (d.verifySms as DataOrder['verifySms']) ?? null,
     verifySmsPending: d.verifySmsPending === true,
     manualDelivery: (d.manualDelivery as { by: string; at: string; note: string } | null) ?? null,
+    complaintOpen: d.complaintOpen === true,
+    providerConfirmedNotReceived: d.providerConfirmedNotReceived === true,
     providerConfirmPending: d.providerConfirmPending === true,
     providerConfirmedAt: (d.providerConfirmedAt as string | null) ?? null,
     manualDeliveryDisputed: (d.manualDeliveryDisputed as { at: string; providerStatus: string } | null) ?? null,

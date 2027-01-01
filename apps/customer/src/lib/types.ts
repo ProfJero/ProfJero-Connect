@@ -206,7 +206,7 @@ export interface CustomerApiKey {
 
 // ── Notifications ───────────────────────────────────────────────────
 
-export type NotificationType = 'payment' | 'sender_id' | 'low_balance' | 'sms' | 'api_key' | 'account';
+export type NotificationType = 'payment' | 'sender_id' | 'low_balance' | 'sms' | 'api_key' | 'account' | 'data';
 export type NotificationSeverity = 'success' | 'info' | 'warning' | 'error';
 
 export interface CustomerNotification {
@@ -295,4 +295,6 @@ export interface DataOrder {
   paidAt: string | null;
   completedAt: string | null;
   createdAt: string;
+  /** A "Report a problem" complaint exists on this order. */
+  complaintOpen?: boolean;
 }

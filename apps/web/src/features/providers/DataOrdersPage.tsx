@@ -304,6 +304,9 @@ export function DataOrdersPage() {
           <Link to="/providers/data/bundles" className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 transition">
             Bundles
           </Link>
+          <Link to="/providers/data/complaints" className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 transition">
+            Complaints
+          </Link>
           <Link to="/providers" className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 transition">
             <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2.5} /> Providers
           </Link>

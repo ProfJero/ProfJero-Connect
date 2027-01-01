@@ -15,6 +15,7 @@ import type { DataOrder } from '../../lib/types';
 import { NightNoticeBanner, useNightNotice } from '../../components/NightNotice';
 import { DeliveryEstimateLine, useDeliveryEstimates } from '../../components/DeliveryEstimate';
 import { RefChip } from '../../components/ui/RefChip';
+import { ReportProblem } from './ReportProblem';
 
 const FINAL = new Set(['delivered', 'refunded']);
 
@@ -254,6 +255,8 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
           <RefChip shortRef={order.ref ?? order.id} fullId={order.id} align="right" />
         </dd>
       </dl>
+
+      {(delivered || order.orderStatus === 'failed' || order.orderStatus === 'refunded') && <ReportProblem orderId={order.id} apiBase={apiBase} delivered={delivered || Boolean(order.complaintOpen)} />}
 
       {paid && <WhatsAppChannelRow />}
 

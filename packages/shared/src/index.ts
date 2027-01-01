@@ -37,3 +37,4 @@ export * from './lib/business';
 export * from './lib/nightNotice';
 export * from './lib/seasonArt';
 export * from './schemas/adminPush';
+export * from './schemas/complaints';

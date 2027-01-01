@@ -69,6 +69,7 @@ import {
 import { providerActivity } from '../services/dataProviderActivity';
 import { resetAlertsCache } from '../services/alerts';
 import { adminDataProvidersRouter } from './adminDataProviders';
+import { adminComplaintsRouter } from './adminComplaints';
 
 export const adminProvidersRouter = new Hono<{
   Bindings: Env;
@@ -169,6 +170,7 @@ adminProvidersRouter.post(
 
 // Multi-provider routing (OrderMart / DataPlug / EliteDataGH).
 adminProvidersRouter.route('/data/routing', adminDataProvidersRouter);
+adminProvidersRouter.route('/data/complaints', adminComplaintsRouter);
 
 // --- GET /admin/providers/data/balance ---
 // Fetches the current EliteData wallet balance. Doesn't require a

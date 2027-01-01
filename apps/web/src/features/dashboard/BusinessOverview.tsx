@@ -310,6 +310,7 @@ const ACTION_GROUPS: Array<{ id: string; label: string; types: string[]; ids?: s
   { id: 'review', label: 'Needs attention', types: ['data_orders_review', 'checker_orders_review', 'data_delivery_disputed'], link: '/providers/data/orders?filter=review' },
   { id: 'refunds', label: 'Failed refunds', types: ['data_refunds_failed', 'checker_refunds_failed'], link: '/providers/data/orders?filter=refunds' },
   { id: 'owed', label: 'Refunds owed by providers', types: ['data_provider_refunds_due'], link: '/providers/data/orders' },
+  { id: 'complaints', label: 'Customer complaints', types: ['data_complaints'], link: '/providers/data/complaints' },
   { id: 'texts', label: 'Checker texts not sent', types: ['checker_sms_failed'], link: '/checkers' },
   { id: 'paused', label: 'Providers stopped', types: ['data_provider_paused'], ids: ['checker_supplier_paused'], link: '/providers/data/providers' },
 ];

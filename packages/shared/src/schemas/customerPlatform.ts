@@ -206,6 +206,7 @@ export const NotificationTypeSchema = z.enum([
   'sms',
   'api_key',
   'account',
+  'data',
 ]);
 export type NotificationType = z.infer<typeof NotificationTypeSchema>;
 
