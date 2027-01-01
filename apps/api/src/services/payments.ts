@@ -1,4 +1,4 @@
-import { promoUseWrites, quoteCheckout, rejectBadCode, toOrderPromo, type OrderPromo } from './promotions';
+import { assertShownPrice, promoUseWrites, quoteCheckout, rejectBadCode, toOrderPromo, type OrderPromo } from './promotions';
 import {
   createPayment,
   getPaymentByReference,
@@ -44,7 +44,8 @@ export interface InitiateArgs {
   /** Customer checkouts: added to the gateway amount only. */
   serviceChargePercent?: number;
   /** Customer checkouts only: apply sale prices and this code (never on admin-started payments). */
-  promos?: { code?: string | null; viaApi: boolean };
+  /** expectedPricePesewas: the price the buyer was shown; only compared, never charged. */
+  promos?: { code?: string | null; viaApi: boolean; expectedPricePesewas?: number };
 }
 
 export interface InitiateResult {
@@ -129,6 +130,8 @@ export async function initiatePayment(
       amountPesewas = quote.effect.pricePesewas;
       units += quote.effect.bonusUnits;
     }
+    // Never charge a price the buyer wasn't shown.
+    assertShownPrice(args.promos.expectedPricePesewas, amountPesewas);
   }
 
   const reference = args.reference ?? newReference();

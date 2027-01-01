@@ -118,7 +118,7 @@ router.get('/promotions', async (c) => {
   return c.json({
     sales: live
       .filter((p) => p.kind === 'sale')
-      .map((p) => ({ id: p.id, name: p.name, badge: p.badge, discountType: p.discountType, value: p.value, service: p.service, networks: p.networks, bundleIds: p.bundleIds, minPurchaseGhs: p.minPurchaseGhs, endsAt: p.endsAt })),
+      .map((p) => ({ id: p.id, name: p.name, badge: p.badge, discountType: p.discountType, value: p.value, service: p.service, networks: p.networks, bundleIds: p.bundleIds, minPurchaseGhs: p.minPurchaseGhs, endsAt: p.endsAt, newCustomersOnly: p.newCustomersOnly })),
     codesAvailable: live.some((p) => p.kind === 'code'),
   });
 });

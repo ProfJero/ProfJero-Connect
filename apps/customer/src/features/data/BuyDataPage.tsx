@@ -5,8 +5,8 @@ import { detectGhanaNetwork } from '@profjero/shared/networks';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PaymentMethodSelector } from '../../components/add-funds/PaymentMethodSelector';
 import { api, ApiError, errorMessage, newIdempotencyKey } from '../../lib/api';
-import { PromoCodeField, SalePrice, type AppliedPromo } from '../../components/ui/PromoCodeField';
-import { usePromoCodesAvailable } from '../../lib/promotions';
+import { OfferLabel, PromoCodeField, SalePrice, type AppliedPromo } from '../../components/ui/PromoCodeField';
+import { offerFor, usePromoCodesAvailable, usePromoStanding } from '../../lib/promotions';
 import { classifyGateway, openCheckout, preloadCheckout, type PaymentCheck } from '../../lib/paystack';
 import { StillConfirming } from '../../components/checkout/StillConfirming';
 import { useApi } from '../../lib/useApi';
@@ -78,7 +78,15 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
   // One key per (bundle, number) so a double click or retry reuses the checkout.
   const [keyFor, setKeyFor] = useState<{ sig: string; key: string } | null>(null);
 
-  const bundles = useMemo(() => catalog.data?.bundles ?? [], [catalog.data]);
+  // Offers this customer can't have (new customers only, limit reached) show the normal price with a label.
+  const standing = usePromoStanding(!guest);
+  const bundles = useMemo<OfferBundle[]>(
+    () => (catalog.data?.bundles ?? []).map((b) => {
+      const o = offerFor(b.sale, standing);
+      return { ...b, sale: o.sale, offerLabel: o.label, offerBlocked: o.blocked };
+    }),
+    [catalog.data, standing],
+  );
   const networks = useMemo(() => {
     const present = new Set(bundles.map((b) => b.networkKey));
     return [...NETWORK_ORDER.filter((n) => present.has(n)), ...[...present].filter((n) => !NETWORK_ORDER.includes(n))];
@@ -365,6 +373,13 @@ export function BuyDataPage({ guest = false }: { guest?: boolean }) {
               {selectedBundle?.sale && !appliedPromo && (
                 <p className="mt-1 text-right text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">{selectedBundle.sale.badge ?? 'Offer'}: you save {formatGhs(selectedBundle.sellPriceGhs - selectedBundle.sale.priceGhs)}</p>
               )}
+              {selectedBundle?.offerLabel && !appliedPromo && (
+                <p className="mt-1 text-right text-[11px] text-slate-600 dark:text-slate-300" data-testid="offer-note">
+                  {selectedBundle.offerBlocked
+                    ? `The offer on this bundle is not available to you (${selectedBundle.offerLabel.toLowerCase()}), so the normal price applies.`
+                    : 'This offer is for new customers only. If you have bought before, the normal price applies.'}
+                </p>
+              )}
               {codesAvailable && (
                 <PromoCodeField item={selectedBundle ? { service: 'data', bundleId: selectedBundle.id } : null} applied={promo} onChange={setPromo} phone={validNumber ? normalizePhone(number) : undefined} />
               )}
@@ -509,7 +524,9 @@ function Row({ label, value, mono }: { label: string; value: string; mono?: bool
   );
 }
 
-function BundleCard({ bundle: b, selected, onSelect }: { bundle: DataBundle; selected: boolean; onSelect: () => void }) {
+type OfferBundle = DataBundle & { offerLabel: string | null; offerBlocked: boolean };
+
+function BundleCard({ bundle: b, selected, onSelect }: { bundle: OfferBundle; selected: boolean; onSelect: () => void }) {
   const gb = sizeGb(b.size);
   const perGb = gb && gb >= 1 ? (b.sale?.priceGhs ?? b.sellPriceGhs) / gb : null;
   return (
@@ -517,7 +534,7 @@ function BundleCard({ bundle: b, selected, onSelect }: { bundle: DataBundle; sel
       type="button"
       role="radio"
       aria-checked={selected}
-      aria-label={`${b.size} for ${formatGhs(b.sale?.priceGhs ?? b.sellPriceGhs)}${b.sale ? `, was ${formatGhs(b.sellPriceGhs)}` : ''}`}
+      aria-label={`${b.size} for ${formatGhs(b.sale?.priceGhs ?? b.sellPriceGhs)}${b.sale ? `, was ${formatGhs(b.sellPriceGhs)}` : ''}${b.offerLabel ? `, ${b.offerLabel.toLowerCase()}` : ''}`}
       onClick={onSelect}
       className={cn(
         'relative text-left rounded-xl border p-3.5 transition-all',
@@ -534,6 +551,7 @@ function BundleCard({ bundle: b, selected, onSelect }: { bundle: DataBundle; sel
       <span className="block text-xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">{b.size}</span>
       <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">{b.label}</span>
       {b.sale && <span className="inline-block mt-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-100">{b.sale.badge ?? 'Offer'}</span>}
+      {b.offerLabel && <OfferLabel label={b.offerLabel} blocked={b.offerBlocked} className="mt-1 ml-1" />}
       <SalePrice className="mt-1.5 block text-sm font-bold text-emerald-700 dark:text-emerald-300" priceGhs={b.sale?.priceGhs ?? b.sellPriceGhs} wasGhs={b.sale ? b.sellPriceGhs : null} />
       {perGb !== null && <span className="block text-[10px] text-slate-500 dark:text-slate-400">{formatGhs(perGb)} per GB</span>}
     </button>

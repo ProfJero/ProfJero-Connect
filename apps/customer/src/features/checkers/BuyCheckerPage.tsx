@@ -9,8 +9,8 @@ import { StillConfirming } from '../../components/checkout/StillConfirming';
 import { useApi } from '../../lib/useApi';
 import { useAuth } from '../../lib/auth';
 import { formatGhs } from '../../lib/format';
-import { PromoCodeField, SalePrice, type AppliedPromo } from '../../components/ui/PromoCodeField';
-import { usePromoCodesAvailable } from '../../lib/promotions';
+import { PromoCodeField, SalePrice, type AppliedPromo, OfferLabel } from '../../components/ui/PromoCodeField';
+import { usePromoCodesAvailable, offerFor, usePromoStanding } from '../../lib/promotions';
 import { inputClass, labelClass } from '../../components/ui/buttons';
 import { EXAM_BLURB, saveCheckerKey, type CheckerCatalog, type CustomerCheckerOrder } from '../../lib/checkers';
 import { cn } from '../../lib/utils';
@@ -63,7 +63,12 @@ export function BuyCheckerPage() {
       .catch(() => { /* typing them in still works */ });
   }, [isAuthenticated]);
 
-  const items = catalog.data?.items ?? [];
+  // Offers this customer can't have (new customers only, limit reached) show the normal price with a label.
+  const standing = usePromoStanding(isAuthenticated);
+  const items = (catalog.data?.items ?? []).map((i) => {
+    const o = offerFor(i.sale, standing);
+    return { ...i, sale: o.sale, offerLabel: o.label, offerBlocked: o.blocked };
+  });
   const selected = items.find((i) => i.exam === exam) ?? null;
   const codesAvailable = usePromoCodesAvailable();
   const [promo, setPromo] = useState<AppliedPromo | null>(null);
@@ -89,7 +94,7 @@ export function BuyCheckerPage() {
     try {
       const res = await api.post<{ order: CustomerCheckerOrder; checkoutUrl: string; accessCode?: string | null; accessKey: string }>(
         isAuthenticated ? '/customer/checkers/orders' : '/public/checkers/orders',
-        { exam: selected.exam, phone: normalized, method, ...(promo ? { promoCode: promo.code } : {}), ...(email.trim() ? { email: email.trim() } : {}) },
+        { exam: selected.exam, phone: normalized, method, ...(promo ? { promoCode: promo.code } : {}), ...(totalGhs !== null ? { expectedPricePesewas: Math.round(totalGhs * 100) } : {}), ...(email.trim() ? { email: email.trim() } : {}) },
         { idempotencyKey: key },
       );
       saveCheckerKey(res.order.id, res.accessKey);
@@ -167,7 +172,7 @@ export function BuyCheckerPage() {
                       )}
                     >
                       {on && <Check className="absolute top-3 right-3 w-4 h-4 text-[#1764e0] dark:text-blue-400" strokeWidth={3} aria-hidden="true" />}
-                      <div className="text-lg font-extrabold text-slate-900 dark:text-slate-100">{i.name}{i.sale && <span className="ml-2 align-middle text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-100">{i.sale.badge ?? 'Offer'}</span>}</div>
+                      <div className="text-lg font-extrabold text-slate-900 dark:text-slate-100">{i.name}{i.sale && <span className="ml-2 align-middle text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-100">{i.sale.badge ?? 'Offer'}</span>}{i.offerLabel && <OfferLabel label={i.offerLabel} blocked={i.offerBlocked} className="ml-2 align-middle" />}</div>
                       <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{EXAM_BLURB[i.exam]}</div>
                       <div className="mt-3 text-xl font-extrabold text-slate-900 dark:text-white">
                         {i.available && i.priceGhs !== null ? <SalePrice priceGhs={i.sale?.priceGhs ?? i.priceGhs} wasGhs={i.sale ? i.priceGhs : null} /> : <span className="text-sm font-semibold text-slate-500 dark:text-slate-400">Temporarily unavailable</span>}

@@ -13,6 +13,7 @@ import {
   type PromotionInput,
   type OrderPromo,
   type PublicSale,
+  type PromoBlock,
 } from '@profjero/shared';
 import { DomainError } from '../lib/domainError';
 import { firestoreGetDoc as firestoreGet, firestoreQuery, firestoreUpdateDoc, type FirestoreWrite } from '../lib/firestore';
@@ -56,7 +57,8 @@ export async function livePromotions(env: Env): Promise<Promotion[]> {
 export function saleFor(promos: Promotion[], t: PromoTarget): PublicSale | null {
   const e = bestSale(promos, t);
   if (!e || (e.discountPesewas <= 0 && e.bonusUnits <= 0)) return null;
-  return { promotionId: e.promotionId, badge: e.badge ?? e.name, priceGhs: e.pricePesewas / 100, wasGhs: t.pricePesewas / 100, bonusUnits: e.bonusUnits };
+  const p = promos.find((x) => x.id === e.promotionId);
+  return { promotionId: e.promotionId, badge: e.badge ?? e.name, priceGhs: e.pricePesewas / 100, wasGhs: t.pricePesewas / 100, bonusUnits: e.bonusUnits, ...(p?.newCustomersOnly ? { newCustomersOnly: true } : {}) };
 }
 
 // ---------- Margin ----------
@@ -149,6 +151,44 @@ async function alertLoss(env: Env, p: Promotion, t: PromoTarget, profit: number)
     profitGhs: Math.round(profit * 100) / 100,
     lastAt: new Date().toISOString(),
   }).catch((err) => console.error('[promotions] could not record the loss alert:', err));
+}
+
+/**
+ * Which live sales a signed-in customer can't have, and why, so our pages
+ * show the normal price with a label instead of an offer checkout would
+ * refuse. Same rules as checkout (new customers only, per-customer and total
+ * limits). About 2 reads per live sale, plus up to 3 queries once when an
+ * offer is for new customers only; kept for 30 seconds per customer, and
+ * forgotten as soon as this server counts one of their uses.
+ */
+const standingMemo = new Map<string, { at: number; projectKey: string; value: Record<string, PromoBlock> }>();
+export function resetPromoStanding(): void {
+  standingMemo.clear();
+}
+export async function promoStanding(env: Env, who: { customerUid: string; projectId: string }): Promise<Record<string, PromoBlock>> {
+  const sales = (await livePromotions(env)).filter((p) => p.kind === 'sale');
+  if (sales.length === 0) return {};
+  const customerKey = promoCustomerKey({ customerUid: who.customerUid, projectId: who.projectId });
+  const projectKey = promoCustomerKey({ projectId: who.projectId });
+  const key = `${customerKey}|${sales.map((p) => `${p.id}:${p.updatedAt}`).join(',')}`;
+  const hit = standingMemo.get(key);
+  if (hit && Date.now() - hit.at < 30_000) return hit.value;
+  const out: Record<string, PromoBlock> = {};
+  let isNew: boolean | null = null;
+  for (const p of sales) {
+    // SMS top-ups count uses per account (project), data and checkers per person: same keys as checkout.
+    const uses = await usesOf(env, p.id, p.service === 'sms' ? projectKey : customerKey);
+    const mine = p.service === 'all' ? Math.max(uses.mine, (await usesOf(env, p.id, projectKey)).mine) : uses.mine;
+    if (p.maxUses !== null && uses.total >= p.maxUses) { out[p.id] = 'used_up'; continue; }
+    if (mine >= p.perCustomer) { out[p.id] = 'limit_reached'; continue; }
+    if (p.newCustomersOnly) {
+      isNew ??= await isNewCustomer(env, { customerUid: who.customerUid, projectId: who.projectId });
+      if (!isNew) out[p.id] = 'new_customers_only';
+    }
+  }
+  if (standingMemo.size > 2000) standingMemo.clear();
+  standingMemo.set(key, { at: Date.now(), projectKey, value: out });
+  return out;
 }
 
 /**
@@ -253,6 +293,8 @@ export function toOrderPromo(e: PromoEffect, fullPricePesewas: number, customerK
 /** Use-count writes to put in the commit that marks the order paid (no extra request). */
 export function promoUseWrites(promo: OrderPromo | null | undefined): FirestoreWrite[] {
   if (!promo?.promotionId) return [];
+  // Their standing may change with this use (limit reached, no longer new).
+  for (const [k, v] of standingMemo) if (k.startsWith(`${promo.customerKey}|`) || v.projectKey === promo.customerKey) standingMemo.delete(k);
   const now = new Date().toISOString();
   return [
     { path: usesPath(promo.promotionId), fields: { promotionId: promo.promotionId, updatedAt: now }, increments: { count: 1, discountPesewas: promo.discountPesewas } },

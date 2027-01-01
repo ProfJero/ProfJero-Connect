@@ -1,4 +1,4 @@
-import { bestSale, type Promotion, type PromoEffect } from '@profjero/shared';
+import { bestSale, promoLabel, type Promotion, type PromoBlock, type PromoEffect } from '@profjero/shared';
 import { useApi } from './useApi';
 
 interface PublicSale {
@@ -12,6 +12,7 @@ interface PublicSale {
   bundleIds: string[];
   minPurchaseGhs: number;
   endsAt: string | null;
+  newCustomersOnly?: boolean;
 }
 interface PublicPromotions {
   sales: PublicSale[];
@@ -44,7 +45,7 @@ export function smsSale(sales: PublicSale[], priceGhs: number, units: number): P
         startsAt: new Date(0).toISOString(),
         maxUses: null,
         perCustomer: 1,
-        newCustomersOnly: false,
+        newCustomersOnly: s.newCustomersOnly === true,
         applyToApi: false,
         allowLoss: true,
         active: true,
@@ -56,4 +57,24 @@ export function smsSale(sales: PublicSale[], priceGhs: number, units: number): P
   const e = bestSale(promos, { service: 'sms', pricePesewas: Math.round(priceGhs * 100), units });
   if (!e) return null;
   return e;
+}
+
+/**
+ * Live offers this signed-in customer can't have, and why (same rules as
+ * checkout). Guests get nothing here: their offer shows with its label and
+ * checkout confirms it. Pass false when signed out.
+ */
+export function usePromoStanding(signedIn: boolean): Record<string, PromoBlock> {
+  const r = useApi<{ standing: Record<string, PromoBlock> }>(signedIn ? '/customer/promotions/standing' : null);
+  return r.data?.standing ?? {};
+}
+
+/**
+ * What to show for an item's offer: the offer (or null when this customer
+ * can't have it, so the normal price shows) and the label that explains it.
+ */
+export function offerFor<T extends { promotionId: string; newCustomersOnly?: boolean }>(sale: T | null | undefined, standing: Record<string, PromoBlock>): { sale: T | null; label: string | null; blocked: boolean } {
+  if (!sale) return { sale: null, label: null, blocked: false };
+  const block = standing[sale.promotionId] ?? null;
+  return { sale: block ? null : sale, label: promoLabel(block, sale.newCustomersOnly), blocked: block !== null };
 }

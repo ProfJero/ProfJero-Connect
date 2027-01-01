@@ -1684,6 +1684,80 @@ test.describe('customer app', () => {
     await expect(page.getByRole('radio', { name: /^1GB for GH₵4\.60$/ })).toBeVisible();
   });
 
+  test('offer labels: "New customers only" shows on the offer; a returning customer sees the normal price and why; "Limit reached" once used', async ({ page }) => {
+    test.setTimeout(120_000);
+    const live = { startsAt: new Date(Date.now() - 60_000).toISOString(), endsAt: new Date(Date.now() + 3_600_000).toISOString() };
+    const cur = (await adminApi('GET', '/admin/settings')).settings.checkers;
+    await adminApi('PUT', '/admin/settings/checkers', { ...cur, products: { bece: { enabled: true, priceGhs: 12 }, wassce: { enabled: false, priceGhs: null } } });
+    const ids: string[] = [];
+    const add = async (body: Record<string, unknown>) => ids.push(((await adminApi('POST', '/admin/promotions', { ...live, allowLoss: true, ...body })) as { promotion: { id: string } }).promotion.id);
+    await add({ name: 'New Year Offer', kind: 'sale', badge: 'New Year Offer', discountType: 'percent', value: 6, service: 'data', networks: ['MTN'], newCustomersOnly: true, perCustomer: 3 });
+    await add({ name: 'SMS offer', kind: 'sale', badge: 'New Year SMS', discountType: 'percent', value: 10, service: 'sms', perCustomer: 1 });
+    await add({ name: 'Exam offer', kind: 'sale', badge: 'Exam offer', discountType: 'percent', value: 5, service: 'checkers', newCustomersOnly: true });
+    await page.route('https://js.paystack.co/**', (route) =>
+      route.fulfill({
+        contentType: 'application/javascript',
+        body: `window.PaystackPop = function () {};
+          window.PaystackPop.prototype.resumeTransaction = function (code, cb) {
+            fetch('${API}/__test/paid').then(function () { setTimeout(function () { cb.onSuccess({ reference: code }); }, 50); });
+          };`,
+      }),
+    );
+    try {
+      // Guest: the offer price with its "New customers only" label.
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.goto(`${CUSTOMER_URL}/data`);
+      await page.getByLabel('Phone number').fill('0245556691');
+      const one = page.getByRole('radio', { name: /^1GB for .*new customers only$/ });
+      await expect(one).toBeVisible();
+      await one.click();
+      await expect(page.getByTestId('offer-note')).toContainText('new customers only');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.reload();
+      await page.getByLabel('Phone number').fill('0245556691');
+      await one.scrollIntoViewIfNeeded();
+
+      // A new customer: qualifies (offer price, label).
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await customerSignup(page, 'Offer Check Ltd');
+      await page.goto(`${CUSTOMER_URL}/wallet/add-funds`);
+      await page.getByRole('button', { name: /Starter/ }).first().click();
+      await expect(page.getByTestId('topup-total')).toContainText('GH₵18.00');
+
+      // They buy once: now a returning customer, and the SMS offer (1 per customer) is used.
+      await page.getByRole('button', { name: /^Pay GH₵18\.00/ }).click();
+      await page.waitForURL(/add-funds\/complete/, { timeout: 20_000 });
+      const reference = new URL(page.url()).searchParams.get('reference')!;
+      await expect.poll(async () => ((await adminApi('GET', `/admin/payments/${reference}`)) as { payment: { status: string } }).payment.status, { timeout: 30_000 }).toBe('success');
+
+      await page.goto(`${CUSTOMER_URL}/services/data`);
+      await page.getByLabel('Phone number').fill('0245556691');
+      const normal = page.getByRole('radio', { name: /^1GB for GH₵4\.60, new customers only$/ });
+      await expect(normal).toBeVisible();
+      await normal.click();
+      await expect(page.getByTestId('data-total')).toContainText('GH₵4.60');
+      await expect(page.getByTestId('offer-note')).toContainText('not available to you');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.reload();
+      await page.getByLabel('Phone number').fill('0245556691');
+      await normal.click();
+      await normal.scrollIntoViewIfNeeded();
+
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.goto(`${CUSTOMER_URL}/wallet/add-funds`);
+      await page.getByRole('button', { name: /Starter/ }).first().click();
+      await expect(page.getByTestId('topup-total')).toContainText('GH₵20.00');
+      await expect(page.getByTestId('offer-note')).toContainText('Limit reached');
+
+      await page.goto(`${CUSTOMER_URL}/services/checkers`);
+      const bece = page.getByRole('radio', { name: /BECE/ });
+      await expect(bece.getByTestId('offer-label')).toHaveText('New customers only');
+    } finally {
+      for (const id of ids) await adminApi('POST', `/admin/promotions/${id}/end`);
+      await adminApi('PUT', '/admin/settings/checkers', cur);
+    }
+  });
+
   test('seasonal theme: in the header, logo and hero only, nothing moves, never at checkout; hide is remembered; still with reduce motion; accessible in light and dark', async ({ browser }) => {
     const appearance = ((await adminApi('GET', '/admin/settings')) as { settings: { appearance: Record<string, unknown> } }).settings.appearance;
     const spots = (q: import('@playwright/test').Page) =>

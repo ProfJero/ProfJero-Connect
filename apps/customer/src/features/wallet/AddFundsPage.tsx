@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PromoCodeField, SalePrice, type AppliedPromo, type PromoItem } from '../../components/ui/PromoCodeField';
-import { smsSale, usePublicPromotions } from '../../lib/promotions';
+import { PromoCodeField, SalePrice, type AppliedPromo, type PromoItem, OfferLabel } from '../../components/ui/PromoCodeField';
+import { offerFor, smsSale, usePromoStanding, usePublicPromotions } from '../../lib/promotions';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Lock, ArrowRight, Info, Check, Package, ShieldCheck, Receipt } from 'lucide-react';
 import {
@@ -84,7 +84,11 @@ export function AddFundsPage() {
 
   // Offers: a live sale, or a code if it's better. The server works it out again at checkout.
   const { sales, codesAvailable } = usePublicPromotions();
-  const sale = summary ? smsSale(sales, summary.price, summary.units) : null;
+  const standing = usePromoStanding(true);
+  const rawSale = summary ? smsSale(sales, summary.price, summary.units) : null;
+  // An offer this customer can't have (new customers only, limit reached): the normal price, with a label.
+  const offer = offerFor(rawSale ? { ...rawSale, newCustomersOnly: sales.find((x) => x.id === rawSale.promotionId)?.newCustomersOnly } : null, standing);
+  const sale = offer.sale;
   const [promo, setPromo] = useState<AppliedPromo | null>(null);
   const promoItem: PromoItem | null = !summary || !active ? null : active.kind === 'package' ? { service: 'sms', packageId: active.pkg.id } : { service: 'sms', amountGhs: summary.price };
   const promoFor = JSON.stringify(promoItem);
@@ -125,8 +129,8 @@ export function AddFundsPage() {
       const res = await api.post<{ payment: CustomerPayment; checkoutUrl: string; accessCode?: string | null }>(
         '/customer/payments',
         active.kind === 'package'
-          ? { packageId: active.pkg.id, method, ...(promo ? { promoCode: promo.code } : {}) }
-          : { amountGhs: summary.price, method, ...(promo ? { promoCode: promo.code } : {}) },
+          ? { packageId: active.pkg.id, method, ...(promo ? { promoCode: promo.code } : {}), expectedPricePesewas: Math.round(payGhs * 100) }
+          : { amountGhs: summary.price, method, ...(promo ? { promoCode: promo.code } : {}), expectedPricePesewas: Math.round(payGhs * 100) },
         { idempotencyKey: keyRef.current.key },
       );
       const reference = res.payment.reference;
@@ -355,6 +359,12 @@ export function AddFundsPage() {
                   {sale && !codeBetter && (sale.discountPesewas > 0 || sale.bonusUnits > 0) && (
                     <p className="text-right text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                       {sale.badge ?? 'Offer'}: {sale.discountPesewas > 0 ? `you save ${formatGhs(sale.discountPesewas / 100)}` : `${sale.bonusUnits.toLocaleString()} bonus units`}
+                    </p>
+                  )}
+                  {offer.label && !codeBetter && (
+                    <p className="text-right text-[11px] text-slate-600 dark:text-slate-300" data-testid="offer-note">
+                      <OfferLabel label={offer.label} blocked={offer.blocked} className="mr-1.5" />
+                      {offer.blocked ? 'This offer is not available to you, so the normal price applies.' : 'If you have bought before, the normal price applies.'}
                     </p>
                   )}
                 </dl>

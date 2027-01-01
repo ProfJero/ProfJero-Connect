@@ -200,6 +200,8 @@ export const CreateCheckerOrderInputSchema = z.object({
   exam: CheckerExamSchema,
   /** A promo code the buyer typed (the server works out the price). */
   promoCode: z.string().trim().max(24).optional(),
+  /** The price (pesewas, before the gateway) the buyer was shown; only compared, never charged. */
+  expectedPricePesewas: z.number().int().positive().max(10_000_000).optional(),
   phone: z.string().min(9).max(20),
   method: z.enum(['mobile_money', 'card']).optional(),
   email: z
