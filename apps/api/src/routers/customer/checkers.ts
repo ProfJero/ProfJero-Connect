@@ -1,3 +1,4 @@
+import { prepareOrderMarketing } from '../../services/buyers';
 import { Hono } from 'hono';
 import { gatewayStatusOf } from '../../providers/paystackClient';
 import { HTTPException } from 'hono/http-exception';
@@ -47,6 +48,11 @@ router.post('/checkers/orders', async (c) => {
     serviceChargePercent: payments.serviceChargePercent,
     promoCode: body.promoCode,
     expectedPricePesewas: body.expectedPricePesewas,
+    marketing: await prepareOrderMarketing(c.env, {
+      source: 'checkout_checker',
+      input: body.marketing,
+      member: { projectId, name: customer.organisationName ?? customer.displayName ?? null, phone: customer.phone ?? null, email: customer.email ?? null },
+    }),
   });
   c.header('Cache-Control', 'no-store');
   return c.json({ order: toCustomerCheckerOrder(r.order), checkoutUrl: r.checkoutUrl, accessCode: r.accessCode, accessKey: r.accessKey }, 201);

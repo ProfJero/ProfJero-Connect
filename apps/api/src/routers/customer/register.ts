@@ -1,3 +1,4 @@
+import { listNewMember } from '../../services/buyers';
 import { linkGuestCheckerOrders } from '../../services/checkerOrders';
 import { linkGuestDataOrders } from '../../services/dataOrders';
 import { Hono } from 'hono';
@@ -106,6 +107,10 @@ router.post('/register', async (c) => {
     lowBalanceThreshold: settings.sms.defaultLowBalanceThreshold,
   });
 
+  if (result.isNew) {
+    // Members are always on the customer list; offers stay off until they say yes.
+    await listNewMember(c.env, { projectId: result.projectId, name: parsed.data.organisationName ?? parsed.data.displayName ?? null, phone: parsed.data.phone ?? null, email: verified.email ?? null });
+  }
   if (result.isNew && verified.email) {
     // Guest checkers and data bundles paid with this (now verified) email join the account.
     for (const [what, link] of [['checker', linkGuestCheckerOrders], ['data', linkGuestDataOrders]] as const) {

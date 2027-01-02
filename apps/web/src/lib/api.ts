@@ -68,3 +68,22 @@ export async function apiFetch<T>(
 
   return body as T;
 }
+/** Like apiFetch, for a reply that is a file (e.g. CSV) rather than JSON. */
+export async function apiFetchText(path: string, init: RequestInit = {}): Promise<string> {
+  const fbUser = firebaseAuth.currentUser;
+  if (!fbUser) throw new ApiError(401, 'unauthenticated', 'Not signed in.', null);
+  const token = await fbUser.getIdToken();
+  const res = await fetch(`${API_URL}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}), Authorization: `Bearer ${token}` },
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    let msg = `Request failed (${res.status}).`;
+    try {
+      msg = (JSON.parse(text) as ApiErrorBody).error?.message ?? msg;
+    } catch { /* not JSON */ }
+    throw new ApiError(res.status, `http_${res.status}`, msg, null);
+  }
+  return text;
+}

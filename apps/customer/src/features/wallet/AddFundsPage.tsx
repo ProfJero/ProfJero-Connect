@@ -1,3 +1,4 @@
+import { OffersOptIn, offersPayload } from '../../components/checkout/OffersOptIn';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PromoCodeField, SalePrice, type AppliedPromo, type PromoItem, OfferLabel } from '../../components/ui/PromoCodeField';
 import { offerFor, smsSale, usePromoStanding, usePublicPromotions } from '../../lib/promotions';
@@ -50,6 +51,8 @@ export function AddFundsPage() {
   const [customGhs, setCustomGhs] = useState(() => (wantedAmount && /^\d{1,6}(\.\d{1,2})?$/.test(wantedAmount) ? wantedAmount : ''));
   const [method, setMethod] = useState<PaymentMethod['id']>('mobile_money');
   const [submitting, setSubmitting] = useState(false);
+  // The offers box always starts unticked.
+  const [offers, setOffers] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // One key per (selection, method). Retrying after an error reuses it, so a
   // double click can never open two checkouts for the same intent.
@@ -129,8 +132,8 @@ export function AddFundsPage() {
       const res = await api.post<{ payment: CustomerPayment; checkoutUrl: string; accessCode?: string | null }>(
         '/customer/payments',
         active.kind === 'package'
-          ? { packageId: active.pkg.id, method, ...(promo ? { promoCode: promo.code } : {}), expectedPricePesewas: Math.round(payGhs * 100) }
-          : { amountGhs: summary.price, method, ...(promo ? { promoCode: promo.code } : {}), expectedPricePesewas: Math.round(payGhs * 100) },
+          ? { packageId: active.pkg.id, method, ...(promo ? { promoCode: promo.code } : {}), expectedPricePesewas: Math.round(payGhs * 100), ...offersPayload(offers) }
+          : { amountGhs: summary.price, method, ...(promo ? { promoCode: promo.code } : {}), expectedPricePesewas: Math.round(payGhs * 100), ...offersPayload(offers) },
         { idempotencyKey: keyRef.current.key },
       );
       const reference = res.payment.reference;
@@ -294,6 +297,7 @@ export function AddFundsPage() {
             </section>
 
             <PaymentMethodSelector selected={method} onSelect={setMethod} />
+            <OffersOptIn className="mt-4" checked={offers} onChange={setOffers} />
 
             <div className="bg-sky-50/70 dark:bg-blue-500/10 border border-sky-100 dark:border-blue-500/20 rounded-xl p-3.5 flex items-start gap-3">
               <Info className="w-4 h-4 text-[#1764e0] dark:text-blue-400 shrink-0 mt-0.5" strokeWidth={2} />

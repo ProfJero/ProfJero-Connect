@@ -1,3 +1,4 @@
+import { buyerPurchaseWrites, type OrderMarketing } from './buyers';
 import { assertShownPrice, promoUseWrites, quoteCheckout, rejectBadCode, toOrderPromo, type OrderPromo } from './promotions';
 import {
   createPayment,
@@ -46,6 +47,8 @@ export interface InitiateArgs {
   /** Customer checkouts only: apply sale prices and this code (never on admin-started payments). */
   /** expectedPricePesewas: the price the buyer was shown; only compared, never charged. */
   promos?: { code?: string | null; viaApi: boolean; expectedPricePesewas?: number };
+  /** Customer-list details, applied when the payment is credited. */
+  marketing?: OrderMarketing | null;
 }
 
 export interface InitiateResult {
@@ -163,6 +166,7 @@ export async function initiatePayment(
     amountPesewas,
     ...(chargePesewas !== amountPesewas ? { chargePesewas } : {}),
     promo,
+    ...(args.marketing ? { marketing: args.marketing as unknown as Record<string, unknown> } : {}),
     currency: 'GHS',
     customerEmail: args.customerEmail,
     authorizationUrl: init.authorizationUrl,
@@ -211,7 +215,8 @@ export async function markPaymentSuccessful(
       currency: payment.currency,
       description: `Paystack payment ${payment.ref ?? payment.reference}`,
       // The promo use is counted in the same commit as the credit: once, no extra request.
-      extraWrites: promoUseWrites(payment.promo),
+      // …and so is the customer-list update.
+      extraWrites: [...promoUseWrites(payment.promo), ...buyerPurchaseWrites(payment.marketing, 'sms', payment.amountPesewas)],
     });
     txnId = result.transaction.id;
   } catch (err) {

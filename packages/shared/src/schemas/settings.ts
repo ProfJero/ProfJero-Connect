@@ -4,6 +4,7 @@ import { DEFAULT_SERVICE_SETTINGS, ServiceSettingsSchema, type ServiceSettings }
 import { AppearanceSettingsSchema, DEFAULT_APPEARANCE_SETTINGS, type AppearanceSettings } from './themes';
 import { AnnouncementSettingsSchema, DEFAULT_ANNOUNCEMENT_SETTINGS, type AnnouncementSettings } from './announcements';
 import { PromotionSettingsSchema, DEFAULT_PROMOTION_SETTINGS, type PromotionSettings } from './promotions';
+import { MarketingSettingsSchema, DEFAULT_MARKETING_SETTINGS, type MarketingSettings } from './marketing';
 import { DEFAULT_WHATSAPP_CHANNEL, WHATSAPP_CHANNEL_RE, tidyAddress } from '../lib/business';
 import { z } from 'zod';
 import { AdminRoleSchema, AdminStatusSchema } from './admin';
@@ -158,7 +159,7 @@ export const SecuritySettingsSchema = z.object({
 });
 export type SecuritySettings = z.infer<typeof SecuritySettingsSchema>;
 
-export const SETTINGS_SECTIONS = ['general', 'sms', 'payments', 'notifications', 'security', 'dataRouting', 'checkers', 'services', 'announcements', 'promotions', 'appearance'] as const;
+export const SETTINGS_SECTIONS = ['general', 'sms', 'payments', 'notifications', 'security', 'dataRouting', 'checkers', 'services', 'announcements', 'promotions', 'appearance', 'marketing'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export const SettingsSchemas = {
@@ -173,6 +174,7 @@ export const SettingsSchemas = {
   announcements: AnnouncementSettingsSchema,
   promotions: PromotionSettingsSchema,
   appearance: AppearanceSettingsSchema,
+  marketing: MarketingSettingsSchema,
 } as const;
 
 export interface PlatformSettings {
@@ -187,6 +189,7 @@ export interface PlatformSettings {
   announcements: AnnouncementSettings;
   promotions: PromotionSettings;
   appearance: AppearanceSettings;
+  marketing: MarketingSettings;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -254,6 +257,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   announcements: DEFAULT_ANNOUNCEMENT_SETTINGS,
   promotions: DEFAULT_PROMOTION_SETTINGS,
   appearance: DEFAULT_APPEARANCE_SETTINGS,
+  marketing: DEFAULT_MARKETING_SETTINGS,
 };
 
 // ─────────────────────────────────────────────────────────────────────

@@ -21,6 +21,7 @@ function parsePayment(id: string, data: Record<string, unknown>): Payment {
     amountPesewas: Number(data.amountPesewas ?? 0),
     ...(data.chargePesewas !== undefined && data.chargePesewas !== null ? { chargePesewas: Number(data.chargePesewas) } : {}),
     ...(data.promo ? { promo: parseOrderPromo(data.promo) } : {}),
+    ...(data.marketing && typeof data.marketing === 'object' ? { marketing: data.marketing as Record<string, unknown> } : {}),
     currency: String(data.currency ?? 'GHS'),
     status: data.status as PaymentStatus,
     customerEmail: (data.customerEmail as string | null) ?? null,
@@ -73,6 +74,7 @@ export interface CreatePaymentArgs {
   amountPesewas: number;
   chargePesewas?: number;
   promo?: OrderPromo | null;
+  marketing?: Record<string, unknown> | null;
   currency: string;
   customerEmail: string;
   authorizationUrl: string;
@@ -97,6 +99,7 @@ export async function createPayment(
       amountPesewas: args.amountPesewas,
       ...(args.chargePesewas !== undefined ? { chargePesewas: args.chargePesewas } : {}),
       ...(args.promo ? { promo: args.promo, promoId: args.promo.promotionId } : {}),
+      ...(args.marketing ? { marketing: args.marketing } : {}),
       currency: args.currency,
       status: 'pending',
       customerEmail: args.customerEmail,

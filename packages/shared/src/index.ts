@@ -23,6 +23,7 @@ export * from './schemas/checkers';
 export * from './schemas/services';
 export * from './schemas/announcements';
 export * from './schemas/promotions';
+export * from './schemas/marketing';
 export * from './schemas/themes';
 export * from './lib/networks';
 export * from './lib/senderIdCheck';

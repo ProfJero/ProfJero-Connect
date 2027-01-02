@@ -1,3 +1,4 @@
+import { adminCustomersRouter } from './adminCustomers';
 import { sharedMemo } from '../lib/sharedCache';
 import { Hono } from 'hono';
 import { currentYear, getProfitReport, getYearProfitReport } from '../services/profitReport';
@@ -91,4 +92,5 @@ function parseYear(raw: string | undefined): number | null {
 
 adminRouter.route('/announcements', adminAnnouncementsRouter);
 adminRouter.route('/promotions', adminPromotionsRouter);
+adminRouter.route('/customers', adminCustomersRouter);
 adminRouter.route('/', adminPlatformRouter);

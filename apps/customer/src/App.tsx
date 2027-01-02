@@ -38,6 +38,7 @@ import { BuyDataPage } from './features/data/BuyDataPage';
 import { DataOrderPage } from './features/data/DataOrderPage';
 import { DataOrdersPage } from './features/data/DataOrdersPage';
 import { TrackOrderPage } from './features/data/TrackOrderPage';
+import { StopOffersPage } from './features/offers/StopOffersPage';
 import { GuestLayout } from './components/guest/GuestLayout';
 import { GuestShop } from './components/guest/GuestShop';
 import { BuyCheckerPage } from './features/checkers/BuyCheckerPage';
@@ -72,6 +73,7 @@ export default function App() {
               <Route path="/data/complete" element={<DataOrderPage guest />} />
               <Route path="/data/orders/:orderId" element={<DataOrderPage guest />} />
               <Route path="/data/track" element={<TrackOrderPage />} />
+              <Route path="/stop" element={<StopOffersPage />} />
               {/* Results checkers: same pages with or without an account */}
               <Route path="/checkers" element={<CheckersSignedInRedirect to="buy"><BuyCheckerPage /></CheckersSignedInRedirect>} />
               <Route path="/checkers/orders/:orderId" element={<CheckersSignedInRedirect to="order"><CheckerOrderPage /></CheckersSignedInRedirect>} />

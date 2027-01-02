@@ -1,3 +1,4 @@
+import { prepareOrderMarketing } from '../services/buyers';
 import { Hono, type Context } from 'hono';
 import { gatewayStatusOf } from '../providers/paystackClient';
 import { HTTPException } from 'hono/http-exception';
@@ -74,6 +75,8 @@ router.post('/checkers/orders', async (c) => {
     serviceChargePercent: payments.serviceChargePercent,
     promoCode: body.promoCode,
     expectedPricePesewas: body.expectedPricePesewas,
+    // The checker buyer's phone is their own contact.
+    marketing: await prepareOrderMarketing(c.env, { source: 'checkout_checker', input: body.marketing, guestPhone: body.phone, guestEmail: body.email ?? null }),
   });
   c.header('Cache-Control', 'no-store');
   return c.json({ order: toCustomerCheckerOrder(r.order), checkoutUrl: r.checkoutUrl, accessCode: r.accessCode, accessKey: r.accessKey }, 201);

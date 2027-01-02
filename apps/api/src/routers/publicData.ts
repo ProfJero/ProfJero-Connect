@@ -1,3 +1,4 @@
+import { prepareOrderMarketing } from '../services/buyers';
 import { deliveryEstimate, type DeliveryEstimate } from '../services/deliveryEstimate';
 import { maskPhone, parseOrderRef } from '@profjero/shared';
 import { resolveOrderId } from '../services/orderRefs';
@@ -337,6 +338,13 @@ router.post('/data/orders', async (c) => {
     acceptDeliveryRisk: body.acceptDeliveryRisk,
     promoCode: body.promoCode,
     expectedPricePesewas: body.expectedPricePesewas,
+    // The recipient number is listed only if the buyer ticked the box AND said it is their own.
+    marketing: await prepareOrderMarketing(c.env, {
+      source: 'checkout_data',
+      input: body.marketing,
+      guestPhone: body.marketing?.optIn && body.marketing.ownNumber === true ? body.recipientNumber : null,
+      guestEmail: body.email ?? null,
+    }),
   });
   return c.json({ order: toCustomerOrder(order), checkoutUrl, accessCode }, 201);
 });

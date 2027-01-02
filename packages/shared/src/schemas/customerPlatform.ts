@@ -1,3 +1,4 @@
+import { CheckoutMarketingSchema } from './marketing';
 import { z } from 'zod';
 import { SenderIdValueSchema } from './senderId';
 
@@ -27,6 +28,8 @@ export const CustomerInitiatePaymentRequestSchema = z
     promoCode: z.string().trim().max(24).optional(),
     /** The price (pesewas, before the gateway) the buyer was shown; only compared, never charged. */
     expectedPricePesewas: z.number().int().positive().max(10_000_000).optional(),
+    /** The (unticked by default) offers box. */
+    marketing: CheckoutMarketingSchema.optional(),
   })
   .refine((d) => (d.packageId ? 1 : 0) + (d.units !== undefined ? 1 : 0) + (d.amountGhs !== undefined ? 1 : 0) === 1, {
     message: 'Provide exactly one of packageId, amountGhs or units.',

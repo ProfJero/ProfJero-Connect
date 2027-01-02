@@ -3,7 +3,9 @@ import { HTTPException } from 'hono/http-exception';
 import {
   UpdateCustomerProfileRequestSchema,
   UpdateNotificationPrefsSchema,
+  MemberMarketingInputSchema,
 } from '@profjero/shared';
+import { getMemberConsent, setMemberConsent } from '../../services/buyers';
 import { firestoreUpdateDoc } from '../../lib/firestore';
 import { parseBody } from './helpers';
 import { firestoreGetDoc, runTransaction } from '../../lib/firestore';
@@ -167,6 +169,31 @@ router.put('/me/preferences', async (c) => {
     updatedAt: new Date().toISOString(),
   });
   return c.json({ emailNotifications });
+});
+
+/** GET /customer/me/marketing — the member's offers choice. */
+router.get('/me/marketing', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  return c.json(await getMemberConsent(c.env, c.get('customer')!.projectId));
+});
+
+/**
+ * PUT /customer/me/marketing — { optIn, source: 'account' | 'prompt' }.
+ * Only the member's own choice turns offers on. "No thanks" on the
+ * one-time prompt (or closing it) is saved as a no.
+ */
+router.put('/me/marketing', async (c) => {
+  const customer = c.get('customer')!;
+  const body = await parseBody(c, MemberMarketingInputSchema);
+  await setMemberConsent(c.env, {
+    projectId: customer.projectId,
+    optIn: body.optIn,
+    source: body.source,
+    name: customer.organisationName ?? customer.displayName ?? null,
+    phone: customer.phone ?? null,
+    email: customer.email ?? null,
+  });
+  return c.json(await getMemberConsent(c.env, customer.projectId));
 });
 
 export { router as customerMeRouter };

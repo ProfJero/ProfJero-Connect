@@ -482,6 +482,10 @@ export interface FirestoreWrite {
    * With increments, only `updateFieldPaths` (or the keys of `fields`) are set.
    */
   increments?: Record<string, number>;
+  /** Server-side "keep the larger value" (a missing field takes this value). */
+  maximums?: Record<string, number>;
+  /** Server-side "keep the smaller value" (a missing field takes this value). */
+  minimums?: Record<string, number>;
 }
 
 export interface TransactionHandle {
@@ -550,12 +554,15 @@ async function commitTransaction(
     if (w.updateFieldPaths && w.updateFieldPaths.length > 0) {
       entry.updateMask = { fieldPaths: w.updateFieldPaths };
     }
-    if (w.increments && Object.keys(w.increments).length > 0) {
+    const num = (n: number) => (Number.isInteger(n) ? { integerValue: String(n) } : { doubleValue: n });
+    const transforms = [
+      ...Object.entries(w.increments ?? {}).map(([fieldPath, n]) => ({ fieldPath, increment: num(n) })),
+      ...Object.entries(w.maximums ?? {}).map(([fieldPath, n]) => ({ fieldPath, maximum: num(n) })),
+      ...Object.entries(w.minimums ?? {}).map(([fieldPath, n]) => ({ fieldPath, minimum: num(n) })),
+    ];
+    if (transforms.length > 0) {
       entry.updateMask = { fieldPaths: w.updateFieldPaths ?? Object.keys(w.fields) };
-      entry.updateTransforms = Object.entries(w.increments).map(([fieldPath, n]) => ({
-        fieldPath,
-        increment: Number.isInteger(n) ? { integerValue: String(n) } : { doubleValue: n },
-      }));
+      entry.updateTransforms = transforms;
     }
     if (w.precondition) {
       // Firestore's Precondition is a oneof: exists OR updateTime, never both.

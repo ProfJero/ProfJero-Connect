@@ -1,6 +1,7 @@
 import {
   LayoutDashboard,
   UsersRound,
+  Contact,
   FileText,
   Wallet,
   CreditCard,
@@ -53,6 +54,8 @@ export const navEntries: NavEntry[] = [
   { label: 'Dashboard', icon: LayoutDashboard, path: '/dashboard' },
 
   { label: 'Projects / Clients', icon: UsersRound, path: '/projects' },
+
+  { label: 'Customers', icon: Contact, path: '/customers' },
 
   {
     label: 'Messaging',

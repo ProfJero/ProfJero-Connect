@@ -3,6 +3,7 @@ import { MonitoringPage } from './features/monitoring/MonitoringPage';
 import { AlertsPage } from './features/alerts/AlertsPage';
 import { AnnouncementsPage } from './features/announcements/AnnouncementsPage';
 import { PromotionsPage } from './features/promotions/PromotionsPage';
+import { CustomersPage } from './features/customers/CustomersPage';
 import { AdminAnnouncements } from './components/AdminAnnouncements';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { RouteTitle } from './components/RouteTitle';
@@ -89,6 +90,7 @@ export default function App() {
               <Route path="/alerts" element={<AlertsPage />} />
               <Route path="/announcements" element={<AnnouncementsPage />} />
               <Route path="/promotions" element={<PromotionsPage />} />
+              <Route path="/customers" element={<CustomersPage />} />
               <Route path="/send-sms" element={<SendSmsPage />} />
               <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Route>
