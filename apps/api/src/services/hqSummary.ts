@@ -56,6 +56,8 @@ export interface HqStatus {
    */
   alertsAvailable: boolean;
   alertsAt: string | null;
+  /** Customer list counts only (never who). null when the database couldn't count this time. */
+  customers: { total: number | null; optedIn: number | null; newThisMonth: number | null };
 }
 
 export type HqReply<T> = T & { cached: boolean; stale: boolean };
@@ -158,13 +160,18 @@ async function unitsHeldByCustomers(env: Env): Promise<number | null> {
 }
 
 export async function buildHqStatus(env: Env, now = new Date()): Promise<HqStatus> {
-  const [wallets, heldByCustomers, heldData, heldCheckers, owed, snap] = await Promise.all([
+  const monthStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+  const countOrNull = (filters: Parameters<typeof firestoreCount>[2]) => firestoreCount(env, 'buyers', filters).catch(() => null);
+  const [wallets, heldByCustomers, heldData, heldCheckers, owed, snap, custTotal, custOptedIn, custNew] = await Promise.all([
     getWallets(env),
     unitsHeldByCustomers(env),
     firestoreCount(env, 'dataOrders', [{ field: 'orderStatus', op: 'EQUAL', value: 'on_hold' }]),
     firestoreCount(env, 'checkerOrders', [{ field: 'orderStatus', op: 'EQUAL', value: 'on_hold' }]).catch(() => 0),
     listProviderRefundsDue(env).catch(() => []),
     getSavedAlerts(env),
+    countOrNull([]),
+    countOrNull([{ field: 'optedIn', op: 'EQUAL', value: true }]),
+    countOrNull([{ field: 'firstSeenMs', op: 'GREATER_THAN_OR_EQUAL', value: monthStart }]),
   ]);
   const countOf = (type: string): number | null => !snap ? null : snap.alerts.filter((a) => a.type === type).reduce((t, a) => t + (Number(a.count) || 0), 0);
   const arkesel = wallets.find((w) => w.unit === 'credits');
@@ -186,6 +193,7 @@ export async function buildHqStatus(env: Env, now = new Date()): Promise<HqStatu
     alerts: (snap?.alerts ?? []).map((a) => ({ level: level(a.severity), title: hqAlertTitle({ id: String(a.id), type: String(a.type), count: Number(a.count) }) })),
     alertsAvailable: snap !== null,
     alertsAt: snap?.at ?? null,
+    customers: { total: custTotal, optedIn: custOptedIn, newThisMonth: custNew },
   };
 }
 

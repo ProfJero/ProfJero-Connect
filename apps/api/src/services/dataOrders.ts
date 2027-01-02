@@ -1,6 +1,7 @@
 import { toCustomerPromo } from '@profjero/shared';
 import { adminOrderLabel, displayOrderRef } from '@profjero/shared';
 import { logSend } from '../lib/sendLog';
+import { buyerPurchaseWrites, type OrderMarketing } from './buyers';
 import { assertShownPrice, promoUseWrites, quoteCheckout, rejectBadCode, toOrderPromo } from './promotions';
 import { marginCostGhs } from './dataRouting';
 import { invalidateReportMonth } from './profitReport';
@@ -196,6 +197,8 @@ export async function startDataCheckout(
     acceptDeliveryRisk?: boolean;
     /** A promo code the buyer typed. The price is always worked out here. */
     promoCode?: string | null;
+    /** Customer-list details, applied when the order is paid. */
+    marketing?: OrderMarketing | null;
     /** The price the buyer was shown (pesewas). Only compared, never charged. */
     expectedPricePesewas?: number;
   },
@@ -302,6 +305,7 @@ export async function startDataCheckout(
     checkoutUrl: init.authorizationUrl,
     customerEmail: args.customerEmail,
     numberCheck,
+    ...(args.marketing ? { marketing: args.marketing } : {}),
     needsReview: false,
     refundedAt: null,
     refundError: null,
@@ -394,6 +398,7 @@ export async function confirmDataPayment(
       });
       txn.write({ path: `approvalWaits/${order.recipientNumber}`, fields: { orderId, phone: order.recipientNumber, since: now } });
       for (const w of promoUseWrites(order.promo)) txn.write(w);
+      for (const w of buyerPurchaseWrites(doc.data.marketing, 'data', order.amountPesewas ?? Math.round(order.sellPriceGhs * 100))) txn.write(w);
       return { kind: 'waiting', order: { ...order, paymentStatus: 'paid', paymentConfirmedAt: now, orderStatus: 'awaiting_approval', approvalWait } };
     }
     txn.write({
@@ -404,6 +409,8 @@ export async function confirmDataPayment(
     });
     // The promo use is counted in this same commit: no extra request.
     for (const w of promoUseWrites(order.promo)) txn.write(w);
+    // …and so is the customer-list update.
+    for (const w of buyerPurchaseWrites(doc.data.marketing, 'data', order.amountPesewas ?? Math.round(order.sellPriceGhs * 100))) txn.write(w);
     return { kind: 'claimed', order };
   });
   if (!claim) throw new DomainError('Order not found.', 404);

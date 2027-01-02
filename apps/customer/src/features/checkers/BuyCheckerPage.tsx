@@ -1,3 +1,4 @@
+import { OffersOptIn, offersPayload } from '../../components/checkout/OffersOptIn';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertTriangle, Check, GraduationCap, Loader2, Lock, Mail, Search, ShieldCheck, Smartphone, Zap } from 'lucide-react';
@@ -32,6 +33,8 @@ export function BuyCheckerPage() {
   const [exam, setExam] = useState<Exam | null>(null);
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
+  // The offers box always starts unticked.
+  const [offers, setOffers] = useState(false);
   const [method, setMethod] = useState<'mobile_money' | 'card'>('mobile_money');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -94,7 +97,7 @@ export function BuyCheckerPage() {
     try {
       const res = await api.post<{ order: CustomerCheckerOrder; checkoutUrl: string; accessCode?: string | null; accessKey: string }>(
         isAuthenticated ? '/customer/checkers/orders' : '/public/checkers/orders',
-        { exam: selected.exam, phone: normalized, method, ...(promo ? { promoCode: promo.code } : {}), ...(totalGhs !== null ? { expectedPricePesewas: Math.round(totalGhs * 100) } : {}), ...(email.trim() ? { email: email.trim() } : {}) },
+        { exam: selected.exam, phone: normalized, method, ...(promo ? { promoCode: promo.code } : {}), ...(totalGhs !== null ? { expectedPricePesewas: Math.round(totalGhs * 100) } : {}), ...(email.trim() ? { email: email.trim() } : {}), ...offersPayload(offers) },
         { idempotencyKey: key },
       );
       saveCheckerKey(res.order.id, res.accessKey);
@@ -205,6 +208,7 @@ export function BuyCheckerPage() {
                 </div>
                 {!emailOk && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">Enter a valid email address, or leave it empty.</p>}
               </div>
+              <OffersOptIn checked={offers} onChange={setOffers} />
             </section>
           </div>
 

@@ -61,6 +61,9 @@ function seed(h: Harness, at: (dayOffset: number, hour?: number) => string, opts
   c.put('smsBatches/b1', { status: 'completed', totalUnitsCharged: 100, submittedCount: 100, failedCount: 0, projectId: 'proj_a', createdAt: at(0, 7) });
   if (opts.personal) {
     c.put('customers/u1', { uid: 'u1', email: PERSONAL.email, organisationName: PERSONAL.org, contactName: PERSONAL.name, phone: PERSONAL.phone, createdAt: at(0, 5) });
+    // The customer list: HQ may only ever see how many, never who.
+    c.put('buyers/m_p1', { kind: 'member', projectId: 'p1', name: PERSONAL.org, email: PERSONAL.email, phone: PERSONAL.phone, optedIn: true, lastPurchaseAt: at(0, 5), firstSeenMs: Date.now(), orders: 2, totalPaidPesewas: 4000 });
+    c.put('buyers/p_233201112222', { kind: 'guest', phone: '233201112222', optedIn: false, optedOutAt: at(0, 6), lastPurchaseAt: at(0, 6), firstSeenMs: Date.now() - 90 * 86_400_000, orders: 1, totalPaidPesewas: 500 });
     c.put('projects/proj_a', { name: PERSONAL.org, contactEmail: PERSONAL.email, contactPhone: PERSONAL.phone, origin: 'customer', status: 'active', createdAt: at(-30), updatedAt: at(-30) });
     c.put('promotions/promo1', { name: PERSONAL.promo, active: true, createdAt: at(-2) });
   }
@@ -153,6 +156,7 @@ const SALES_SHAPE = (() => {
 const STATUS_SHAPE = {
   alerts: [{ level: 'string', title: 'string' }],
   alertsAt: 'string', alertsAvailable: 'boolean', at: 'string', cached: 'boolean',
+  customers: { newThisMonth: 'number', optedIn: 'number', total: 'number' },
   heldOrders: { checkers: 'number', data: 'number' },
   openRefunds: { checkers: 'number', data: 'number', owedByProviders: 'number' },
   smsUnits: { heldByCustomers: 'number', withArkesel: 'number' },

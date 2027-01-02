@@ -175,6 +175,184 @@
           "order": "DESCENDING"
         }
       ]
+    },
+    {
+      "collectionGroup": "buyers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "optedIn",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "lastPurchaseAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "buyers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "optedIn",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "svcData",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "lastPurchaseAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "buyers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "optedIn",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "svcSms",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "lastPurchaseAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "buyers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "optedIn",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "svcCheckers",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "lastPurchaseAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "buyers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "optedIn",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "lastPurchaseAt",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "buyers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "optedIn",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "svcData",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "lastPurchaseAt",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "buyers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "optedIn",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "svcSms",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "lastPurchaseAt",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "buyers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "optedIn",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "svcCheckers",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "lastPurchaseAt",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "buyers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "svcData",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "lastPurchaseAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "buyers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "svcSms",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "lastPurchaseAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "buyers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "svcCheckers",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "lastPurchaseAt",
+          "order": "DESCENDING"
+        }
+      ]
     }
   ],
   "fieldOverrides": []

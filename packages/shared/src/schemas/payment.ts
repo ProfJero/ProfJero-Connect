@@ -34,6 +34,8 @@ export const PaymentSchema = z.object({
   chargePesewas: z.number().int().positive().optional(),
   /** The promotion used, if any (amountPesewas is the promo price; units include bonus units). */
   promo: OrderPromoSchema.nullable().optional(),
+  /** Customer-list details saved at checkout (server only; never sent to customers). */
+  marketing: z.record(z.unknown()).nullable().optional(),
   currency: z.string(),
   status: PaymentStatusSchema,
   customerEmail: z.string().nullable(),

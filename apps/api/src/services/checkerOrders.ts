@@ -1,3 +1,4 @@
+import { buyerPurchaseWrites, type OrderMarketing } from './buyers';
 import { toCustomerPromo } from '@profjero/shared';
 import { adminOrderLabel, displayOrderRef } from '@profjero/shared';
 import { assertShownPrice, livePromotions, parseOrderPromo, promoUseWrites, quoteCheckout, rejectBadCode, saleFor, toOrderPromo } from './promotions';
@@ -366,6 +367,8 @@ export async function startCheckerCheckout(
     serviceChargePercent: number;
     /** A promo code the buyer typed. The price is always worked out here. */
     promoCode?: string | null;
+    /** Customer-list details, applied when the order is paid. */
+    marketing?: OrderMarketing | null;
     /** The price the buyer was shown (pesewas). Only compared, never charged. */
     expectedPricePesewas?: number;
   },
@@ -449,6 +452,7 @@ export async function startCheckerCheckout(
     serviceChargePesewas: chargePesewas - amountPesewas,
     promo,
     promoId: promo?.promotionId ?? null,
+    ...(args.marketing ? { marketing: args.marketing } : {}),
     phone,
     customerEmail: args.customerEmail,
     accessFailures: 0,
@@ -533,6 +537,7 @@ export async function confirmCheckerPayment(
     });
     // The promo use is counted in this same commit: no extra request.
     if (!mismatch) for (const w of promoUseWrites(o.promo)) txn.write(w);
+    if (!mismatch) for (const w of buyerPurchaseWrites(doc.data.marketing, 'checkers', o.amountPesewas)) txn.write(w);
     return true;
   });
   if (!claimed) return (await getCheckerOrder(env, orderId))!;

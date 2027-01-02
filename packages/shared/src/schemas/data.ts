@@ -1,3 +1,4 @@
+import { CheckoutMarketingSchema } from './marketing';
 import { CustomerPromoSchema, OrderPromoSchema } from './promotions';
 import { z } from 'zod';
 
@@ -250,6 +251,8 @@ export const CreateDataOrderInputSchema = z.object({
    * 409 price_changed so nobody pays more (or less) than they saw.
    */
   expectedPricePesewas: z.number().int().positive().max(10_000_000).optional(),
+  /** The (unticked by default) offers box. Only the buyer's own contact is ever listed. */
+  marketing: CheckoutMarketingSchema.optional(),
 });
 export type CreateDataOrderInput = z.infer<typeof CreateDataOrderInputSchema>;
 

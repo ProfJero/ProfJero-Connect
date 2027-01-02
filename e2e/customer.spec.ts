@@ -1901,3 +1901,81 @@ test.describe('customer app', () => {
     }
   });
 });
+
+test.describe('offers and the customer list', () => {
+  test('the offers box starts unticked and an unticked order says no', async ({ page }) => {
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0241238877');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    const box = page.getByRole('checkbox', { name: /^Send me offers and updates/ });
+    await expect(box).not.toBeChecked();
+    await expect(page.getByText('Send me offers and updates from ProfJero Connect and other ProfJero services.', { exact: true })).toBeVisible();
+    // Unticked: the order says no.
+    const [unticked] = await Promise.all([
+      page.waitForRequest((r) => r.method() === 'POST' && /\/public\/data\/orders$/.test(r.url())),
+      page.getByRole('button', { name: 'Pay GH₵4.60' }).click(),
+    ]);
+    expect(unticked.postDataJSON().marketing).toEqual({ optIn: false });
+  });
+
+  test('a guest who ticks the box is asked whether the data number is their own', async ({ page }) => {
+    await page.goto(`${CUSTOMER_URL}/data`);
+    await page.getByLabel('Phone number').fill('0241238878');
+    await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+    await page.getByRole('checkbox', { name: /^Send me offers and updates/ }).check();
+    const own = page.getByRole('group', { name: /your own number\?/ });
+    await expect(own).toBeVisible();
+    await own.getByText('Yes', { exact: true }).click();
+    const [ticked] = await Promise.all([
+      page.waitForRequest((r) => r.method() === 'POST' && /\/public\/data\/orders$/.test(r.url())),
+      page.getByRole('button', { name: 'Pay GH₵4.60' }).click(),
+    ]);
+    expect(ticked.postDataJSON().marketing).toEqual({ optIn: true, ownNumber: true });
+  });
+
+  test('the stop page turns offers off and never says whether the number was on the list', async ({ page }) => {
+    await page.goto(`${CUSTOMER_URL}/stop`);
+    await expect(page.getByRole('heading', { level: 1, name: 'Stop offers' })).toBeVisible();
+    await page.getByLabel('Phone number or email').fill('0200000999');
+    await page.getByRole('button', { name: 'Stop offers' }).click();
+    await expect(page.getByRole('status')).toContainText("You won't get offers from ProfJero Connect any more");
+    expect(await axeViolations(page, 'stop page')).toEqual([]);
+  });
+
+  test('members choose in Settings; the dashboard asks once', async ({ page }) => {
+    await customerSignup(page, 'Offers Choice Ltd');
+    await page.goto(`${CUSTOMER_URL}/dashboard`);
+    const ask = page.getByRole('region', { name: 'Would you like offers and updates?' });
+    await expect(ask).toBeVisible();
+    await ask.getByRole('button', { name: 'No thanks', exact: true }).click();
+    await expect(ask).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Would you like offers and updates?' })).toHaveCount(0);
+    await page.goto(`${CUSTOMER_URL}/settings?tab=notifications`);
+    const toggle = page.getByRole('switch', { name: 'Offers and updates' });
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  });
+
+  test('admin Customers page lists people, shows the groups and the send dialog', async ({ page }) => {
+    const email = await customerSignup(page, 'Listed Member Ltd');
+    await adminLogin(page);
+    await page.goto(`${ADMIN_URL}/customers`);
+    await expect(page.getByRole('heading', { level: 1, name: 'Customers' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Groups' })).toBeVisible();
+    await expect(page.getByText('Data buyers').first()).toBeVisible();
+    // Other tests add many members, so find this one by email.
+    await page.getByLabel('Search (exact phone or email)').fill(email);
+    await page.getByRole('button', { name: 'Apply' }).click();
+    await expect(page.getByRole('cell', { name: /Listed Member Ltd/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Send offer' }).first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('Message').fill('New prices this week.');
+    await expect(dialog.getByText(/Stop offers: \S+\/stop/)).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /^Send to/ })).toBeDisabled();
+    expect(await axeViolations(page, 'admin customers')).toEqual([]);
+  });
+});

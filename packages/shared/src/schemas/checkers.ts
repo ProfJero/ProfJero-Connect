@@ -1,3 +1,4 @@
+import { CheckoutMarketingSchema } from './marketing';
 import type { CustomerPromo, OrderPromo } from './promotions';
 import { z } from 'zod';
 
@@ -212,6 +213,8 @@ export const CreateCheckerOrderInputSchema = z.object({
     .email('Enter a valid email address, or leave it empty.')
     .optional()
     .or(z.literal('').transform(() => undefined)),
+  /** The (unticked by default) offers box. */
+  marketing: CheckoutMarketingSchema.optional(),
 });
 export type CreateCheckerOrderInput = z.infer<typeof CreateCheckerOrderInputSchema>;
 

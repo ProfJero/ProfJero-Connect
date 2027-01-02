@@ -12,6 +12,7 @@ import { useWallet } from '../../lib/account';
 import { formatDate } from '../../lib/format';
 import { cn } from '../../lib/utils';
 import type { CustomerApiKey } from '../../lib/types';
+import { MARKETING_WORDING, type MemberMarketing } from '@profjero/shared';
 
 /* ---------- Shared primitives ---------- */
 
@@ -275,6 +276,21 @@ export function SecurityCard() {
 
 export function NotificationsCard() {
   const { data, refresh } = useProfile();
+  const offers = useApi<MemberMarketing>('/customer/me/marketing');
+  const [offersPending, setOffersPending] = useState<boolean | null>(null);
+  const offersOn = offersPending ?? offers.data?.optIn ?? false;
+  const toggleOffers = async (next: boolean) => {
+    setOffersPending(next);
+    setError(null);
+    try {
+      await api.put('/customer/me/marketing', { optIn: next, source: 'account' });
+      offers.refresh();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setOffersPending(null);
+    }
+  };
   const [pending, setPending] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const on = pending ?? data?.customer.emailNotifications ?? true;
@@ -310,6 +326,13 @@ export function NotificationsCard() {
             <div className="text-[11px] text-slate-500 dark:text-slate-400">Always on — see the bell at the top of the page.</div>
           </div>
           <Toggle on onChange={() => {}} disabled label="In-app notifications" />
+        </div>
+        <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-100 dark:border-slate-800">
+          <div>
+            <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">Offers and updates</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">{MARKETING_WORDING} At most one a day. Stop any time.</div>
+          </div>
+          <Toggle on={offersOn} onChange={toggleOffers} disabled={!offers.data || offersPending !== null} label="Offers and updates" />
         </div>
         <LinkRow to="/wallet" icon={Wallet} label="Low-balance alert level" description="Set it on the Wallet page" />
         {error && <Notice tone="error">{error}</Notice>}

@@ -15,6 +15,7 @@ import { isAllowedOrigin } from './lib/origins';
 import { recordRequest } from './lib/monitor';
 import { monitorPublicRouter } from './routers/monitorPublic';
 import { publicDataRouter } from './routers/publicData';
+import { publicMarketingRouter } from './routers/publicMarketing';
 import { publicCheckersRouter } from './routers/publicCheckers';
 import { hqRouter } from './routers/hq';
 
@@ -81,6 +82,7 @@ app.route('/webhooks', webhooksRouter);
 app.route('/monitor', monitorPublicRouter);
 app.route('/public', publicDataRouter);
 app.route('/public', publicCheckersRouter);
+app.route('/public', publicMarketingRouter);
 app.route('/hq', hqRouter);
 app.route('/', healthRouter);
 

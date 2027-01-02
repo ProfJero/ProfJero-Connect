@@ -8,6 +8,7 @@ import { RecentNotifications } from '../../components/dashboard/RecentNotificati
 import { ApiBanner } from '../../components/dashboard/ApiBanner';
 import { useApi } from '../../lib/useApi';
 import { WhatsAppChannelCard } from '../../components/WhatsAppChannel';
+import { OffersPrompt } from '../../components/dashboard/OffersPrompt';
 import type { SmsStats } from '../../lib/types';
 
 /**
@@ -22,6 +23,7 @@ export function DashboardPage() {
     <main className="px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 max-w-[1600px] mx-auto w-full flex-1">
       <WelcomeHeader />
       <AttentionStrip />
+      <OffersPrompt />
       <ServiceLauncher />
       <WhatsAppChannelCard />
       <AccountOverview />

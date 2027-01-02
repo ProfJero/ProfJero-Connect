@@ -55,6 +55,11 @@ const RULES: ActionRule[] = [
   { method: 'PUT', pattern: /^\/admin\/announcements\/(ann_\w+)$/, action: 'Edited an announcement', category: 'settings' },
   { method: 'POST', pattern: /^\/admin\/announcements\/(ann_\w+)\/end$/, action: 'Ended an announcement', category: 'settings' },
   { method: 'POST', pattern: /^\/admin\/promotions$/, action: 'Created a promotion', category: 'settings' },
+  { method: 'POST', pattern: /^\/admin\/customers\/export$/, action: 'Exported the customer list', category: 'customers' },
+  { method: 'POST', pattern: /^\/admin\/customers\/backfill$/, action: 'Added past members to the customer list', category: 'customers' },
+  { method: 'POST', pattern: /^\/admin\/customers\/groups$/, action: 'Saved a customer group', category: 'customers' },
+  { method: 'DELETE', pattern: /^\/admin\/customers\/groups\/([^/]+)$/, action: 'Deleted a customer group', category: 'customers' },
+  { method: 'POST', pattern: /^\/admin\/customers\/groups\/([^/]+)\/send$/, action: 'Sent an offer to a customer group', category: 'customers' },
   { method: 'PUT', pattern: /^\/admin\/promotions\/(promo_\w+)$/, action: 'Edited a promotion', category: 'settings' },
   { method: 'POST', pattern: /^\/admin\/promotions\/(promo_\w+)\/end$/, action: 'Ended a promotion', category: 'settings' },
   { method: 'POST', pattern: /^\/admin\/admins\/([^/]+)\/reset-link$/, action: 'Issued password reset link', category: 'team' },
@@ -112,7 +117,7 @@ const RULES: ActionRule[] = [
   { method: 'POST', pattern: /^\/admin\/sms\/batches\/([^/]+)\/resend-unsent$/, action: 'Resent never-sent messages', category: 'sms' },
 ];
 /** Previews change nothing. */
-const PREVIEW = [/^\/admin\/promotions\/margins$/, /^\/admin\/sms\/batches\/[^/]+\/settle-preview$/];
+const PREVIEW = [/^\/admin\/customers\/groups\/[^/]+\/preview$/, /^\/admin\/promotions\/margins$/, /^\/admin\/sms\/batches\/[^/]+\/settle-preview$/];
 
 /** Requests that change nothing worth auditing. */
 const SKIP = [/^\/admin\/alerts\/seen$/];

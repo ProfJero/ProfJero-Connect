@@ -1,3 +1,4 @@
+import { prepareOrderMarketing } from '../../services/buyers';
 import { Hono } from 'hono';
 import { gatewayStatusOf } from '../../providers/paystackClient';
 import { HTTPException } from 'hono/http-exception';
@@ -76,6 +77,11 @@ router.post('/payments', async (c) => {
     channels: body.method ? [body.method] : undefined,
     serviceChargePercent: paySettings.serviceChargePercent,
     promos: { code: body.promoCode, viaApi: false, expectedPricePesewas: body.expectedPricePesewas },
+    marketing: await prepareOrderMarketing(c.env, {
+      source: 'checkout_sms',
+      input: body.marketing,
+      member: { projectId, name: customer.organisationName ?? customer.displayName ?? null, phone: customer.phone ?? null, email: customer.email ?? null },
+    }),
   });
 
   return c.json(

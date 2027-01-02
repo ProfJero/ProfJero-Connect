@@ -19,5 +19,6 @@ Disallow: /data/complete
 Disallow: /data/orders/
 Disallow: /checkers/orders/
 Disallow: /home
+Disallow: /stop
 
 Sitemap: https://profjeroconnect.pages.dev/sitemap.xml

@@ -1,3 +1,4 @@
+import { prepareOrderMarketing } from '../../services/buyers';
 import { Hono } from 'hono';
 import { gatewayStatusOf } from '../../providers/paystackClient';
 import { HTTPException } from 'hono/http-exception';
@@ -63,6 +64,11 @@ router.post('/data/orders', async (c) => {
     acceptDeliveryRisk: body.acceptDeliveryRisk,
     promoCode: body.promoCode,
     expectedPricePesewas: body.expectedPricePesewas,
+    marketing: await prepareOrderMarketing(c.env, {
+      source: 'checkout_data',
+      input: body.marketing,
+      member: { projectId, name: customer.organisationName ?? customer.displayName ?? null, phone: customer.phone ?? null, email: customer.email ?? null },
+    }),
   });
   return c.json({ order: toCustomerOrder(order), checkoutUrl, accessCode }, 201);
 });
