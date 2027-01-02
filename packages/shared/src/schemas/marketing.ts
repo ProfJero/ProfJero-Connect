@@ -11,7 +11,7 @@ export const MARKETING_WORDING = 'Send me offers and updates from ProfJero Conne
 export const MARKETING_WORDING_VERSION = 'v1';
 
 /** Where someone gave (or took back) their consent. */
-export const ConsentSourceSchema = z.enum(['checkout_data', 'checkout_checker', 'checkout_sms', 'account', 'prompt']);
+export const ConsentSourceSchema = z.enum(['checkout_data', 'checkout_checker', 'checkout_sms', 'account', 'prompt', 'order_page']);
 export type ConsentSource = z.infer<typeof ConsentSourceSchema>;
 export const OptOutSourceSchema = z.enum(['stop_link', 'account', 'prompt', 'admin']);
 export type OptOutSource = z.infer<typeof OptOutSourceSchema>;
@@ -126,4 +126,22 @@ export interface MemberMarketing {
   consentAt: string | null;
   consentSource: string | null;
   wording: string;
+}
+
+/** The second chance on a guest's order page, when the box wasn't ticked at checkout. */
+export const OrderOffersKindSchema = z.enum(['data', 'checker']);
+export type OrderOffersKind = z.infer<typeof OrderOffersKindSchema>;
+export const OrderOffersAnswerSchema = z.object({
+  kind: OrderOffersKindSchema,
+  order: z.string().regex(/^pj[dk]_[a-f0-9]{24}$/),
+  yes: z.boolean(),
+  /** Data orders: is the number the data went to the guest's own? */
+  ownNumber: z.boolean().optional(),
+});
+export type OrderOffersAnswer = z.infer<typeof OrderOffersAnswerSchema>;
+export interface OrderOffersAsk {
+  ask: boolean;
+  /** Data orders: ask whether this number (as shown) is theirs. */
+  ownNumberFor: string | null;
+  hasEmail: boolean;
 }

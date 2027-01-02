@@ -1,3 +1,4 @@
+import { OffersSecondChance } from '../../components/checkout/OffersSecondChance';
 import { whenActive } from '../../lib/activity';
 import { canonicalNetwork } from '@profjero/shared';
 import { maskPhone } from '@profjero/shared';
@@ -258,7 +259,9 @@ export function DataOrderPage({ guest = false }: { guest?: boolean }) {
 
       {(delivered || order.orderStatus === 'failed' || order.orderStatus === 'refunded') && <ReportProblem orderId={order.id} apiBase={apiBase} delivered={delivered || Boolean(order.complaintOpen)} />}
 
-      {paid && <WhatsAppChannelRow />}
+      {paid && (guest
+        ? <OffersSecondChance kind="data" orderId={order.id} active={!/fail|refund|hold|awaiting/.test(order.orderStatus)} />
+        : <WhatsAppChannelRow />)}
 
       {guest && (
         <p className="mt-4 text-[11px] text-center text-slate-500 dark:text-slate-400">

@@ -1,6 +1,6 @@
 import { whenActive } from '../../lib/activity';
 import { PromoRows } from '../../components/ui/PromoLine';
-import { WhatsAppChannelRow } from '../../components/WhatsAppChannel';
+import { OffersSecondChance } from '../../components/checkout/OffersSecondChance';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { Camera, Check, CheckCircle2, KeyRound, Copy, ExternalLink, GraduationCap, Hourglass, Loader2, MessageSquare, RotateCcw, ShieldAlert, XCircle } from 'lucide-react';
@@ -229,7 +229,9 @@ export function CheckerOrderPage() {
         </div>
       )}
 
-      {order.paymentStatus === 'paid' && <WhatsAppChannelRow />}
+      {order.paymentStatus === 'paid' && (
+        <OffersSecondChance kind="checker" orderId={order.id} active={!/fail|refund|hold|attention|cancel/.test(order.orderStatus)} />
+      )}
 
       <dl className="mt-6 grid grid-cols-2 gap-x-4 gap-y-2 text-xs border-t border-slate-100 dark:border-slate-800 pt-4">
         <dt className="text-slate-500 dark:text-slate-400">{order.ref ? 'Order reference' : 'Order ID'}</dt><dd className="text-slate-800 dark:text-slate-200 break-all"><RefChip shortRef={order.ref ?? order.id} fullId={order.id} align="right" /></dd>

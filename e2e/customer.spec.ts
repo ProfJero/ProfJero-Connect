@@ -1933,6 +1933,36 @@ test.describe('offers and the customer list', () => {
     expect(ticked.postDataJSON().marketing).toEqual({ optIn: true, ownNumber: true });
   });
 
+  test('a guest who did not tick gets one quiet second chance on the paid order page, then never again', async ({ page }) => {
+    const buyOnce = async (number: string) => {
+      await page.goto(`${CUSTOMER_URL}/data`);
+      await page.getByLabel('Phone number').fill(number);
+      await page.getByRole('radio', { name: /^1GB for GH₵4\.60/ }).click();
+      const [res] = await Promise.all([
+        page.waitForResponse((r) => r.request().method() === 'POST' && /\/public\/data\/orders$/.test(r.url())),
+        page.getByRole('button', { name: 'Pay GH₵4.60' }).click(),
+      ]);
+      const id = ((await res.json()) as { order: { id: string } }).order.id;
+      await page.waitForURL(/checkout\.example/);
+      await fetch(`${API}/__test/paid`);
+      await page.goto(`${CUSTOMER_URL}/data/orders/${id}`);
+      return id;
+    };
+    await buyOnce('0241238879');
+    const card = page.getByTestId('offers-second-chance');
+    await expect(card).toContainText('Want offers and updates from ProfJero Connect and other ProfJero services?', { timeout: 15_000 });
+    await expect(card.getByRole('link', { name: 'Follow our WhatsApp Channel' })).toBeVisible();
+    await card.getByRole('button', { name: 'Yes, keep me posted' }).click();
+    await expect(card).toContainText('Is 024****879 your own number?');
+    await card.getByRole('button', { name: 'Yes, it’s mine' }).click();
+    await expect(card.getByRole('status')).toContainText('you’re on the list');
+    expect(await axeViolations(page, 'second chance')).toEqual([]);
+    // Answered in this browser: the next order shows only the WhatsApp row.
+    await buyOnce('0241238880');
+    await expect(page.getByRole('link', { name: 'Follow our WhatsApp Channel' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('offers-second-chance')).toHaveCount(0);
+  });
+
   test('the stop page turns offers off and never says whether the number was on the list', async ({ page }) => {
     await page.goto(`${CUSTOMER_URL}/stop`);
     await expect(page.getByRole('heading', { level: 1, name: 'Stop offers' })).toBeVisible();
