@@ -412,4 +412,106 @@ await step('HQ gets the three counts only: no names, numbers or emails', async (
   for (const bad of ['233201000001', 'only@example.com', 'Ama Bakery', 'esi@example.com']) assert.ok(!text.includes(bad), bad);
 });
 
+// =====================================================================
+section('Second chance on the order page');
+// =====================================================================
+
+const askFor = async (kind: string, order: string) => (await call('GET', `/public/offers/ask?kind=${kind}&order=${order}`)).body;
+const answer = (body: Record<string, unknown>) => call('POST', '/public/offers/ask', { headers: freshIp(), body });
+
+await step('a guest who did not tick is asked once on the paid order page; "Yes" + own number lists them with the same consent record', async () => {
+  const id = await guestData('0241120001', { email: 'yaw@example.com' });
+  assert.equal((await askFor('data', id)).ask, false, 'not before payment');
+  await paid(id);
+  const a = await askFor('data', id);
+  assert.equal(a.ask, true);
+  assert.equal(a.ownNumberFor, '024****001', 'the number is shown partly hidden, as on the page');
+  assert.equal(a.hasEmail, true);
+  const r = await answer({ kind: 'data', order: id, yes: true, ownNumber: true });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.listed, true);
+  const b = buyer('p_233241120001')!;
+  assert.equal(b.optedIn, true);
+  assert.equal(b.consentSource, 'order_page');
+  assert.equal(b.consentWording, MARKETING_WORDING);
+  assert.ok(b.consentAt);
+  assert.equal(b.email, 'yaw@example.com');
+  assert.equal(b.orders, 1, 'the purchase is counted once');
+  assert.equal(b.svcData, true);
+  assert.equal((await askFor('data', id)).ask, false, 'never asked again on that order');
+  const again = await answer({ kind: 'data', order: id, yes: true, ownNumber: true });
+  assert.equal(again.body.listed, false);
+  assert.equal(buyer('p_233241120001')!.orders, 1, 'answering twice changes nothing');
+});
+
+await step('"Yes" but not their own number: the data number is never listed (email only, or nothing)', async () => {
+  const id = await guestData('0241120002', { email: 'abena@example.com' });
+  await paid(id);
+  await answer({ kind: 'data', order: id, yes: true, ownNumber: false });
+  assert.ok(!allBuyerText().includes('233241120002'));
+  assert.equal(buyers().find((d) => d.data.email === 'abena@example.com')!.data.optedIn, true);
+  const id2 = await guestData('0241120003');
+  await paid(id2);
+  const r = await answer({ kind: 'data', order: id2, yes: true, ownNumber: false });
+  assert.equal(r.body.listed, false);
+  assert.ok(!allBuyerText().includes('233241120003'));
+});
+
+await step('"No thanks" is remembered: not asked again on that order, and not for 90 days on a listed contact', async () => {
+  const id = await guestData('0241120004');
+  await paid(id);
+  await answer({ kind: 'data', order: id, yes: false });
+  assert.equal(cloud.get(`dataOrders/${id}`)!.offersAsk, 'no');
+  assert.equal(buyer('p_233241120004'), null, 'a no never creates a listing');
+  // A checker buyer already listed (not opted in) who says no: quiet for 90 days on their next order.
+  cloud.put('buyers/p_233551240001', { kind: 'guest', phone: '233551240001', optedIn: false, lastPurchaseAt: '2026-12-01T00:00:00.000Z', orders: 1 });
+  fresh();
+  const c1 = await call('POST', '/public/checkers/orders', { headers: { 'Idempotency-Key': ikey(), ...freshIp() }, body: { exam: 'bece', phone: '0551240001' } });
+  await paid(c1.body.order.id);
+  assert.equal((await askFor('checker', c1.body.order.id)).ask, true);
+  await answer({ kind: 'checker', order: c1.body.order.id, yes: false });
+  assert.ok(buyer('p_233551240001')!.saidNoAt);
+  fresh();
+  const c2 = await call('POST', '/public/checkers/orders', { headers: { 'Idempotency-Key': ikey(), ...freshIp() }, body: { exam: 'bece', phone: '0551240001' } });
+  await paid(c2.body.order.id);
+  assert.equal((await askFor('checker', c2.body.order.id)).ask, false);
+});
+
+await step('never shown to anyone who ticked, opted in, opted out, or to members', async () => {
+  const ticked = await guestData('0241120005', { marketing: { optIn: true, ownNumber: true } });
+  await paid(ticked);
+  assert.equal((await askFor('data', ticked)).ask, false, 'ticked at checkout');
+  // Opted out via the stop link: their next checker order does not ask.
+  await call('POST', '/public/offers/stop', { headers: freshIp(), body: { contact: '0551240002' } });
+  cloud.put('buyers/p_233551240002', { kind: 'guest', phone: '233551240002', optedIn: false, optedOutAt: '2026-12-20T00:00:00.000Z', lastPurchaseAt: '2026-12-01T00:00:00.000Z' });
+  fresh();
+  const c = await call('POST', '/public/checkers/orders', { headers: { 'Idempotency-Key': ikey(), ...freshIp() }, body: { exam: 'bece', phone: '0551240002' } });
+  await paid(c.body.order.id);
+  assert.equal((await askFor('checker', c.body.order.id)).ask, false, 'opted out');
+  // Already opted in.
+  const c3 = await call('POST', '/public/checkers/orders', { headers: { 'Idempotency-Key': ikey(), ...freshIp() }, body: { exam: 'bece', phone: '0551230001' } });
+  await paid(c3.body.order.id);
+  assert.equal((await askFor('checker', c3.body.order.id)).ask, false, 'opted in');
+  assert.equal(buyer('p_233551230001')!.consentSource, 'checkout_checker', 'the original consent record is unchanged');
+  // A member's order.
+  fresh();
+  const m = await call('POST', '/customer/data/orders', { token: ama, headers: { 'Idempotency-Key': ikey() }, body: { bundleId: 'mtn_5gb', recipientNumber: '0241120006' } });
+  await paid(m.body.order.id);
+  assert.equal((await askFor('data', m.body.order.id)).ask, false, 'members use Settings');
+  const r = await answer({ kind: 'data', order: m.body.order.id, yes: true, ownNumber: true });
+  assert.equal(r.body.listed, false);
+});
+
+await step('never on a failed or refunded order; bad or mismatched order IDs are refused', async () => {
+  const id = await guestData('0241120007');
+  await paid(id);
+  cloud.put(`dataOrders/${id}`, { ...cloud.get(`dataOrders/${id}`)!, orderStatus: 'refunded' });
+  assert.equal((await askFor('data', id)).ask, false);
+  assert.equal((await answer({ kind: 'data', order: id, yes: true, ownNumber: true })).body.listed, false);
+  assert.equal((await askFor('data', 'pjd_nope')).ask, false);
+  assert.equal((await answer({ kind: 'checker', order: id, yes: true })).status, 400);
+  assert.equal((await answer({ kind: 'data', order: '../x', yes: true })).status, 400);
+});
+
+
 finish('Customer list');

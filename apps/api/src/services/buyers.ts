@@ -27,8 +27,11 @@ import {
   type ConsentSource,
   type ConsentStatus,
   type OptOutSource,
+  type OrderOffersAsk,
+  type OrderOffersKind,
 } from '@profjero/shared';
 import {
+  firestoreBatchGet,
   firestoreGetDoc,
   firestoreQuery,
   runTransaction,
@@ -382,4 +385,99 @@ export async function resolveRecipients(env: Env, filter: BuyerFilter, perPerson
     out.push({ id: d.id, phone, sentToday });
   }
   return { recipients: out, limitedToday: limited, emailOnly: noPhone, tooMany: docs.length > cap };
+}
+
+/* ---------- Second chance on a guest's order page ---------- */
+
+const ORDER_COLL: Record<OrderOffersKind, string> = { data: 'dataOrders', checker: 'checkerOrders' };
+const ORDER_SERVICE: Record<OrderOffersKind, BuyerService> = { data: 'data', checker: 'checkers' };
+/** A "No thanks" on one order keeps the question away from that contact for this long. */
+const SAID_NO_QUIET_DAYS = 90;
+
+function askableOrder(d: Record<string, unknown>): boolean {
+  if (!(d.guest === true || d.projectId === 'guest')) return false;
+  if (d.paymentStatus !== 'paid') return false;
+  // Never while something is wrong or delayed: asking then would be unwelcome.
+  if (/fail|refund|cancel|attention|hold/.test(String(d.orderStatus ?? ''))) return false;
+  if (d.offersAsk) return false; // answered already, on this order
+  const m = parseOrderMarketing(d.marketing);
+  if (m?.optIn) return false; // ticked at checkout
+  return true;
+}
+
+/** The guest's own contacts on this order: phone (checker buyer, or the data number if theirs) and email. */
+function orderContacts(kind: OrderOffersKind, d: Record<string, unknown>, ownNumber: boolean) {
+  const phone = kind === 'checker' ? ownPhone(d.phone as string) : ownNumber ? ownPhone(d.recipientNumber as string) : null;
+  return { phone, email: realEmail(d.customerEmail as string) };
+}
+
+function quietListing(d: Record<string, unknown> | undefined): boolean {
+  if (!d) return false;
+  if (d.optedIn === true || d.optedOutAt) return true;
+  const no = Date.parse(String(d.saidNoAt ?? ''));
+  return Number.isFinite(no) && Date.now() - no < SAID_NO_QUIET_DAYS * 86_400_000;
+}
+
+/** Shown partly hidden, like the public order page: 055****207. */
+const maskedLocal = (p233: string) => `0${p233.slice(3, 5)}****${p233.slice(9)}`;
+
+/** Should this guest order page ask? 2 reads: the order, then any listings for its contacts. */
+export async function orderOffersAsk(env: Env, kind: OrderOffersKind, orderId: string): Promise<OrderOffersAsk> {
+  const no: OrderOffersAsk = { ask: false, ownNumberFor: null, hasEmail: false };
+  const doc = await firestoreGetDoc(env, ORDER_COLL[kind], orderId);
+  if (!doc || !askableOrder(doc.data)) return no;
+  const { phone, email } = orderContacts(kind, doc.data, true);
+  if (!phone && !email) return no;
+  const ids = [phone ? phoneBuyerId(phone) : null, email ? await emailDocId(email) : null].filter((x): x is string => Boolean(x));
+  const listings = await firestoreBatchGet(env, BUYERS, ids).catch(() => null);
+  if (!listings) return no; // can't tell: don't ask
+  if ([...listings.values()].some((l) => quietListing(l?.data))) return no;
+  return { ask: true, ownNumberFor: kind === 'data' && phone ? maskedLocal(phone) : null, hasEmail: Boolean(email) };
+}
+
+/**
+ * The guest's answer. "Yes" lists their own contact with consent (source
+ * order_page, same wording and version as checkout). "No" is remembered on
+ * the order, and on an existing listing for 90 days. One commit.
+ */
+export async function answerOrderOffers(
+  env: Env,
+  a: { kind: OrderOffersKind; orderId: string; yes: boolean; ownNumber?: boolean },
+): Promise<{ listed: boolean }> {
+  const coll = ORDER_COLL[a.kind];
+  return runTransaction(env, async (txn) => {
+    const order = await txn.get(coll, a.orderId);
+    if (!order || !askableOrder(order.data)) return { listed: false };
+    const now = new Date().toISOString();
+    const { phone, email } = orderContacts(a.kind, order.data, a.kind === 'checker' || a.ownNumber === true);
+    const id = phone ? phoneBuyerId(phone) : email ? await emailDocId(email) : null;
+    const outcome = !a.yes ? 'no' : id ? 'yes' : 'no_contact';
+    txn.write({ path: `${coll}/${a.orderId}`, fields: { offersAsk: outcome, offersAskAt: now }, updateFieldPaths: ['offersAsk', 'offersAskAt'] });
+    if (!id) return { listed: false };
+    const cur = await txn.get(BUYERS, id);
+    if (!a.yes) {
+      if (cur && !cur.data.optedIn) txn.write({ path: `${BUYERS}/${id}`, fields: { saidNoAt: now, updatedAt: now }, updateFieldPaths: ['saidNoAt', 'updatedAt'] });
+      return { listed: false };
+    }
+    // Counted at payment only if a listing already existed then.
+    const counted = Boolean(parseOrderMarketing(order.data.marketing));
+    const fields: Record<string, unknown> = {
+      kind: 'guest',
+      [SVC_FIELD[ORDER_SERVICE[a.kind]]]: true,
+      updatedAt: now,
+      ...consentFields('order_page', now),
+    };
+    if (phone) fields.phone = phone;
+    if (email) fields.email = email;
+    if (!counted) fields.lastPurchaseAt = String(order.data.paidAt ?? order.data.createdAt ?? now);
+    const paid = Number(order.data.amountPesewas ?? Math.round(Number(order.data.sellPriceGhs ?? 0) * 100));
+    txn.write({
+      path: `${BUYERS}/${id}`,
+      fields,
+      updateFieldPaths: Object.keys(fields),
+      ...(counted ? {} : { increments: { orders: 1, totalPaidPesewas: Math.max(0, Math.round(paid)) } }),
+      minimums: { firstSeenMs: Date.now() },
+    });
+    return { listed: true };
+  });
 }
